@@ -113,6 +113,16 @@ test.each<[string, Case, Partial<Placement>]>([
   ['a bot is not news', { item: { authorIsBot: true }, visitRef: NOW - 2 * D }, { list: null }],
   ['I answered a bot', { item: { ...lastWord(20), authorIsBot: true } }, { list: null, nudge: false }],
   ['a snoozed bot is not in the snoozed list', { item: { authorIsBot: true }, mark: snooze(NOW, NOW + D) }, { list: null, snoozed: false }],
+  // The two records of my activity may not have caught up with each other yet.
+  ['I answered an old issue, only lastHuman knows', { item: { createdAt: NOW - 20 * D, ...lastWord(14), myLastAt: null } }, { list: 'waiting', nudge: true, since: NOW - 14 * D }],
+  ['my answer covers a mention even if myLastAt lags', { item: { createdAt: NOW - 5 * D, ...lastWord(1), myLastAt: NOW - 3 * D, mentionedAt: NOW - D } }, { list: 'waiting' }],
+  ['my push after requested changes is only in lastHuman', { item: { ...inReview(1), createdAt: NOW - 5 * D, myLastAt: null, lastHuman: { at: NOW - D, byMe: true, kind: 'commit' }, pr: pull({ changesRequestedAt: NOW - D - 1 }) } }, { list: 'waiting' }],
+  ['my answer is newer than the cached message', { item: { createdAt: NOW - 5 * D, ...other(2), myLastAt: NOW - 2 * D + 1 } }, { list: 'waiting', since: NOW - 2 * D + 1 }],
+  ['my answer is only in myLastAt', { item: { createdAt: NOW - 20 * D, lastHuman: null, myLastAt: NOW - 14 * D } }, { list: 'waiting', nudge: true, since: NOW - 14 * D }],
+  ['my answer known only by date ends nothing to do', { item: { createdAt: NOW - 3 * D, lastHuman: null, myLastAt: NOW - D + 1 }, mark: snooze(NOW - D, null) }, { list: 'waiting', snoozed: false }],
+  ['a message at the same millisecond as my act is last if the forge says so', { item: { ...other(1), myLastAt: NOW - D } }, { list: 'todo', reasons: [{ code: 'replied', at: NOW - D }] }],
+  ['my activity at the snooze boundary does not wake it', { item: { lastHuman: null, myLastAt: NOW - D }, mark: snooze(NOW - D, null) }, { snoozed: true }],
+  ['my activity alone does not end a dated snooze', { item: { lastHuman: null, myLastAt: NOW }, mark: snooze(NOW - D, NOW + D) }, { snoozed: true }],
 ])('%s', (_, { item, repo, mark, visitRef = null }, expected) => {
   const [i, r] = mk(item, repo);
   const placement = place(i, r, mark ? { itemId: i.id, ...mark } : null, visitRef, OPT);

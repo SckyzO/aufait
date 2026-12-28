@@ -52,6 +52,7 @@ test.each<[string, ItemFields, Partial<Repo>, ReasonCode[]]>([
   ['changes requested after the approval, then I pushed', { ...mine, type: 'pr', myLastAt: NOW, pr: pull({ approvedAt: NOW - 2 * D, changesRequestedAt: NOW - D }) }, {}, []],
   ['changes requested at the very time of the approval, then I pushed', { ...mine, type: 'pr', myLastAt: NOW, pr: pull({ approvedAt: NOW - D, changesRequestedAt: NOW - D }) }, {}, []],
   ['changes requested, no review required, then I pushed', { ...mine, type: 'pr', myLastAt: NOW, pr: pull({ changesRequestedAt: NOW - D }) }, {}, []],
+  ['changes requested, then approved before I did anything', { ...mine, type: 'pr', pr: pull({ changesRequestedAt: NOW - 2 * D, approvedAt: NOW - D }) }, {}, ['ready']],
   ['changes requested, then approved', { ...mine, type: 'pr', myLastAt: NOW, pr: pull({ changesRequestedAt: NOW - 2 * D, approvedAt: NOW - D }) }, {}, ['ready']],
   ['review of my own pull request', { ...mine, type: 'pr', pr: pull({ reviewPending: true }), reviewRequest: { by: 'me', at: NOW - D } }, {}, []],
   ['approved, but in conflict', { ...mine, type: 'pr', pr: pull({ approvedAt: NOW - D, conflictSince: NOW - D }) }, {}, ['conflict']],

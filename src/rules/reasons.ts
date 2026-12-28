@@ -53,6 +53,7 @@ const mentioned: Rule = ({ mentionedAt, myLastAt }) =>
 const replied: Rule = ({ authorIsMe, myLastAt, lastHuman }, repo) => {
   // A review that contains text has to come in as a 'message': a bare 'review' asks for no answer.
   if (lastHuman === null || lastHuman.byMe || lastHuman.kind !== 'message') return null;
+  if (myLastAt !== null && myLastAt > lastHuman.at) return null;
   return authorIsMe || (myLastAt !== null && repo.canAdmin) ? lastHuman.at : null;
 };
 
@@ -63,7 +64,7 @@ const noReply: Rule = ({ authorIsMe, myLastAt, createdAt }, repo, opt) => {
 };
 
 const changesRequested: Rule = ({ authorIsMe, myLastAt, pr }) => {
-  if (!authorIsMe || pr === null || pr.changesRequestedAt === null) return null;
+  if (!authorIsMe || pr === null || pr.changesRequestedAt === null || isReviewed(pr)) return null;
   return myLastAt === null || myLastAt <= pr.changesRequestedAt ? pr.changesRequestedAt : null;
 };
 
@@ -99,6 +100,11 @@ const RULES: [ReasonCode, Rule][] = [
 export function reasonsFor(item: Item, repo: Repo, opt: RuleOptions): Reason[] {
   const myDraft = item.authorIsMe && item.draft;
   if (item.state !== 'open' || myDraft || isBot(item, opt)) return [];
+  // My last act can be known through either record while collection catches up.
+  const { lastHuman, myLastAt } = item;
+  if (lastHuman?.byMe && (myLastAt === null || lastHuman.at > myLastAt)) {
+    item = { ...item, myLastAt: lastHuman.at };
+  }
   return RULES.flatMap(([code, rule]) => {
     const at = rule(item, repo, opt);
     return at === null ? [] : [{ code, at }];

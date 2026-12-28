@@ -358,6 +358,20 @@ describe('what counts as stock', () => {
 });
 
 describe('order of the lists', () => {
+  test('the oldest request still shows across a very large backlog', () => {
+    const snapshot = world([{}, []]);
+    const repoId = 'forge.example/0';
+    const [item] = mk({ repoId, ...assigned(4) });
+    snapshot.items = Array.from({ length: 150_000 }, (_, number) => ({
+      ...item,
+      number,
+      id: `${repoId}#${number}`,
+    }));
+    const v = viewOf(snapshot);
+    expect(v.overview().boxes.todo).toEqual({ count: 150_000, oldest: NOW - 4 * D });
+    expect(size(v, 'todo')).toBe(150_000);
+  });
+
   test('requests from others come before my pull requests, the oldest first', () => {
     const myPull = (p: Parameters<typeof pull>[0], more: ItemFields = {}): ItemFields => ({
       ...mine,
@@ -542,6 +556,24 @@ test('a snooze that has ended leaves no date on the row', () => {
 });
 
 describe('filter by space', () => {
+  test('old snoozes respect the current scope of each repository in the space', () => {
+    const items = [{}, { involvesMe: true }, bot({ involvesMe: true })];
+    const snapshot = world(
+      [{ follow: 'full', spaceId: WORK.id }, items],
+      [{ follow: 'mine', spaceId: WORK.id }, items],
+      [{ follow: 'elsewhere', spaceId: WORK.id }, items],
+      [{ follow: 'full', spaceId: PERSONAL.id }, items]
+    );
+    const marks = snapshot.items.map(({ id }) => ({
+      itemId: id,
+      snooze: { at: NOW, until: NOW + D },
+      seenAt: null,
+    }));
+    const v = viewOf(snapshot, { marks, spaceId: WORK.id });
+    expect(titles(v, 'snoozed')).toEqual(['0/0', '0/1', '1/1', '2/1']);
+    expect(titles(v, 'tickets')).toEqual(['0/0', '0/1', '1/1']);
+  });
+
   const content = (spaceId: string): [Partial<Repo>, ItemFields[]] => [
     { spaceId, defaultCi: RED },
     [

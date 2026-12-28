@@ -173,6 +173,7 @@ export function buildView(input: ViewInput): View {
   }
 
   for (const rows of subsets.values()) rows.sort(oldestFirst);
+  const oldestTodo = rowsOf('todo')[0]?.since ?? null;
   subsets.get('todo')?.sort(requestsFirst);
   subsets.get('new')?.reverse();
   subsets.get('snoozed')?.sort(nextBackFirst);
@@ -216,7 +217,7 @@ export function buildView(input: ViewInput): View {
         boxes: {
           todo: {
             count: todo.length,
-            oldest: todo.length > 0 ? Math.min(...todo.map(({ since }) => since)) : null,
+            oldest: oldestTodo,
           },
           new: { count: count('new') },
           nudge: { count: count('nudge'), waiting: count('waiting') },

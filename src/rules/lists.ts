@@ -14,13 +14,18 @@ function isSnoozed(item: Item, mark: Mark | null, reasons: Reason[], now: number
   if (snooze === null || item.state !== 'open') return false;
   if (reasons.some((reason) => reason.at > snooze.at)) return false;
   if (snooze.until !== null) return now < snooze.until;
+  if (item.myLastAt !== null && item.myLastAt > snooze.at) return false;
   return item.lastHuman === null || item.lastHuman.at <= snooze.at;
 }
 
 /** Only for an item without a reason: what is waiting for me does not wait for someone else. */
 function isWaiting(item: Item, repo: Repo): boolean {
   if (item.state !== 'open') return false;
-  if (!item.authorIsMe) return item.lastHuman?.byMe === true;
+  if (!item.authorIsMe) {
+    const { lastHuman, myLastAt } = item;
+    if (lastHuman === null) return myLastAt !== null;
+    return lastHuman.byMe || (myLastAt !== null && myLastAt > lastHuman.at);
+  }
   // On what I opened, the last act may be someone else's: had it asked for an answer, it would be a reason.
   if (item.pr === null) return !repo.canAdmin;
   return !item.draft && (!isReviewed(item.pr) || !repo.canMerge);
@@ -51,7 +56,9 @@ export function place(
   };
 
   if (isBot(item, opt)) return unlisted;
-  if (isSnoozed(item, mark, reasons, opt.now)) return { ...unlisted, snoozed: true };
+  if (isSnoozed(item, mark, reasons, opt.now)) {
+    return { ...unlisted, snoozed: repo.follow === 'full' || item.involvesMe };
+  }
   if (reasons.length > 0) return { ...unlisted, list: 'todo' };
   if (isWaiting(item, repo)) {
     const since = Math.max(lastActivity, item.myLastAt ?? 0, mark?.seenAt ?? 0);
