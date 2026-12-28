@@ -1,0 +1,179 @@
+import { z } from 'zod';
+import type { Mark, Visit } from '../../shared/model.ts';
+import { DEFAULT_SETTINGS, type Settings, settingsSchema } from '../../shared/settings.ts';
+import { type Db, transaction } from './database.ts';
+
+type DeepPartial<T> = T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;
+
+export type Stores = ReturnType<typeof createStores>;
+
+export function createStores(db: Db) {
+  return {
+    settings: settingsStore(db),
+    marks: marksStore(db),
+    visit: visitStore(db),
+    auth: authStore(db),
+    sessions: sessionsStore(db),
+  };
+}
+
+// Strict, unlike the schema itself: a misspelt setting must not look saved.
+const { general, appearance } = settingsSchema.shape;
+const patchSchema = z.strictObject({
+  general: z.strictObject(general.shape).exactPartial().exactOptional(),
+  appearance: z.strictObject(appearance.shape).exactPartial().exactOptional(),
+});
+
+function settingsStore(db: Db) {
+  const select = db.prepare('SELECT key, value FROM settings');
+  const upsert = db.prepare(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value'
+  );
+
+  function get(): Settings {
+    let settings = settingsSchema.parse(DEFAULT_SETTINGS);
+    // One at a time: a value this version no longer accepts only loses itself.
+    for (const { key, value } of select.all() as { key: string; value: string }[]) {
+      const [section = '', name = ''] = key.split('.');
+      const current = settings[section as keyof Settings];
+      const next = settingsSchema.safeParse({
+        ...settings,
+        [section]: { ...current, [name]: JSON.parse(value) },
+      });
+      if (next.success) settings = next.data;
+    }
+    return settings;
+  }
+
+  return {
+    get,
+    /** Throws a ZodError, and writes nothing, if any part of the patch is unknown. */
+    patch(patch: DeepPartial<Settings>): Settings {
+      const sections = Object.entries(patchSchema.parse(patch));
+      return transaction(db, () => {
+        for (const [section, values] of sections) {
+          for (const [name, value] of Object.entries(values)) {
+            upsert.run(`${section}.${name}`, JSON.stringify(value));
+          }
+        }
+        return get();
+      });
+    },
+  };
+}
+
+type MarkRow = {
+  item_id: string;
+  snoozed_at: number | null;
+  snoozed_until: number | null;
+  seen_at: number | null;
+};
+
+function toMark(row: MarkRow): Mark {
+  return {
+    itemId: row.item_id,
+    snooze: row.snoozed_at === null ? null : { at: row.snoozed_at, until: row.snoozed_until },
+    seenAt: row.seen_at,
+  };
+}
+
+function marksStore(db: Db) {
+  const selectAll = db.prepare('SELECT * FROM marks ORDER BY item_id');
+  const select = db.prepare('SELECT * FROM marks WHERE item_id = ?');
+  const upsert = db.prepare(
+    `INSERT INTO marks (item_id, snoozed_at, snoozed_until, seen_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT DO UPDATE SET snoozed_at = excluded.snoozed_at,
+       snoozed_until = excluded.snoozed_until, seen_at = excluded.seen_at`
+  );
+  const remove = db.prepare('DELETE FROM marks WHERE item_id = ?');
+
+  function write({ itemId, snooze, seenAt }: Mark): void {
+    if (snooze || seenAt !== null) {
+      upsert.run(itemId, snooze?.at ?? null, snooze?.until ?? null, seenAt);
+    } else {
+      remove.run(itemId);
+    }
+  }
+
+  /** Returns the marks as they were, for `restore`. */
+  function change(ids: string[], next: (mark: Mark) => Mark): Mark[] {
+    return transaction(db, () =>
+      // A second pass on the same id would return the change as the past.
+      [...new Set(ids)].map((itemId) => {
+        const row = select.get(itemId) as MarkRow | undefined;
+        const previous = row ? toMark(row) : { itemId, snooze: null, seenAt: null };
+        write(next(previous));
+        return previous;
+      })
+    );
+  }
+
+  return {
+    all: (): Mark[] => (selectAll.all() as MarkRow[]).map(toMark),
+    snooze: (ids: string[], until: number | null, now: number): Mark[] =>
+      change(ids, (mark) => ({ ...mark, snooze: { at: now, until } })),
+    seen: (ids: string[], now: number): Mark[] => change(ids, (mark) => ({ ...mark, seenAt: now })),
+    restore(marks: Mark[]): void {
+      transaction(db, () => marks.forEach(write));
+    },
+  };
+}
+
+function visitStore(db: Db) {
+  const select = db.prepare('SELECT reference, last_request_at AS lastRequestAt FROM visit');
+  const upsert = db.prepare(
+    `INSERT INTO visit (id, reference, last_request_at) VALUES (1, ?, ?)
+     ON CONFLICT DO UPDATE SET reference = excluded.reference,
+       last_request_at = excluded.last_request_at`
+  );
+  return {
+    get: (): Visit => {
+      const row = select.get() as Visit | undefined;
+      return { reference: row?.reference ?? null, lastRequestAt: row?.lastRequestAt ?? null };
+    },
+    set({ reference, lastRequestAt }: Visit): void {
+      upsert.run(reference, lastRequestAt);
+    },
+  };
+}
+
+function authStore(db: Db) {
+  const select = db.prepare('SELECT password_hash AS hash FROM auth');
+  const upsert = db.prepare(
+    `INSERT INTO auth (id, password_hash) VALUES (1, ?)
+     ON CONFLICT DO UPDATE SET password_hash = excluded.password_hash`
+  );
+  return {
+    hash: (): string | null => (select.get() as { hash: string } | undefined)?.hash ?? null,
+    setHash(hash: string): void {
+      upsert.run(hash);
+    },
+  };
+}
+
+function sessionsStore(db: Db) {
+  const insert = db.prepare('INSERT INTO sessions (id_hash, expires_at) VALUES (?, ?)');
+  const select = db.prepare('SELECT 1 FROM sessions WHERE id_hash = ?');
+  const selectExpired = db.prepare('SELECT 1 FROM sessions WHERE expires_at <= ? LIMIT 1');
+  const removeExpired = db.prepare('DELETE FROM sessions WHERE expires_at <= ?');
+  const remove = db.prepare('DELETE FROM sessions WHERE id_hash = ?');
+  const removeAll = db.prepare('DELETE FROM sessions');
+  return {
+    add(idHash: string, expiresAt: number): void {
+      insert.run(idHash, expiresAt);
+    },
+    valid(idHash: string, now: number): boolean {
+      // All of them, not only this one: a browser drops an expired cookie, so most
+      // expired sessions are never presented again. Looked for first, because a
+      // DELETE takes the write lock even when it finds nothing.
+      if (selectExpired.get(now)) removeExpired.run(now);
+      return select.get(idHash) !== undefined;
+    },
+    remove(idHash: string): void {
+      remove.run(idHash);
+    },
+    clear(): void {
+      removeAll.run();
+    },
+  };
+}
