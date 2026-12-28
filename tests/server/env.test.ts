@@ -10,6 +10,7 @@ test('defaults', () =>
     logLevel: 'info',
     demo: 'off',
     proxy: null,
+    trustedProxies: [],
   }));
 
 test('demo variants', () =>
@@ -70,6 +71,24 @@ test.each(['10.0.0.0/33', '10.0.0.0/', '10.0.0.0/8/8', 'fd00::/129', '/8', ' , '
   'refuses the trusted address "%s"',
   (AUTH_PROXY_FROM) =>
     expect(() => ok({ AUTH_PROXY_HEADER: 'X', AUTH_PROXY_FROM })).toThrow(/AUTH_PROXY_FROM/)
+);
+
+test('the proxies in front, with or without the sign-in proxy', () => {
+  const TRUSTED_PROXIES = '10.0.0.2, fd00::/8,';
+  const trustedProxies = ['10.0.0.2', 'fd00::/8'];
+  expect(ok({ TRUSTED_PROXIES })).toEqual({ ...ok({}), trustedProxies });
+  const proxy = { AUTH_PROXY_HEADER: 'X', AUTH_PROXY_FROM: '10.0.0.3' };
+  expect(ok({ ...proxy, TRUSTED_PROXIES })).toEqual({ ...ok(proxy), trustedProxies });
+  expect(ok({ TRUSTED_PROXIES: '' })).toEqual(ok({}));
+});
+
+test.each(['nope', '10.0.0.0/33', '10.0.0.0/', 'fd00::/129', 'proxy.example', '10.0.0.2:80'])(
+  'refuses the proxy in front "%s", and names its variable',
+  (value) => {
+    const read = () => ok({ TRUSTED_PROXIES: `10.0.0.2, ${value}` });
+    expect(read).toThrow(EnvError);
+    expect(read).toThrow(`TRUSTED_PROXIES: "${value}" is not an IP address or a CIDR range`);
+  }
 );
 
 // Whoever fills in one of the two believes the proxy protects the dashboard.

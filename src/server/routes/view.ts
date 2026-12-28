@@ -9,6 +9,7 @@ import type { Mark, Snapshot, Visit } from '../../shared/model.ts';
 import { type Settings, settingsSchema } from '../../shared/settings.ts';
 import type { Stores } from '../db/stores.ts';
 import type { Env } from '../env.ts';
+import type { Logger } from '../log.ts';
 
 type Weeks = Settings['general']['weeks'];
 const WEEKS = [...settingsSchema.shape.general.shape.weeks.values];
@@ -70,14 +71,38 @@ export function viewRoutes(deps: {
   stores: Stores;
   snapshot: () => Snapshot;
   now: () => number;
+  log: Logger;
 }): Hono {
-  const { env, stores } = deps;
+  const { env, stores, log } = deps;
 
   function readWeeks(value: string | undefined): Weeks {
     if (value === undefined) return stores.settings.get().general.weeks;
     const weeks = WEEKS.find((known) => String(known) === value);
     if (weeks === undefined) throw new HTTPException(400);
     return weeks;
+  }
+
+  /** Whether I am the one reading, and not a page that asks by itself. */
+  function isVisit(c: Context): boolean {
+    // The interface refreshes itself: a tab left open is not someone reading.
+    if (c.req.method === 'HEAD' || c.req.header('X-Background') === '1') return false;
+    // Nor is another site that loads this address. Old browsers do not say.
+    const site = c.req.header('Sec-Fetch-Site');
+    return site === undefined || site === 'same-origin';
+  }
+
+  function readState(snapshot: Snapshot, now: number, visiting: boolean) {
+    try {
+      return stores.atomic(() => ({
+        visit: visiting ? recordVisit(stores, now) : stores.visit.get(),
+        marks: currentMarks(stores, snapshot, now),
+      }));
+    } catch (error) {
+      // A full disk or a busy file must not hide what is already known. The view
+      // itself leaves out the snoozes that are over.
+      log.warn('visit_not_saved', { error });
+      return { visit: stores.visit.get(), marks: stores.marks.all() };
+    }
   }
 
   function read(c: Context): View {
@@ -88,12 +113,7 @@ export function viewRoutes(deps: {
       throw new HTTPException(400);
     }
     const weeks = readWeeks(c.req.query('weeks'));
-    // The interface refreshes itself: a tab left open is not someone reading.
-    const background = c.req.method === 'HEAD' || c.req.header('X-Background') === '1';
-    const { visit, marks } = stores.atomic(() => ({
-      visit: background ? stores.visit.get() : recordVisit(stores, now),
-      marks: currentMarks(stores, snapshot, now),
-    }));
+    const { visit, marks } = readState(snapshot, now, isVisit(c));
     return buildView({
       snapshot,
       marks,

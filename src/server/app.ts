@@ -6,7 +6,7 @@ import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import type { ErrorBody, ErrorCode, Session } from '../shared/api.ts';
 import type { Snapshot } from '../shared/model.ts';
-import { createProxyCheck } from './auth/proxy.ts';
+import { createClientAddress, createProxyCheck } from './auth/proxy.ts';
 import { hasSession } from './auth/sessions.ts';
 import { plainAddress } from './auth/throttle.ts';
 import type { Stores } from './db/stores.ts';
@@ -89,6 +89,12 @@ export function createApp(deps: {
     })
   );
 
+  // A cache does not look at the cookie: it would give my lists to anyone.
+  app.use('/api/*', async (c, next) => {
+    c.header('Cache-Control', 'no-store');
+    await next();
+  });
+
   // Writes from another site. A page can only send JSON there after a preflight,
   // which nothing here ever accepts: never add CORS headers. Hono's csrf() is left
   // out because it only looks at the types of a form, all refused here already.
@@ -116,7 +122,12 @@ export function createApp(deps: {
     });
   });
 
-  if (mode === 'password') app.route('/api', signInRoutes(deps));
+  if (mode === 'password') {
+    const clientOf = createClientAddress(env.trustedProxies);
+    const clientAddress = (c: Context) =>
+      clientOf(remoteAddress(c), c.req.header('X-Forwarded-For'));
+    app.route('/api', signInRoutes({ ...deps, clientAddress }));
+  }
 
   // The rest of the API needs to be signed in. The interface does not: it has no
   // data, and holds the form, or explains why the proxy is refused.

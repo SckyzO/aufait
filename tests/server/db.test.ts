@@ -317,6 +317,18 @@ describe('sessions', () => {
     expect(sessions.valid('old', NOW - 1)).toBe(false);
   });
 
+  test('a new password ends them all, or changes nothing if it fails', () => {
+    const db = open(':memory:');
+    const { auth, sessions } = createStores(db);
+    sessions.add('a', NOW + D);
+    db.exec("CREATE TRIGGER full BEFORE INSERT ON auth BEGIN SELECT RAISE(ABORT, 'full'); END");
+    expect(() => auth.setHash('first')).toThrow('full');
+    expect(sessions.valid('a', NOW)).toBe(true);
+    db.exec('DROP TRIGGER full');
+    auth.setHash('first');
+    expect(sessions.valid('a', NOW)).toBe(false);
+  });
+
   test('remove ends one, clear ends them all', () => {
     const { sessions } = memory();
     for (const id of ['a', 'b', 'c']) sessions.add(id, NOW + D);

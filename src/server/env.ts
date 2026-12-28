@@ -9,6 +9,8 @@ export type Env = {
   logLevel: (typeof LOG_LEVELS)[number];
   demo: (typeof DEMOS)[keyof typeof DEMOS];
   proxy: { header: string; from: string[] } | null;
+  /** The reverse proxies in front, believed when they say who the client is. */
+  trustedProxies: string[];
 };
 
 /** Its message is written for the administrator, and shown to them as it is. */
@@ -31,6 +33,7 @@ export function readEnv(vars: Record<string, string | undefined>): Env {
     logLevel: readLogLevel(vars.LOG_LEVEL || 'info'),
     demo,
     proxy: readProxy(vars.AUTH_PROXY_HEADER || '', vars.AUTH_PROXY_FROM || ''),
+    trustedProxies: readAddresses('TRUSTED_PROXIES', vars.TRUSTED_PROXIES || ''),
   };
 }
 
@@ -55,9 +58,18 @@ function readDemo(value: string): Env['demo'] {
   return DEMOS[value as keyof typeof DEMOS];
 }
 
-function readProxy(header: string, from: string): Env['proxy'] {
-  if (header) return { header, from: readTrusted(from) };
-  if (from) {
+function readProxy(header: string, value: string): Env['proxy'] {
+  if (header) {
+    const from = readAddresses('AUTH_PROXY_FROM', value);
+    if (from.length === 0) {
+      // Without a list, anyone could send the header and be signed in.
+      throw new EnvError(
+        'AUTH_PROXY_HEADER needs AUTH_PROXY_FROM, the addresses of the proxy (10.0.0.2 or 10.0.0.0/24, separated by commas)'
+      );
+    }
+    return { header, from };
+  }
+  if (value) {
     throw new EnvError(
       'AUTH_PROXY_FROM needs AUTH_PROXY_HEADER, the header in which the proxy names the user (Remote-User, for example)'
     );
@@ -65,23 +77,17 @@ function readProxy(header: string, from: string): Env['proxy'] {
   return null;
 }
 
-function readTrusted(value: string): string[] {
-  const from = value
+function readAddresses(name: string, value: string): string[] {
+  const entries = value
     .split(',')
     .map((entry) => entry.trim())
     .filter(Boolean);
-  if (from.length === 0) {
-    // Without a list, anyone could send the header and be signed in.
-    throw new EnvError(
-      'AUTH_PROXY_HEADER needs AUTH_PROXY_FROM, the addresses of the proxy (10.0.0.2 or 10.0.0.0/24, separated by commas)'
-    );
-  }
-  for (const entry of from) {
+  for (const entry of entries) {
     if (!isAddressOrRange(entry)) {
-      throw new EnvError(`AUTH_PROXY_FROM: "${entry}" is not an IP address or a CIDR range`);
+      throw new EnvError(`${name}: "${entry}" is not an IP address or a CIDR range`);
     }
   }
-  return from;
+  return entries;
 }
 
 function isAddressOrRange(entry: string): boolean {

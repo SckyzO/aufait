@@ -174,6 +174,18 @@ test('the headers restrict what a page can do', async () => {
   expect(headers.has('strict-transport-security')).toBe(false);
 });
 
+// Without this, a proxy told to cache what does not refuse it (proxy_cache_valid
+// in nginx) would hand my lists to someone who is not signed in.
+test('no cache may keep an answer of the API', async () => {
+  const { stores, send } = start();
+  const cacheOf = async (path: string) => (await send('GET', path)).headers.get('cache-control');
+  for (const path of ['/api/session', '/api/overview', '/api/settings', '/api/unknown']) {
+    expect(await cacheOf(path)).toBe('no-store');
+  }
+  stores.sessions.valid = () => false;
+  expect(await cacheOf('/api/overview')).toBe('no-store');
+});
+
 describe('the interface', () => {
   let dir: string;
   beforeEach(() => {

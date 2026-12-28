@@ -20,6 +20,7 @@ function start({ env = {} as Record<string, string>, data = EMPTY, signedIn = tr
   const db = openDatabase(':memory:');
   const stores = createStores(db);
   if (signedIn) stores.sessions.valid = () => true;
+  const written: string[] = [];
   const state = { now: NOW, data };
   const now = () => state.now;
   const app = createApp({
@@ -27,7 +28,7 @@ function start({ env = {} as Record<string, string>, data = EMPTY, signedIn = tr
     stores,
     snapshot: parsed.demo === 'off' ? () => state.data : startDemo(parsed.demo, stores, now),
     now,
-    log: createLogger('error', () => {}),
+    log: createLogger('warn', (line) => written.push(line)),
     setupCode: null,
     remoteAddress: () => '192.0.2.1',
     webRoot: null,
@@ -45,7 +46,7 @@ function start({ env = {} as Record<string, string>, data = EMPTY, signedIn = tr
   const overview = async (query = '', headers = {}) =>
     (await get<Overview>(`/api/overview${query}`, headers)).body;
   const inbox = async () => (await get<Inbox>('/api/inbox')).body;
-  return { db, stores, state, send, get, overview, inbox };
+  return { db, stores, written, state, send, get, overview, inbox };
 }
 
 /** One repository per space, and one item in each: assigned to me, so in "todo". */
@@ -216,6 +217,22 @@ describe('the visit', () => {
     expect((await overview()).visitRef).toBe(NOW);
   });
 
+  // A page of a neighbouring site can load this address, without me reading anything.
+  test.each<[string | undefined, boolean]>([
+    ['same-origin', true],
+    [undefined, true], // an old browser, or curl
+    ['same-site', false],
+    ['cross-site', false],
+    ['none', false],
+  ])('a request whose Sec-Fetch-Site is %s counts: %s', async (site, counts) => {
+    for (const path of VIEWS) {
+      const { stores, get } = start();
+      const headers = site === undefined ? {} : { 'Sec-Fetch-Site': site };
+      expect((await get(path, headers)).status).toBe(200);
+      expect(stores.visit.get().lastRequestAt).toBe(counts ? NOW : null);
+    }
+  });
+
   test.each<[string, unknown]>([
     ['POST', { ids: ['a'], action: 'seen' }],
     ['POST', { ids: ['a'], action: 'snooze', until: null }],
@@ -227,6 +244,49 @@ describe('the visit', () => {
     state.now += 20 * MIN;
     await send('GET', '/api/overview');
     expect(stores.visit.get()).toEqual({ reference: null, lastRequestAt: NOW + 20 * MIN });
+  });
+});
+
+// A full disk, or another process that holds the file.
+describe('when nothing can be written', () => {
+  function startReadOnly() {
+    const app = start({ data: twoSpaces() });
+    const visit = { reference: NOW - 2 * D, lastRequestAt: NOW - D };
+    app.stores.visit.set(visit);
+    app.stores.marks.snooze(new Map([[A, NOW - D]]), NOW);
+    app.stores.marks.snooze(new Map([[B, NOW - D]]), NOW + D);
+    const marks = app.stores.marks.all();
+    app.db.exec('PRAGMA query_only = 1');
+    const expectUnchanged = () => {
+      expect(app.stores.visit.get()).toEqual(visit);
+      expect(app.stores.marks.all()).toEqual(marks);
+    };
+    return { ...app, expectUnchanged };
+  }
+
+  test('a view answers with what is known, and the log says why', async () => {
+    const { get, inbox, overview, written, expectUnchanged } = startReadOnly();
+    expect((await overview()).visitRef).toBe(NOW - 2 * D);
+    const { todo, snoozed } = await inbox();
+    // The first snooze ends now: it shows, even if this cannot be saved.
+    expect([todo, snoozed].map((rows) => rows.map(({ id }) => id))).toEqual([[A], [B]]);
+    expect((await get('/api/subset/todo', { 'X-Background': '1' })).status).toBe(200);
+    expectUnchanged();
+    const entry = { level: 'warn', event: 'visit_not_saved', error: { name: 'Error' } };
+    expect(written.map((line) => JSON.parse(line))).toMatchObject([entry, entry, entry]);
+  });
+
+  test.each<[string, unknown]>([
+    ['POST', { ids: [A], action: 'seen' }],
+    ['POST', { ids: [A], action: 'snooze', until: null }],
+    ['PUT', { marks: [] }],
+  ])('%s %o is an error', async (method, body) => {
+    const { send, expectUnchanged } = startReadOnly();
+    expect(await send(method, '/api/marks', body)).toEqual({
+      status: 500,
+      body: { error: 'internal' },
+    });
+    expectUnchanged();
   });
 });
 

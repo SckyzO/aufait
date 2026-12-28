@@ -22,11 +22,11 @@ type Deps = {
   now: () => number;
   log: Logger;
   setupCode: string | null;
-  remoteAddress: (c: Context) => string;
+  clientAddress: (c: Context) => string;
 };
 
 /** Setup and sign-in: the only writes that need no session. */
-export function signInRoutes({ stores, now, log, setupCode, remoteAddress }: Deps): Hono {
+export function signInRoutes({ stores, now, log, setupCode, clientAddress }: Deps): Hono {
   const { auth, sessions, settings } = stores;
   const throttle = createThrottle();
   const gate = createGate();
@@ -50,7 +50,7 @@ export function signInRoutes({ stores, now, log, setupCode, remoteAddress }: Dep
       if (setupCode === null || auth.hash() !== null) throw new HTTPException(404);
       if (!input.success) throw new HTTPException(400);
       const { code, password, language } = input.data;
-      const address = plainAddress(remoteAddress(c));
+      const address = plainAddress(clientAddress(c));
       const refused = refuse(c, address);
       if (refused) return refused;
       if (!sameSecret(code, setupCode)) {
@@ -69,7 +69,7 @@ export function signInRoutes({ stores, now, log, setupCode, remoteAddress }: Dep
     .post('/login', async (c) => {
       const input = loginSchema.safeParse(await readJson(c));
       if (!input.success) throw new HTTPException(400);
-      const address = plainAddress(remoteAddress(c));
+      const address = plainAddress(clientAddress(c));
       const refused = refuse(c, address);
       if (refused) return refused;
       if (!(await gate.run(() => verifyPassword(input.data.password, auth.hash())))) {

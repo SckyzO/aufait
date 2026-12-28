@@ -55,7 +55,10 @@ function start(): void {
   });
 
   process.on('SIGTERM', () => {
-    server.close(() => db.close());
+    // Fails for a second signal: the first one closes the database.
+    server.close((error) => {
+      if (!error) db.close();
+    });
     // A client that never finishes its request would hold the server up.
     setTimeout(() => {
       if ('closeAllConnections' in server) server.closeAllConnections();

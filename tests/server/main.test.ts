@@ -9,6 +9,7 @@ import {
   rmSync,
   statSync,
 } from 'node:fs';
+import { request } from 'node:http';
 import { type AddressInfo, connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -70,6 +71,18 @@ async function launchReady(env?: Record<string, string>) {
   return server;
 }
 
+/** A request whose body never comes. */
+async function startSlowRequest(port: number) {
+  const slow = connect(port, '127.0.0.1');
+  slow.on('error', () => {});
+  await once(slow, 'connect');
+  slow.write('POST /api/login HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\n');
+  slow.write('Content-Type: application/json\r\nContent-Length: 99\r\n\r\n');
+  // The server answers this once it has taken the request in charge.
+  await once(slow, 'data');
+  return slow;
+}
+
 const events = (stdout: string) =>
   stdout
     .split('\n')
@@ -116,17 +129,31 @@ test('only its owner can read what it writes', async () => {
 
 test('a client that never finishes its request does not hold up the stop', async () => {
   const { child, closed, port } = await launchReady();
-  const slow = connect(port, '127.0.0.1');
-  slow.on('error', () => {});
-  await once(slow, 'connect');
-  slow.write('POST /api/login HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\n');
-  slow.write('Content-Type: application/json\r\nContent-Length: 99\r\n\r\n');
-  // The server answers this once it has taken the request in charge.
-  await once(slow, 'data');
+  const slow = await startSlowRequest(port);
   const before = Date.now();
   child.kill('SIGTERM');
   expect(await closed).toBe(0);
   expect(Date.now() - before).toBeLessThan(8000);
+  slow.destroy();
+}, 30_000);
+
+// Whoever finds the first one slow sends another.
+test('a second signal during the stop changes nothing', async () => {
+  const { child, closed, port, output } = await launchReady();
+  const slow = await startSlowRequest(port);
+  child.kill('SIGTERM');
+  // It no longer listens: the first signal has been handled.
+  await expect
+    .poll(() =>
+      fetch(`http://127.0.0.1:${port}/healthz`).then(
+        () => 'open',
+        () => 'closed'
+      )
+    )
+    .toBe('closed');
+  child.kill('SIGTERM');
+  expect(await closed).toBe(0);
+  expect(output.stderr).toBe('');
   slow.destroy();
 }, 30_000);
 
@@ -136,6 +163,20 @@ test('limits by the address of the connection', async () => {
   await expect
     .poll(() => events(output.stdout).filter(({ event }) => event === 'login_failed'))
     .toMatchObject([{ address: '127.0.0.1' }]);
+}, 20_000);
+
+// A client may send the header too, and some proxies add theirs on a line of its own.
+test('behind a declared proxy, limits by the client that the last header names', async () => {
+  const { port, output } = await launchReady({ TRUSTED_PROXIES: '127.0.0.1' });
+  const req = request({ port, host: '127.0.0.1', path: '/api/login', method: 'POST' });
+  req.setHeader('Content-Type', 'application/json');
+  req.setHeader('X-Forwarded-For', ['192.0.2.66', '198.51.100.7']);
+  req.end('{"password":"wrong"}');
+  const [res] = await once(req, 'response');
+  expect(res.statusCode).toBe(401);
+  await expect
+    .poll(() => events(output.stdout).filter(({ event }) => event === 'login_failed'))
+    .toMatchObject([{ address: '198.51.100.7' }]);
 }, 20_000);
 
 test('a wrong variable stops the start with its message alone', async () => {

@@ -8,7 +8,7 @@ import { serve } from '@hono/node-server';
 import { afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { createApp } from '../../src/server/app.ts';
 import { hashPassword, verifyPassword } from '../../src/server/auth/password.ts';
-import { createProxyCheck } from '../../src/server/auth/proxy.ts';
+import { createClientAddress, createProxyCheck } from '../../src/server/auth/proxy.ts';
 import { createGate, createThrottle } from '../../src/server/auth/throttle.ts';
 import { openDatabase } from '../../src/server/db/database.ts';
 import { createStores } from '../../src/server/db/stores.ts';
@@ -33,7 +33,8 @@ function start({
   env = {} as Record<string, string>,
   webRoot = null as string | null,
 } = {}) {
-  const stores = createStores(openDatabase(':memory:'));
+  const db = openDatabase(':memory:');
+  const stores = createStores(db);
   if (hash) stores.auth.setHash(hash);
   const written: string[] = [];
   const state = { now: NOW, address: '192.0.2.1' };
@@ -60,7 +61,7 @@ function start({
     send('POST', '/api/setup', { code: CODE, password: PASSWORD, language: 'fr', ...fields });
   const session = async (headers = {}) =>
     (await send('GET', '/api/session', undefined, headers)).json();
-  return { app, stores, written, state, send, login, setup, session };
+  return { app, db, stores, written, state, send, login, setup, session };
 }
 
 const cookieOf = (res: Response) => (res.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
@@ -246,6 +247,19 @@ describe('setup', () => {
     expect(stores.auth.hash()).toBe(passwordHash);
   });
 
+  // The way to replace a password that someone else knows: they may be signed in.
+  test('done again, it ends the sessions opened before', async () => {
+    const { db, send, setup } = start();
+    const settings = async (Cookie: string) =>
+      (await send('GET', '/api/settings', undefined, { Cookie })).status;
+    const old = cookieOf(await setup());
+    expect(await settings(old)).toBe(200);
+    db.exec('DELETE FROM auth');
+    const current = cookieOf(await setup({ password: 'another long password' }));
+    expect(await settings(old)).toBe(401);
+    expect(await settings(current)).toBe(200);
+  });
+
   test('two at the same time: one wins', async () => {
     const { stores, setup } = start();
     const all = await Promise.all([setup(), setup({ password: 'another long password' })]);
@@ -404,6 +418,97 @@ describe('proxy addresses', () => {
   );
 });
 
+describe('client address', () => {
+  const PROXIES = ['10.0.0.2', '10.0.1.0/24', 'fd00::/8'];
+  const PROXY = '10.0.0.2';
+  const CLIENT = '198.51.100.7';
+
+  test.each<[string, string, string | undefined, string]>([
+    ['one proxy', PROXY, CLIENT, CLIENT],
+    ['two proxies', PROXY, `${CLIENT}, 10.0.1.9`, CLIENT],
+    ['two proxies of both kinds', 'fd00::2', `${CLIENT},10.0.0.2 , fd12::1`, CLIENT],
+    ['what the client wrote stays on the left', PROXY, `192.0.2.66, ${CLIENT}`, CLIENT],
+    ['even the address of a proxy', PROXY, `192.0.2.66, 10.0.1.9, ${CLIENT}`, CLIENT],
+    ['even nonsense', PROXY, `<script>, , ${CLIENT}`, CLIENT],
+    ['a proxy written as IPv6', '::ffff:10.0.0.2', `${CLIENT}, ::ffff:10.0.1.9`, CLIENT],
+    ['a proxy written as IPv6, in hexadecimal', PROXY, `${CLIENT}, ::ffff:a00:109`, CLIENT],
+    ['an IPv6 client', PROXY, '2001:db8::7', '2001:db8::7'],
+    ['no header', PROXY, undefined, PROXY],
+    ['an empty header', PROXY, '', PROXY],
+    ['nothing after the last comma', PROXY, `${CLIENT},`, PROXY],
+    ['a port', PROXY, `${CLIENT}:4711`, PROXY],
+    ['an IPv6 address with a port', PROXY, '[2001:db8::7]:4711', PROXY],
+    ['a name', PROXY, 'unknown', PROXY],
+    ['nonsense before a second proxy', PROXY, `${CLIENT}, unknown, 10.0.1.9`, PROXY],
+    ['only proxies', PROXY, '10.0.1.8, 10.0.1.9', PROXY],
+    ['a connection from elsewhere', '192.0.2.1', CLIENT, '192.0.2.1'],
+    ['a connection without an address', '', CLIENT, ''],
+  ])('%s', (_, address, header, expected) =>
+    expect(createClientAddress(PROXIES)(address, header)).toBe(expected)
+  );
+
+  test('without a declared proxy, the header is ignored', () =>
+    expect(createClientAddress([])(PROXY, CLIENT)).toBe(PROXY));
+
+  // The limit and Fail2ban compare text: one client must have one address.
+  test.each([
+    ['2001:0DB8:0:0::7', '2001:db8::7'],
+    ['::ffff:c633:6407', '::ffff:198.51.100.7'],
+  ])('%s is given as %s', (header, expected) =>
+    expect(createClientAddress(PROXIES)(PROXY, header)).toBe(expected)
+  );
+});
+
+describe('behind a declared proxy', () => {
+  const OWNER = '198.51.100.7';
+  const OTHER = '203.0.113.9';
+
+  // Wrong setup codes count like wrong passwords, without the slow hash.
+  function behind(env: Record<string, string> = { TRUSTED_PROXIES: '10.0.0.2' }) {
+    const server = start({ env });
+    server.state.address = '::ffff:10.0.0.2';
+    const attempt = async (forwardedFor: string) => {
+      const body = { code: 'x', password: PASSWORD, language: 'fr' };
+      const headers = { 'X-Forwarded-For': forwardedFor };
+      return (await server.send('POST', '/api/setup', body, headers)).status;
+    };
+    return { ...server, attempt };
+  }
+
+  test('five failures block their client only, and the log names it', async () => {
+    const { attempt, login, written } = behind();
+    for (let i = 0; i < 5; i++) expect(await attempt(`::ffff:${OTHER}`)).toBe(401);
+    expect(await attempt(OTHER)).toBe(429);
+    expect(await attempt(OWNER)).toBe(401);
+    // The same limit for passwords, with the same address.
+    expect((await login('wrong', { 'X-Forwarded-For': OTHER })).status).toBe(429);
+    expect((await login('wrong', { 'X-Forwarded-For': OWNER })).status).toBe(401);
+    expect(written.map((line) => JSON.parse(line).address)).toEqual([
+      ...Array<string>(5).fill(OTHER),
+      OWNER,
+      OWNER,
+    ]);
+  });
+
+  test('a client that writes the header itself neither escapes nor blocks another', async () => {
+    const { attempt } = behind();
+    for (let i = 0; i < 5; i++) {
+      expect(await attempt(`192.0.2.${i}, ${OWNER}, ${OTHER}`)).toBe(401);
+    }
+    expect(await attempt(`192.0.2.9, ${OTHER}`)).toBe(429);
+    expect(await attempt(`10.0.0.2, ${OTHER}`)).toBe(429);
+    expect(await attempt(OWNER)).toBe(401);
+  });
+
+  test('from another address, the header changes nothing', async () => {
+    const { attempt, state, written } = behind();
+    state.address = '10.0.0.3';
+    for (let i = 0; i < 5; i++) expect(await attempt(`192.0.2.${i}`)).toBe(401);
+    expect(await attempt(OWNER)).toBe(429);
+    expect(new Set(written.map((line) => JSON.parse(line).address))).toEqual(new Set(['10.0.0.3']));
+  });
+});
+
 describe('behind an authentication proxy', () => {
   const PROXY = { AUTH_PROXY_HEADER: 'Remote-User', AUTH_PROXY_FROM: '10.0.0.2' };
   const servers: ReturnType<typeof serve>[] = [];
@@ -476,6 +581,27 @@ describe('behind an authentication proxy', () => {
     expect(written.map((line) => JSON.parse(line))).toMatchObject([
       { level: 'warn', event: 'proxy_refused', address },
     ]);
+  });
+
+  // The declared address is that of a connection: a header must not stand for it.
+  test('X-Forwarded-For never replaces the address of the connection', async () => {
+    for (const [address, forwardedFor, status] of [
+      ['10.0.0.9', '10.0.0.2', 401],
+      ['10.0.0.2', '198.51.100.7', 200],
+    ] as const) {
+      const { app, state, written } = start({
+        env: { ...PROXY, TRUSTED_PROXIES: address },
+      });
+      state.address = address;
+      const headers = { 'Remote-User': 'someone', 'X-Forwarded-For': forwardedFor };
+      const incoming = { headersDistinct: { 'remote-user': ['someone'] } };
+      const res = await app.request('/api/settings', { headers }, { incoming });
+      expect(res.status).toBe(status);
+      // It tells which address to declare.
+      expect(written.map((line) => JSON.parse(line).address)).toEqual(
+        status === 401 ? [address] : []
+      );
+    }
   });
 
   test('there is no password to set or to give', async () => {

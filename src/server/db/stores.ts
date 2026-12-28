@@ -12,13 +12,14 @@ export function createStores(db: Db) {
   function atomic<T>(run: () => T): T {
     return db.isTransaction ? run() : transaction(db, run);
   }
+  const sessions = sessionsStore(db);
   return {
     atomic,
     settings: settingsStore(db),
     marks: marksStore(db, atomic),
     visit: visitStore(db),
-    auth: authStore(db),
-    sessions: sessionsStore(db),
+    auth: authStore(db, atomic, sessions),
+    sessions,
   };
 }
 
@@ -144,7 +145,11 @@ function visitStore(db: Db) {
   };
 }
 
-function authStore(db: Db) {
+function authStore(
+  db: Db,
+  atomic: <T>(run: () => T) => T,
+  sessions: ReturnType<typeof sessionsStore>
+) {
   const select = db.prepare('SELECT password_hash AS hash FROM auth');
   const upsert = db.prepare(
     `INSERT INTO auth (id, password_hash) VALUES (1, ?)
@@ -152,8 +157,12 @@ function authStore(db: Db) {
   );
   return {
     hash: (): string | null => (select.get() as { hash: string } | undefined)?.hash ?? null,
+    /** Ends every session: whoever knew the old password may have opened one. */
     setHash(hash: string): void {
-      upsert.run(hash);
+      atomic(() => {
+        sessions.clear();
+        upsert.run(hash);
+      });
     },
   };
 }
