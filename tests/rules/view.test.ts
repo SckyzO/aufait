@@ -1,0 +1,663 @@
+import { describe, expect, test } from 'vitest';
+import { LATE_MINUTES } from '../../src/rules/reasons.ts';
+import { buildView } from '../../src/rules/view.ts';
+import { IDLE, type SubsetKey } from '../../src/shared/api.ts';
+import type { Item, Mark, Repo, Snapshot, SourceStatus } from '../../src/shared/model.ts';
+import { D, type ItemFields, mine, mk, NOW, OPT, other, pull } from './build.ts';
+
+const W = 7 * D;
+const MINUTE = 60_000;
+const RED = { state: 'failure', at: NOW - D } as const;
+type Input = Parameters<typeof buildView>[0];
+
+const SOURCE: SourceStatus = {
+  id: 'source',
+  name: 'Forge',
+  kind: 'forgejo',
+  paused: false,
+  lastSuccessAt: NOW,
+  unreadableRepos: 0,
+  problem: null,
+};
+const PERSONAL = { id: 's1', name: 'Personal' };
+const WORK = { id: 's2', name: 'Work' };
+
+/** Each repository with its items, whose ids follow from their place. */
+function world(...repos: [Partial<Repo>, ItemFields[]][]): Snapshot {
+  const built = repos.map(([fields, items], r) => {
+    const id = `forge.example/${r}`;
+    const [, repo] = mk({}, { id, name: `repo-${r}`, ...fields });
+    const own = items.map(
+      (item, i) => mk({ id: `${id}#${i}`, repoId: id, number: i, title: `${r}/${i}`, ...item })[0]
+    );
+    return { repo, items: own };
+  });
+  return {
+    repos: built.map(({ repo }) => repo),
+    items: built.flatMap(({ items }) => items),
+    spaces: [PERSONAL, WORK],
+    sources: [SOURCE],
+  };
+}
+
+const viewOf = (snapshot: Snapshot, more: Partial<Input> = {}) =>
+  buildView({
+    snapshot,
+    marks: [],
+    visitRef: NOW - 2 * D,
+    options: OPT,
+    spaceId: null,
+    weeks: 12,
+    lateMinutes: LATE_MINUTES,
+    demo: false,
+    ...more,
+  });
+type View = ReturnType<typeof viewOf>;
+
+const size = (view: View, key: SubsetKey) => {
+  const { items, repos } = view.select(key);
+  return items.length + repos.length;
+};
+const titles = (view: View, key: SubsetKey) => view.select(key).items.map(({ title }) => title);
+
+const assigned = (days: number, more: ItemFields = {}): ItemFields => ({
+  createdAt: NOW - days * D,
+  assignedAt: NOW - days * D,
+  ...more,
+});
+const inReview = (days: number): ItemFields => ({
+  ...mine,
+  type: 'pr',
+  pr: pull({ reviewPending: true }),
+  myLastAt: NOW - days * D,
+  lastHuman: { at: NOW - days * D, byMe: true, kind: 'commit' },
+});
+const bot = (more: ItemFields = {}): ItemFields => ({
+  type: 'pr',
+  authorIsBot: true,
+  pr: pull(),
+  ...more,
+});
+const closed = (at: number, more: ItemFields = {}): ItemFields => ({
+  state: 'closed',
+  createdAt: NOW - 200 * D,
+  closedAt: at,
+  updatedAt: at,
+  ...more,
+});
+
+// mulberry32: the same seed always gives the same items.
+function seeded(seed: number) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function randomInput(seed: number): Pick<Input, 'snapshot' | 'marks'> {
+  const random = seeded(seed);
+  const chance = (p: number) => random() < p;
+  const pick = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)] as T;
+  // Whole days half of the time, to land on the limits.
+  const past = (days: number) =>
+    NOW - (chance(0.5) ? Math.floor(random() * days) * D : Math.floor(random() * days * D));
+  const maybe = (p: number, days: number) => (chance(p) ? past(days) : null);
+  const ci = () => ({
+    state: pick(['success', 'failure', 'pending', 'none', 'unknown'] as const),
+    at: maybe(0.8, 30),
+  });
+
+  const repos = Array.from({ length: 25 }, (): [Partial<Repo>, ItemFields[]] => [
+    {
+      name: pick(['alpha', 'beta', 'gamma', 'delta']),
+      follow: pick(['full', 'full', 'mine', 'elsewhere']),
+      spaceId: pick([PERSONAL.id, WORK.id, null, 'deleted']),
+      canAdmin: chance(0.6),
+      canMerge: chance(0.6),
+      readable: chance(0.9),
+      defaultCi: ci(),
+    },
+    Array.from({ length: Math.floor(random() * 30) }, (): ItemFields => {
+      const createdAt = past(250);
+      const state = pick(['open', 'open', 'closed', 'merged'] as const);
+      const isPull = state === 'merged' || chance(0.5);
+      const authorIsMe = chance(0.3);
+      return {
+        type: isPull ? 'pr' : 'issue',
+        author: pick(['stranger', 'helper-bot']),
+        authorIsMe,
+        authorIsBot: !authorIsMe && chance(0.2),
+        involvesMe: authorIsMe || chance(0.3),
+        state,
+        draft: isPull && chance(0.2),
+        createdAt,
+        updatedAt: past(250),
+        closedAt: state === 'open' ? null : past(250),
+        assignedAt: maybe(0.1, 60),
+        mentionedAt: maybe(0.1, 60),
+        myLastAt: maybe(0.4, 60),
+        lastHuman: {
+          at: past(60),
+          byMe: chance(0.5),
+          kind: pick(['open', 'message', 'review', 'commit'] as const),
+        },
+        pr: isPull
+          ? pull({ ci: ci(), conflictSince: maybe(0.1, 9), reviewPending: chance(0.4) })
+          : null,
+      };
+    }),
+  ]);
+  const snapshot = world(...repos);
+  const marks = snapshot.items
+    .filter(() => chance(0.2))
+    .map(({ id }) => ({
+      itemId: id,
+      snooze: chance(0.6) ? { at: past(5), until: chance(0.5) ? NOW + D : null } : null,
+      seenAt: maybe(0.5, 5),
+    }));
+  return { snapshot, marks };
+}
+
+const HAND_MADE: Pick<Input, 'snapshot' | 'marks'> = {
+  snapshot: world(
+    [{ spaceId: PERSONAL.id, defaultCi: RED }, [assigned(1), {}, bot(), closed(NOW - W)]],
+    [{ spaceId: WORK.id, follow: 'mine' }, [{ ...inReview(20), involvesMe: true }, {}, bot()]],
+    [{ follow: 'elsewhere' }, [assigned(3, { involvesMe: true }), closed(NOW - D)]],
+    [{ spaceId: WORK.id }, []]
+  ),
+  marks: [],
+};
+
+const SEEDS = [1, 2, 3];
+
+describe('every counter equals the rows it opens', () => {
+  const inputs: [string, Pick<Input, 'snapshot' | 'marks'>][] = [
+    ['nothing', { snapshot: world(), marks: [] }],
+    ['a few items', HAND_MADE],
+    ...SEEDS.map((seed): [string, Pick<Input, 'snapshot' | 'marks'>] => [
+      `random items, seed ${seed}`,
+      randomInput(seed),
+    ]),
+  ];
+  const cases = inputs.flatMap(([name, input]) =>
+    [null, PERSONAL.id, WORK.id, 'unknown'].flatMap((spaceId) =>
+      ([4, 12, 26] as const).map((weeks) => ({ name, input, spaceId, weeks }))
+    )
+  );
+
+  test.each(cases)('$name, space $spaceId, $weeks weeks', ({ input, spaceId, weeks }) => {
+    const v = viewOf(input.snapshot, { marks: input.marks, spaceId, weeks });
+    const o = v.overview();
+    const inbox = v.inbox();
+    const n = (key: SubsetKey) => size(v, key);
+
+    expect({
+      todo: n('todo'),
+      new: n('new'),
+      nudge: n('nudge'),
+      waiting: n('waiting'),
+      ci_failed: n('ci_failed'),
+      bots: n('bots'),
+      tickets: n('tickets'),
+      asleep: n('asleep'),
+    }).toEqual({
+      todo: o.boxes.todo.count,
+      new: o.boxes.new.count,
+      nudge: o.boxes.nudge.count,
+      waiting: o.boxes.nudge.waiting,
+      ci_failed: o.boxes.ci_failed.count,
+      bots: o.boxes.bots.count,
+      tickets: o.boxes.tickets.count,
+      asleep: o.asleep,
+    });
+    for (const i of o.idle) expect(n(`idle:${i.bucket}`)).toBe(i.count);
+    expect(o.flow).toHaveLength(weeks);
+    for (const w of o.flow) {
+      expect([n(`opened:${w.weeksAgo}`), n(`closed:${w.weeksAgo}`)]).toEqual([w.opened, w.closed]);
+    }
+    for (const r of o.repos) expect(n(`repo:${r.id}`)).toBe(r.open);
+
+    const sum = (list: number[]) => list.reduce((a, b) => a + b, 0);
+    expect(sum(o.idle.map((i) => i.count))).toBe(o.boxes.tickets.count);
+    expect(sum(o.repos.map((r) => r.open))).toBe(o.boxes.tickets.count);
+    expect(sum(o.repos.map((r) => r.bots))).toBe(o.boxes.bots.count);
+
+    for (const list of ['todo', 'waiting', 'new', 'snoozed'] as const) {
+      expect(v.select(list)).toEqual({ key: list, items: inbox[list], repos: [] });
+    }
+    expect(o.todo).toEqual(inbox.todo.slice(0, 5));
+  });
+
+  test('together, the random items reach every counter', () => {
+    const boxes = ['todo', 'waiting', 'nudge', 'new', 'snoozed', 'ci_failed', 'bots', 'tickets'];
+    const weeks = Array.from({ length: 12 }, (_, i) => [`opened:${i}`, `closed:${i}`]).flat();
+    const keys = [...boxes, 'asleep', ...IDLE.map((bucket) => `idle:${bucket}`), ...weeks];
+    const views = SEEDS.map(randomInput).map(({ snapshot, marks }) => viewOf(snapshot, { marks }));
+    const empty = keys.filter((key) => views.every((v) => size(v, key as SubsetKey) === 0));
+    expect(empty).toEqual([]);
+  });
+});
+
+describe('time slices', () => {
+  const keysOf = (item: ItemFields, keys: SubsetKey[], weeks: Input['weeks'] = 12) => {
+    const v = viewOf(world([{}, [item]]), { weeks });
+    return keys.filter((key) => size(v, key) === 1);
+  };
+  const idleKeys = IDLE.map((bucket): SubsetKey => `idle:${bucket}`);
+
+  // prettier-ignore
+  test.each([
+    ['updated in the future', -D, 'lt_1w'],
+    ['now', 0, 'lt_1w'],
+    ['before 7 days', 7 * D - 1, 'lt_1w'],
+    ['7 days', 7 * D, 'w1_4'],
+    ['before 28 days', 28 * D - 1, 'w1_4'],
+    ['28 days', 28 * D, 'm1_3'],
+    ['before 90 days', 90 * D - 1, 'm1_3'],
+    ['90 days', 90 * D, 'm3_6'],
+    ['before 180 days', 180 * D - 1, 'm3_6'],
+    ['180 days', 180 * D, 'gt_6m'],
+    ['years', 2000 * D, 'gt_6m'],
+  ])('idle, %s', (_name, age, bucket) => {
+    const item = { createdAt: NOW - 3000 * D, updatedAt: NOW - age };
+    expect(keysOf(item, idleKeys)).toEqual([`idle:${bucket}`]);
+  });
+
+  const weekKeys = (kind: 'opened' | 'closed') =>
+    Array.from({ length: 30 }, (_, i): SubsetKey => `${kind}:${i}`);
+
+  // prettier-ignore
+  test.each<[string, number, Input['weeks'], number[]]>([
+    ['in the future', -D, 12, [0]],
+    ['now', 0, 12, [0]],
+    ['before 1 week', W - 1, 12, [0]],
+    ['1 week', W, 12, [1]],
+    ['before 2 weeks', 2 * W - 1, 12, [1]],
+    ['last instant of 4 weeks', 4 * W - 1, 4, [3]],
+    ['4 weeks', 4 * W, 4, []],
+    ['4 weeks, over 12', 4 * W, 12, [4]],
+    ['last instant of 26 weeks', 26 * W - 1, 26, [25]],
+    ['26 weeks', 26 * W, 26, []],
+  ])('opened and closed, %s', (_name, age, weeks, expected) => {
+    const opened = { createdAt: NOW - age };
+    expect(keysOf(opened, weekKeys('opened'), weeks)).toEqual(expected.map((w) => `opened:${w}`));
+    const item = closed(NOW - age, { createdAt: NOW - 3000 * D });
+    expect(keysOf(item, weekKeys('closed'), weeks)).toEqual(expected.map((w) => `closed:${w}`));
+  });
+
+  test('the weeks come oldest first', () => {
+    const { flow } = viewOf(world(), { weeks: 4 }).overview();
+    expect(flow.map((w) => w.weeksAgo)).toEqual([3, 2, 1, 0]);
+  });
+
+  test('asleep from 180 days, or as the option says', () => {
+    const at = (age: number) => ({ createdAt: NOW - 300 * D, updatedAt: NOW - age });
+    const snapshot = world([{}, [at(180 * D), at(180 * D - 1), at(100 * D)]]);
+    expect(titles(viewOf(snapshot), 'asleep')).toEqual(['0/0']);
+    expect(viewOf(snapshot, { options: { ...OPT, asleepDays: 100 } }).overview().asleep).toBe(3);
+  });
+});
+
+describe('what counts as stock', () => {
+  const stock = (snapshot: Snapshot, more: Partial<Input> = {}) => {
+    const { boxes, idle, flow, asleep } = viewOf(snapshot, more).overview();
+    return { tickets: boxes.tickets, idle, flow, asleep };
+  };
+
+  test('snoozing changes no figure of the stock', () => {
+    const snapshot = world([{}, [assigned(1), assigned(200), {}]]);
+    const marks: Mark[] = snapshot.items.map(({ id }) => ({
+      itemId: id,
+      snooze: { at: NOW, until: null },
+      seenAt: null,
+    }));
+    const v = viewOf(snapshot, { marks });
+    expect(viewOf(snapshot).overview().boxes.todo.count).toBe(2);
+    expect(v.overview().boxes.todo).toEqual({ count: 0, oldest: null });
+    expect(v.inbox().snoozed).toHaveLength(3);
+    expect(stock(snapshot, { marks })).toEqual(stock(snapshot));
+  });
+
+  test('robots, elsewhere and what others do in a repository followed for my items', () => {
+    const snapshot = world(
+      [{ follow: 'full' }, [{}, bot(), bot({ ...closed(NOW - D), type: 'pr' }), closed(NOW - D)]],
+      [{ follow: 'mine' }, [{ involvesMe: true }, {}, bot({ involvesMe: true }), closed(NOW - D)]],
+      [{ follow: 'elsewhere' }, [{ involvesMe: true }, closed(NOW - D, { involvesMe: true })]]
+    );
+    const v = viewOf(snapshot);
+    expect(titles(v, 'tickets').sort()).toEqual(['0/0', '1/0']);
+    expect(titles(v, 'opened:0').sort()).toEqual(['0/0', '1/0']);
+    expect(titles(v, 'closed:0')).toEqual(['0/3']);
+    expect(titles(v, 'bots')).toEqual(['0/1']);
+  });
+
+  test('a robot named in the options is one everywhere', () => {
+    const byHelper: ItemFields = { type: 'pr', author: 'Helper' };
+    const snapshot = world([
+      {},
+      [
+        { ...byHelper, pr: pull({ ci: RED }) },
+        { ...byHelper, pr: pull() },
+      ],
+    ]);
+    const { boxes, repos } = viewOf(snapshot, {
+      options: { ...OPT, botNames: ['helper'] },
+    }).overview();
+    expect(boxes.bots).toEqual({ count: 2, failed: 1 });
+    expect(boxes.tickets.count).toBe(0);
+    expect(repos).toMatchObject([{ state: 'watch', open: 0, bots: 2 }]);
+  });
+
+  test('an issue opened by a robot is not a pull request to merge', () => {
+    const { boxes, repos } = viewOf(world([{}, [{ authorIsBot: true }]])).overview();
+    expect(boxes.bots.count).toBe(0);
+    expect(repos).toMatchObject([{ state: 'calm', open: 0, bots: 0 }]);
+  });
+});
+
+describe('order of the lists', () => {
+  test('requests from others come before my pull requests, the oldest first', () => {
+    const myPull = (p: Parameters<typeof pull>[0], more: ItemFields = {}): ItemFields => ({
+      ...mine,
+      createdAt: NOW - 50 * D,
+      type: 'pr',
+      pr: pull(p),
+      ...more,
+    });
+    const snapshot = world([
+      {},
+      [
+        myPull({ ci: { state: 'failure', at: NOW - 40 * D } }),
+        assigned(2),
+        myPull({ conflictSince: NOW - 45 * D }),
+        assigned(9),
+        myPull({}, other(5)), // someone wrote to me on it: a request like the others
+      ],
+    ]);
+    const v = viewOf(snapshot);
+    expect(titles(v, 'todo')).toEqual(['0/3', '0/4', '0/1', '0/2', '0/0']);
+    expect(v.overview().boxes.todo).toEqual({ count: 5, oldest: NOW - 45 * D });
+  });
+
+  test('five items at most on the overview, all of them in the inbox', () => {
+    const v = viewOf(world([{}, [1, 2, 3, 4, 5, 6].map((days) => assigned(days))]));
+    expect(v.overview().todo.map((row) => row.title)).toEqual(['0/5', '0/4', '0/3', '0/2', '0/1']);
+    expect(v.inbox().todo).toHaveLength(6);
+  });
+
+  test('waiting: the oldest first, and only some to nudge', () => {
+    const v = viewOf(world([{}, [inReview(3), inReview(20), inReview(14)]]));
+    expect(titles(v, 'waiting')).toEqual(['0/1', '0/2', '0/0']);
+    expect(titles(v, 'nudge')).toEqual(['0/1', '0/2']);
+    expect(v.overview().boxes.nudge).toEqual({ count: 2, waiting: 3 });
+  });
+
+  test('news: the latest first', () => {
+    const since = (hours: number) => ({ createdAt: NOW - (hours * D) / 24 });
+    const v = viewOf(world([{}, [since(5), since(1), since(9)]]));
+    expect(titles(v, 'new')).toEqual(['0/1', '0/0', '0/2']);
+  });
+
+  test('snoozed: the next to come back first, then those without a date', () => {
+    const snapshot = world([{}, [assigned(3), assigned(2), assigned(1)]]);
+    const until = [null, NOW + 2 * D, NOW + D];
+    const marks = snapshot.items.map(({ id }, i) => ({
+      itemId: id,
+      snooze: { at: NOW, until: until[i] ?? null },
+      seenAt: null,
+    }));
+    const { snoozed } = viewOf(snapshot, { marks }).inbox();
+    expect(snoozed.map((row) => [row.title, row.snoozedUntil])).toEqual([
+      ['0/2', NOW + D],
+      ['0/1', NOW + 2 * D],
+      ['0/0', null],
+    ]);
+  });
+
+  test('two items of the same date always come in the same order', () => {
+    const snapshot = world([{}, [assigned(1), assigned(1), {}, {}]]);
+    const reversed = { ...snapshot, items: snapshot.items.toReversed() };
+    const inbox = viewOf(snapshot).inbox();
+    expect([inbox.todo.length, inbox.new.length]).toEqual([2, 2]);
+    expect(viewOf(reversed).inbox()).toEqual(inbox);
+  });
+});
+
+describe('repositories', () => {
+  const names = (view: View) => view.overview().repos.map(({ name }) => name);
+
+  test('sorted by space, as the spaces are ordered, then by name', () => {
+    const snapshot = world(
+      [{ name: 'zebra' }, []],
+      [{ name: 'beta', spaceId: WORK.id }, []],
+      [{ name: 'Gamma', spaceId: PERSONAL.id }, []],
+      [{ name: 'delta', spaceId: PERSONAL.id }, []],
+      [{ name: 'apple', spaceId: 'deleted' }, []],
+      [{ name: 'alpha', spaceId: WORK.id }, []]
+    );
+    expect(names(viewOf(snapshot))).toEqual(['delta', 'Gamma', 'alpha', 'beta', 'apple', 'zebra']);
+    const swapped = { ...snapshot, spaces: [WORK, PERSONAL] };
+    expect(names(viewOf(swapped)).slice(0, 2)).toEqual(['alpha', 'beta']);
+  });
+
+  test('the same name twice: by owner, then always in the same order', () => {
+    const named = (owner: string): [Partial<Repo>, ItemFields[]] => [{ name: 'site', owner }, []];
+    const snapshot = world(named('zoe'), named('bob'), named('bob'));
+    const ids = ['forge.example/1', 'forge.example/2', 'forge.example/0'];
+    for (const repos of [snapshot.repos, snapshot.repos.toReversed()]) {
+      expect(
+        viewOf({ ...snapshot, repos })
+          .overview()
+          .repos.map(({ id }) => id)
+      ).toEqual(ids);
+    }
+  });
+
+  test('a change of state moves nothing', () => {
+    const calm = world([{ name: 'a' }, []], [{ name: 'b' }, []], [{ name: 'c', pinned: true }, []]);
+    const busy = world(
+      [{ name: 'a' }, []],
+      [{ name: 'b', defaultCi: RED }, []],
+      [{ name: 'c', pinned: true }, [assigned(1)]]
+    );
+    expect(names(viewOf(calm))).toEqual(['a', 'b', 'c']);
+    expect(names(viewOf(busy))).toEqual(['a', 'b', 'c']);
+  });
+
+  test('the red ones, whatever their state, and the first of them', () => {
+    const snapshot = world(
+      [{ name: 'zebra', defaultCi: RED }, []],
+      [{ name: 'busy', defaultCi: RED }, [assigned(1)]],
+      [{ name: 'green' }, []]
+    );
+    const v = viewOf(snapshot);
+    expect(v.overview().boxes.ci_failed).toEqual({ count: 2, first: 'busy' });
+    expect(v.select('ci_failed').repos.map((r) => [r.name, r.state])).toEqual([
+      ['busy', 'todo'],
+      ['zebra', 'ci_failed'],
+    ]);
+  });
+
+  test('only the followed ones, and those with an item of mine', () => {
+    const snapshot = world(
+      [{ name: 'full' }, []],
+      [{ name: 'mine', follow: 'mine' }, [{ involvesMe: true }]],
+      [{ name: 'mine-without-item', follow: 'mine' }, [{}, closed(NOW - D, { involvesMe: true })]],
+      [{ name: 'elsewhere', follow: 'elsewhere' }, [assigned(1, { involvesMe: true })]]
+    );
+    const v = viewOf(snapshot);
+    expect(names(v)).toEqual(['full', 'mine']);
+    expect(titles(v, 'todo')).toEqual(['3/0']);
+    expect(titles(v, 'closed:0')).toEqual(['2/1']);
+  });
+
+  test('a row says all there is to show', () => {
+    const snapshot = world([{ spaceId: WORK.id, pinned: true }, [assigned(1), {}, bot()]]);
+    expect(viewOf(snapshot).overview().repos).toEqual([
+      {
+        id: 'forge.example/0',
+        owner: 'acme',
+        name: 'repo-0',
+        url: 'https://forge.example/acme/widget',
+        kind: 'forgejo',
+        spaceId: WORK.id,
+        pinned: true,
+        state: 'todo',
+        reasons: [{ code: 'todo', count: 1 }],
+        ciUnknown: false,
+        open: 2,
+        bots: 1,
+      },
+    ]);
+  });
+});
+
+test('a row of an item says all there is to show', () => {
+  expect(viewOf(world([{}, [assigned(1)]])).inbox().todo).toEqual([
+    {
+      id: 'forge.example/0#0',
+      repoId: 'forge.example/0',
+      repo: 'repo-0',
+      number: 0,
+      type: 'issue',
+      title: '0/0',
+      url: 'https://forge.example/acme/widget/1',
+      author: 'stranger',
+      state: 'open',
+      reason: 'assigned',
+      since: NOW - D,
+      nudge: false,
+      snoozedUntil: null,
+    },
+  ]);
+});
+
+test('a snooze that has ended leaves no date on the row', () => {
+  const snapshot = world([{}, [assigned(1)]]);
+  const snooze = { at: NOW - D / 2, until: NOW };
+  const marks = [{ itemId: 'forge.example/0#0', snooze, seenAt: null }];
+  expect(viewOf(snapshot, { marks }).inbox().todo).toMatchObject([{ snoozedUntil: null }]);
+});
+
+describe('filter by space', () => {
+  const content = (spaceId: string): [Partial<Repo>, ItemFields[]] => [
+    { spaceId, defaultCi: RED },
+    [
+      assigned(1),
+      inReview(20),
+      {},
+      bot({ pr: pull({ ci: RED }) }),
+      closed(NOW - D),
+      { createdAt: NOW - 300 * D, updatedAt: NOW - 200 * D, ...inReview(1) },
+    ],
+  ];
+
+  test('applies to every figure and every list', () => {
+    const alone = world(content(PERSONAL.id));
+    const both = world(content(PERSONAL.id), content(WORK.id));
+    const marks = [{ itemId: 'forge.example/1#2', snooze: { at: NOW, until: null }, seenAt: null }];
+    const filtered = viewOf(both, { marks, spaceId: PERSONAL.id });
+    const expected = viewOf(alone);
+    expect(size(viewOf(both, { marks }), 'todo')).toBe(2);
+    expect(size(filtered, 'todo')).toBe(1);
+    expect(filtered.overview()).toEqual(expected.overview());
+    expect(filtered.inbox()).toEqual(expected.inbox());
+    expect(size(filtered, 'repo:forge.example/1')).toBe(0);
+  });
+
+  test('applies to an item from elsewhere, which keeps the name of its repository', () => {
+    const elsewhere = { name: 'far', follow: 'elsewhere', spaceId: WORK.id } as const;
+    const snapshot = world([elsewhere, [assigned(1, { involvesMe: true })]]);
+    for (const spaceId of [null, WORK.id]) {
+      expect(viewOf(snapshot, { spaceId }).inbox().todo).toMatchObject([{ repo: 'far' }]);
+    }
+    expect(viewOf(snapshot, { spaceId: PERSONAL.id }).inbox().todo).toEqual([]);
+  });
+
+  test('the spaces and the sources do not depend on it', () => {
+    const o = viewOf(world(), { spaceId: WORK.id }).overview();
+    expect(o.spaces).toEqual([PERSONAL, WORK]);
+    expect(o.sources).toHaveLength(1);
+  });
+});
+
+describe('late sources', () => {
+  const lateOf = (source: Partial<SourceStatus>) => {
+    const snapshot = { ...world(), sources: [{ ...SOURCE, ...source }] };
+    return viewOf(snapshot)
+      .overview()
+      .sources.map((s) => s.late);
+  };
+  // prettier-ignore
+  test.each<[string, Partial<SourceStatus>, boolean]>([
+    ['up to date', {}, false],
+    ['exactly at the limit', { lastSuccessAt: NOW - 120 * MINUTE }, false],
+    ['past the limit', { lastSuccessAt: NOW - 120 * MINUTE - 1 }, true],
+    ['never synchronised', { lastSuccessAt: null }, true],
+    ['token refused a moment ago', { problem: 'unauthorized' }, true],
+    ['unreachable, but not for long', { problem: 'unreachable' }, false],
+    ['paused', { paused: true, lastSuccessAt: null, problem: 'unauthorized' }, false],
+  ])('%s', (_name, source, late) => {
+    expect(lateOf(source)).toEqual([late]);
+  });
+});
+
+describe('nothing to show is not an error', () => {
+  const EMPTY = { items: [], repos: [] };
+
+  test('no repository, no source', () => {
+    const v = viewOf({ repos: [], items: [], spaces: [], sources: [] }, { visitRef: null });
+    expect(v.overview()).toEqual({
+      demo: false,
+      now: NOW,
+      visitRef: null,
+      spaces: [],
+      sources: [],
+      boxes: {
+        todo: { count: 0, oldest: null },
+        new: { count: 0 },
+        nudge: { count: 0, waiting: 0 },
+        ci_failed: { count: 0, first: null },
+        bots: { count: 0, failed: 0 },
+        tickets: { count: 0 },
+      },
+      todo: [],
+      flow: Array.from({ length: 12 }, (_, i) => ({ weeksAgo: 11 - i, opened: 0, closed: 0 })),
+      repos: [],
+      idle: IDLE.map((bucket) => ({ bucket, count: 0 })),
+      asleep: 0,
+    });
+    expect(v.inbox()).toEqual({ todo: [], waiting: [], new: [], snoozed: [] });
+  });
+
+  test.each([
+    'nope',
+    '',
+    'repo:nope',
+    'idle:nope',
+    'opened:-1',
+    'opened:00',
+    'opened:12',
+    'closed:',
+    'constructor',
+  ])('unknown key "%s"', (key) => {
+    const v = viewOf(HAND_MADE.snapshot);
+    expect(v.select(key as SubsetKey)).toEqual({ key, ...EMPTY });
+  });
+
+  test('an unknown space', () => {
+    const v = viewOf(HAND_MADE.snapshot, { spaceId: 'nope' });
+    expect(v.overview().repos).toEqual([]);
+    expect(v.inbox()).toEqual({ todo: [], waiting: [], new: [], snoozed: [] });
+  });
+
+  test('an item whose repository is gone, a repository whose source is gone', () => {
+    const orphan: Item = { ...mk(assigned(1))[0], repoId: 'gone' };
+    const { repos } = world([{}, []]);
+    const v = viewOf({ repos, items: [orphan], spaces: [], sources: [] });
+    expect(v.inbox().todo).toEqual([]);
+    expect(v.overview().repos).toMatchObject([{ kind: '', state: 'calm' }]);
+  });
+});
