@@ -1,0 +1,86 @@
+import { type Context, Hono } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import { z } from 'zod';
+import { DAY, RULE_DEFAULTS } from '../../rules/reasons.ts';
+import { lastEventAt } from '../../rules/snooze.ts';
+import type { Item, Mark, Repo, Snapshot } from '../../shared/model.ts';
+import type { Stores } from '../db/stores.ts';
+import { recordVisit } from './view.ts';
+
+const MAX_ITEMS = 500;
+const MAX_SNOOZE = 366 * DAY; // a year from today, even over a 29 February
+
+// A host name has 253 characters at most; the rest is a port and two numbers.
+const itemId = z.string().max(300);
+const date = z.int().nonnegative();
+
+const ids = z.array(itemId).min(1).max(MAX_ITEMS);
+const changeSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('snooze'), ids, until: date.nullable() }),
+  z.object({ action: z.literal('seen'), ids }),
+]);
+const undoSchema = z.object({
+  marks: z
+    .array(
+      z.object({
+        itemId,
+        // Its deadline may have passed since the change that is being undone.
+        snooze: z.object({ at: date, until: date.nullable() }).nullable(),
+        seenAt: date.nullable(),
+      })
+    )
+    .max(MAX_ITEMS),
+});
+
+async function readBody<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
+  const input = schema.safeParse(await c.req.json().catch(() => undefined));
+  if (!input.success) throw new HTTPException(400);
+  return input.data;
+}
+
+export function marksRoutes(deps: {
+  stores: Stores;
+  snapshot: () => Snapshot;
+  now: () => number;
+}): Hono {
+  const { stores } = deps;
+
+  /** The others are left out: they are gone, or never were. */
+  function findItems(ids: string[]): { item: Item; repo: Repo }[] {
+    const { items, repos } = deps.snapshot();
+    const wanted = new Set(ids);
+    const byId = new Map(repos.map((repo) => [repo.id, repo]));
+    return items.flatMap((item) => {
+      const repo = wanted.has(item.id) && byId.get(item.repoId);
+      return repo ? [{ item, repo }] : [];
+    });
+  }
+
+  return new Hono()
+    .post('/marks', async (c) => {
+      const change = await readBody(c, changeSchema);
+      const now = deps.now();
+      if (change.action === 'snooze' && change.until !== null) {
+        if (change.until <= now || change.until > now + MAX_SNOOZE) throw new HTTPException(400);
+      }
+      recordVisit(stores, now);
+
+      const found = findItems(change.ids);
+      if (change.action === 'seen') {
+        const known = found.map(({ item }) => item.id);
+        return c.json<{ previous: Mark[] }>({ previous: stores.marks.seen(known, now) });
+      }
+      const options = { ...RULE_DEFAULTS, now };
+      const events = new Map(
+        found.map(({ item, repo }) => [item.id, lastEventAt(item, repo, options)])
+      );
+      return c.json<{ previous: Mark[] }>({ previous: stores.marks.snooze(events, change.until) });
+    })
+    .put('/marks', async (c) => {
+      const { marks } = await readBody(c, undoSchema);
+      recordVisit(stores, deps.now());
+      const known = new Set(findItems(marks.map((mark) => mark.itemId)).map(({ item }) => item.id));
+      stores.marks.restore(marks.filter((mark) => known.has(mark.itemId)));
+      return c.body(null, 204);
+    });
+}

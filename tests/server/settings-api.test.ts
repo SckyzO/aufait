@@ -16,6 +16,7 @@ function start(webRoot: string | null = null) {
   const app = createApp({
     env: readEnv({}),
     stores,
+    snapshot: () => ({ repos: [], items: [], spaces: [], sources: [] }),
     now: () => Date.UTC(2026, 0, 15, 12),
     log: createLogger('debug', (line) => written.push(line)),
     setupCode: null,

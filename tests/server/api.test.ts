@@ -1,0 +1,420 @@
+import { describe, expect, test } from 'vitest';
+import { createDemo } from '../../src/demo/dataset.ts';
+import { createApp } from '../../src/server/app.ts';
+import { openDatabase } from '../../src/server/db/database.ts';
+import { createStores } from '../../src/server/db/stores.ts';
+import { startDemo } from '../../src/server/demo.ts';
+import { readEnv } from '../../src/server/env.ts';
+import { createLogger } from '../../src/server/log.ts';
+import { IDLE, type Inbox, type Overview, type Subset } from '../../src/shared/api.ts';
+import type { Mark, Snapshot } from '../../src/shared/model.ts';
+import { D, type ItemFields, mk } from '../rules/build.ts';
+
+const NOW = Date.UTC(2026, 0, 15, 12);
+const MIN = 60_000;
+const EMPTY: Snapshot = { repos: [], items: [], spaces: [], sources: [] };
+const VIEWS = ['/api/overview', '/api/inbox', '/api/subset/todo'];
+
+function start({ env = {} as Record<string, string>, data = EMPTY, signedIn = true } = {}) {
+  const parsed = readEnv(env);
+  const stores = createStores(openDatabase(':memory:'));
+  if (signedIn) stores.sessions.valid = () => true;
+  const state = { now: NOW, data };
+  const now = () => state.now;
+  const app = createApp({
+    env: parsed,
+    stores,
+    snapshot: parsed.demo === 'off' ? () => state.data : startDemo(parsed.demo, stores, now),
+    now,
+    log: createLogger('error', () => {}),
+    setupCode: null,
+    remoteAddress: () => '192.0.2.1',
+    webRoot: null,
+  });
+  async function send<T>(method: string, path: string, body?: unknown, headers = {}) {
+    const res = await app.request(path, {
+      method,
+      headers: { Cookie: 'aufait_session=abc', 'Content-Type': 'application/json', ...headers },
+      ...(body !== undefined && { body: typeof body === 'string' ? body : JSON.stringify(body) }),
+    });
+    const text = await res.text();
+    return { status: res.status, body: (text === '' ? null : JSON.parse(text)) as T };
+  }
+  const get = <T>(path: string, headers = {}) => send<T>('GET', path, undefined, headers);
+  const overview = async (query = '', headers = {}) =>
+    (await get<Overview>(`/api/overview${query}`, headers)).body;
+  const inbox = async () => (await get<Inbox>('/api/inbox')).body;
+  return { stores, state, send, get, overview, inbox };
+}
+
+/** One repository per space, and one item in each: assigned to me, so in "todo". */
+function twoSpaces(): Snapshot {
+  const at = NOW - D;
+  const [a, repoA] = mk({ assignedAt: at, createdAt: at }, { spaceId: 'home' });
+  const id = 'forge.example:3000/2';
+  const [b, repoB] = mk(
+    { id: `${id}#7`, repoId: id, number: 7, assignedAt: at, createdAt: at },
+    { id, name: 'gadget', spaceId: 'office' }
+  );
+  return {
+    repos: [repoA, repoB],
+    items: [a, b],
+    spaces: [
+      { id: 'home', name: 'Home' },
+      { id: 'office', name: 'Office' },
+    ],
+    sources: [],
+  };
+}
+const A = 'forge.example/1#1';
+const B = 'forge.example:3000/2#7';
+
+test('nothing is read or written without a session', async () => {
+  const { stores, send } = start({ data: twoSpaces(), signedIn: false });
+  const calls: [string, string, unknown?][] = [
+    ...VIEWS.map((path): [string, string] => ['GET', path]),
+    ['GET', '/api/subset/nonsense'],
+    ['POST', '/api/marks', { ids: [A], action: 'seen' }],
+    ['PUT', '/api/marks', { marks: [{ itemId: A, snooze: null, seenAt: NOW }] }],
+  ];
+  for (const call of calls) {
+    expect(await send(...call)).toEqual({ status: 401, body: { error: 'unauthorized' } });
+  }
+  expect(stores.marks.all()).toEqual([]);
+  expect(stores.visit.get()).toEqual({ reference: null, lastRequestAt: null });
+});
+
+describe('views', () => {
+  test('without a source, everything is at zero', async () => {
+    const { get, overview, inbox } = start();
+    expect(await overview()).toEqual({
+      demo: false,
+      now: NOW,
+      visitRef: null,
+      spaces: [],
+      sources: [],
+      boxes: {
+        todo: { count: 0, oldest: null },
+        new: { count: 0 },
+        nudge: { count: 0, waiting: 0 },
+        ci_failed: { count: 0, first: null },
+        bots: { count: 0, failed: 0 },
+        tickets: { count: 0 },
+      },
+      todo: [],
+      flow: Array.from({ length: 12 }, (_, i) => ({ weeksAgo: 11 - i, opened: 0, closed: 0 })),
+      repos: [],
+      idle: IDLE.map((bucket) => ({ bucket, count: 0 })),
+      asleep: 0,
+    });
+    expect(await inbox()).toEqual({ todo: [], waiting: [], new: [], snoozed: [] });
+    expect((await get('/api/subset/todo')).body).toEqual({ key: 'todo', items: [], repos: [] });
+  });
+
+  test('a space keeps its own items, in every view', async () => {
+    const { get, overview } = start({ data: twoSpaces() });
+    expect((await overview()).boxes.todo.count).toBe(2);
+    expect((await overview('?space=office')).todo.map(({ id }) => id)).toEqual([B]);
+    expect((await get<Inbox>('/api/inbox?space=office')).body.todo.map(({ id }) => id)).toEqual([
+      B,
+    ]);
+    const { body } = await get<Subset>('/api/subset/todo?space=office');
+    expect(body.items.map(({ id }) => id)).toEqual([B]);
+  });
+
+  test('the period is the one of the settings, unless the address gives one', async () => {
+    const { stores, overview } = start();
+    stores.settings.patch({ general: { weeks: 26 } });
+    expect((await overview()).flow).toHaveLength(26);
+    expect((await overview('?weeks=4')).flow).toHaveLength(4);
+  });
+
+  // An unknown space must not pass for all of them.
+  test.each(['space=nowhere', 'space=', 'space=Home', 'weeks=5', 'weeks=', 'weeks=4.0', 'weeks=x'])(
+    '?%s is refused, and is not a visit',
+    async (query) => {
+      const { stores, get } = start({ data: twoSpaces() });
+      for (const path of VIEWS) {
+        const expected = { status: 400, body: { error: 'invalid_input' } };
+        expect(await get(`${path}?${query}`)).toEqual(expected);
+      }
+      expect(stores.visit.get().lastRequestAt).toBeNull();
+    }
+  );
+});
+
+describe('subsets', () => {
+  test.each([
+    ...['todo', 'waiting', 'nudge', 'new', 'snoozed', 'ci_failed', 'bots', 'tickets', 'asleep'],
+    ...IDLE.map((bucket) => `idle:${bucket}`),
+    'repo:nowhere/1',
+    'opened:0',
+    'closed:25',
+    'opened:99999',
+  ])('%s without anything in it is an empty list', async (key) => {
+    const res = await start().get(`/api/subset/${encodeURIComponent(key)}`);
+    expect(res).toEqual({ status: 200, body: { key, items: [], repos: [] } });
+  });
+
+  test.each([
+    ...['nonsense', 'TODO', 'todo:1', 'repo:', 'repo', 'idle:', 'idle:gt_9y', 'opened:', 'opened'],
+    ...['opened:-1', 'opened:1.5', 'opened:01', 'opened:x', 'closed:1 ', 'toString', '__proto__'],
+  ])('"%s" is not found', async (key) => {
+    const res = await start().get(`/api/subset/${encodeURIComponent(key)}`);
+    expect(res).toEqual({ status: 404, body: { error: 'not_found' } });
+  });
+
+  // Some proxies decode %2F on the way.
+  test.each([(id: string) => encodeURIComponent(`repo:${id}`), (id: string) => `repo:${id}`])(
+    'the name of a repository contains a slash',
+    async (address) => {
+      const { get } = start({ data: twoSpaces() });
+      const { body } = await get<Subset>(`/api/subset/${address('forge.example:3000/2')}`);
+      expect(body.key).toBe('repo:forge.example:3000/2');
+      expect(body.items.map(({ id }) => id)).toEqual([B]);
+    }
+  );
+});
+
+describe('the visit', () => {
+  const background = { 'X-Background': '1' };
+
+  test('a tab left open does not make it last', async () => {
+    const { state, overview } = start();
+    await overview();
+    state.now += 10 * MIN;
+    await overview();
+    const last = state.now;
+    for (let i = 0; i < 24; i += 1) {
+      state.now += 5 * MIN;
+      expect((await overview('', background)).visitRef).toBeNull();
+    }
+    state.now += 5 * MIN;
+    expect((await overview()).visitRef).toBe(last);
+    // Then it stays the same for the whole visit, automatic refreshes included.
+    state.now += 5 * MIN;
+    expect((await overview('', background)).visitRef).toBe(last);
+    expect((await overview()).visitRef).toBe(last);
+  });
+
+  test.each(VIEWS)('%s counts, unless it is in the background', async (path) => {
+    const { stores, get } = start();
+    await get(path, background);
+    expect(stores.visit.get().lastRequestAt).toBeNull();
+    await get(path);
+    expect(stores.visit.get().lastRequestAt).toBe(NOW);
+  });
+
+  test.each<[string, unknown]>([
+    ['POST', { ids: ['a'], action: 'seen' }],
+    ['POST', { ids: ['a'], action: 'snooze', until: null }],
+    ['PUT', { marks: [] }],
+  ])('%s %o counts as an activity', async (method, body) => {
+    const { stores, state, send } = start();
+    stores.visit.set({ reference: null, lastRequestAt: NOW - 20 * MIN });
+    expect((await send(method, '/api/marks', body)).status).toBeLessThan(300);
+    state.now += 20 * MIN;
+    await send('GET', '/api/overview');
+    expect(stores.visit.get()).toEqual({ reference: null, lastRequestAt: NOW + 20 * MIN });
+  });
+});
+
+describe('marks', () => {
+  const post = (app: ReturnType<typeof start>, body: unknown) =>
+    app.send<{ previous: Mark[] }>('POST', '/api/marks', body);
+
+  test('snoozing takes the items out of the list, and undoing puts them back', async () => {
+    const app = start({ data: twoSpaces() });
+    app.stores.marks.seen([A], NOW - 2 * D);
+    const before = await app.inbox();
+    const until = NOW + D;
+    const { status, body } = await post(app, { ids: [A, B, A], action: 'snooze', until });
+    expect(status).toBe(200);
+    expect(body).toEqual({
+      previous: [
+        { itemId: A, snooze: null, seenAt: NOW - 2 * D },
+        { itemId: B, snooze: null, seenAt: null },
+      ],
+    });
+    const after = await app.inbox();
+    expect(after.todo).toEqual([]);
+    expect(after.snoozed.map(({ id, snoozedUntil }) => [id, snoozedUntil])).toEqual([
+      [A, until],
+      [B, until],
+    ]);
+    // Never out of the stock.
+    expect((await app.overview()).boxes.tickets.count).toBe(2);
+
+    const undo = await app.send('PUT', '/api/marks', { marks: body.previous });
+    expect(undo).toEqual({ status: 204, body: null });
+    expect(await app.inbox()).toEqual(before);
+    expect(app.stores.marks.all()).toEqual([{ itemId: A, snooze: null, seenAt: NOW - 2 * D }]);
+  });
+
+  // Written at 11:58, snoozed at 12:00, collected at 12:03.
+  test.each([null, NOW + D])(
+    'until %s, a message older than the click wakes the item',
+    async (until) => {
+      const app = start({ data: twoSpaces() });
+      const collect = (fields: ItemFields) => {
+        const [item] = mk({ assignedAt: NOW - D, createdAt: NOW - D, ...fields });
+        const [, ...others] = app.state.data.items;
+        app.state.data = { ...app.state.data, items: [item, ...others] };
+      };
+      await post(app, { ids: [A], action: 'snooze', until });
+      app.state.now += 3 * MIN;
+      expect((await app.inbox()).snoozed.map(({ id }) => id)).toEqual([A]);
+      const at = NOW - 2 * MIN;
+      collect({
+        mentionedAt: at,
+        lastHuman: { at, knownAt: app.state.now, byMe: false, kind: 'message' },
+      });
+      expect((await app.inbox()).snoozed).toEqual([]);
+    }
+  );
+
+  test('seen takes an item out of the news', async () => {
+    const at = NOW - MIN;
+    const [item, repo] = mk({ createdAt: at });
+    const app = start({ data: { ...EMPTY, repos: [repo], items: [item] } });
+    app.stores.visit.set({ reference: NOW - D, lastRequestAt: NOW - MIN });
+    expect((await app.inbox()).new.map(({ id }) => id)).toEqual([A]);
+    const { body } = await post(app, { ids: [A], action: 'seen' });
+    expect(body).toEqual({ previous: [{ itemId: A, snooze: null, seenAt: null }] });
+    expect((await app.inbox()).new).toEqual([]);
+  });
+
+  test('an unknown item is left out, one way and the other', async () => {
+    const app = start({ data: twoSpaces() });
+    const ids = ['nowhere/1#1', A];
+    for (const change of [{ action: 'seen' }, { action: 'snooze', until: null }]) {
+      const { status, body } = await post(app, { ids, ...change });
+      expect(status).toBe(200);
+      expect(body.previous.map(({ itemId }) => itemId)).toEqual([A]);
+    }
+    const marks = ids.map((itemId) => ({ itemId, snooze: null, seenAt: NOW }));
+    expect((await app.send('PUT', '/api/marks', { marks })).status).toBe(204);
+    expect(app.stores.marks.all()).toEqual([{ itemId: A, snooze: null, seenAt: NOW }]);
+  });
+
+  // The deadline may pass between a change and its undoing.
+  test('a snooze that is over can be put back', async () => {
+    const app = start({ data: twoSpaces() });
+    const marks = [{ itemId: A, snooze: { at: NOW - 2 * D, until: NOW - D }, seenAt: null }];
+    expect((await app.send('PUT', '/api/marks', { marks })).status).toBe(204);
+    expect(app.stores.marks.all()).toEqual(marks);
+  });
+
+  const LONG = 'x'.repeat(300);
+  const many = (count: number) => Array.from({ length: count }, (_, i) => `${i}`.padStart(300));
+  const mark = { itemId: A, snooze: null, seenAt: NOW };
+
+  test.each<[string, string, unknown]>([
+    ['the furthest date', 'POST', { ids: [A], action: 'snooze', until: NOW + 366 * D }],
+    ['the longest list', 'POST', { ids: many(500), action: 'seen' }],
+    [
+      'undoing the longest list',
+      'PUT',
+      {
+        marks: many(500).map((itemId) => ({
+          itemId,
+          snooze: { at: NOW, until: NOW },
+          seenAt: NOW,
+        })),
+      },
+    ],
+  ])('%s is accepted', async (_, method, body) => {
+    const { send } = start({ data: twoSpaces() });
+    expect((await send(method, '/api/marks', body)).status).toBeLessThan(300);
+  });
+
+  test.each<[string, unknown]>([
+    ['POST', { ids: [A], action: 'snooze', until: NOW }],
+    ['POST', { ids: [A], action: 'snooze', until: NOW - D }],
+    ['POST', { ids: [A], action: 'snooze', until: NOW + 366 * D + 1 }],
+    ['POST', { ids: [A], action: 'snooze', until: NOW + 0.5 }],
+    ['POST', { ids: [A], action: 'snooze', until: '2026-02-01' }],
+    ['POST', { ids: [A], action: 'snooze' }],
+    ['POST', { ids: [A], action: 'forget' }],
+    ['POST', { ids: [A] }],
+    ['POST', { ids: [], action: 'seen' }],
+    ['POST', { ids: [1], action: 'seen' }],
+    ['POST', { ids: A, action: 'seen' }],
+    ['POST', { ids: [`${LONG}x`], action: 'seen' }],
+    ['POST', { ids: Array.from({ length: 501 }, () => A), action: 'seen' }],
+    ['POST', '{'],
+    ['POST', 'null'],
+    ['PUT', {}],
+    ['PUT', { marks: [A] }],
+    ['PUT', { marks: Array.from({ length: 501 }, () => mark) }],
+    ['PUT', { marks: [mark, { itemId: A, snooze: null }] }],
+    ['PUT', { marks: [{ ...mark, seenAt: 1.5 }] }],
+    ['PUT', { marks: [{ ...mark, seenAt: -1 }] }],
+    ['PUT', { marks: [{ ...mark, snooze: { at: null, until: null } }] }],
+    ['PUT', { marks: [{ ...mark, itemId: `${LONG}x` }] }],
+  ])('%s %j is refused, and changes nothing', async (method, body) => {
+    const { stores, send } = start({ data: twoSpaces() });
+    const res = await send(method, '/api/marks', body);
+    expect(res).toEqual({ status: 400, body: { error: 'invalid_input' } });
+    expect(stores.marks.all()).toEqual([]);
+    expect(stores.visit.get().lastRequestAt).toBeNull();
+  });
+});
+
+describe('the demonstration', () => {
+  const demo = (DEMO = '1') => start({ env: { DEMO }, signedIn: false });
+
+  test('needs no password, and has none to ask for', async () => {
+    const { get, send, overview } = demo();
+    const { body } = await get('/api/session');
+    expect(body).toEqual({ state: 'open', demo: true, mode: 'demo' });
+    for (const path of ['/api/setup', '/api/login', '/api/logout']) {
+      expect((await send('POST', path, {})).status).toBe(404);
+    }
+    expect((await overview()).demo).toBe(true);
+  });
+
+  test('has the news of a day, and its own snoozes', async () => {
+    const { overview, inbox } = demo();
+    const { visitRef, boxes } = await overview();
+    expect(visitRef).toBe(createDemo(NOW, 'normal').visit.reference);
+    expect(boxes.new.count).toBeGreaterThan(0);
+    expect((await inbox()).snoozed.length).toBeGreaterThan(0);
+  });
+
+  test.each([
+    ['1', 0],
+    ['empty', 0],
+    ['late', 1],
+  ])('DEMO=%s has %i late source, now and for as long as it runs', async (variant, late) => {
+    const { state, overview } = demo(variant);
+    const count = async () => (await overview()).sources.filter((source) => source.late).length;
+    expect(await count()).toBe(late);
+    for (const later of [3 * 60 * MIN, 20 * D]) {
+      state.now = NOW + later;
+      expect(await count()).toBe(late);
+    }
+  });
+
+  test('what I snooze stays so, and can be undone', async () => {
+    const { state, send, inbox } = demo();
+    const before = await inbox();
+    // A merge ends a snooze: what is closed can only be marked as seen.
+    const open = before.new.filter(({ state }) => state === 'open');
+    const ids = [...before.todo, ...before.waiting, ...open].map(({ id }) => id);
+    expect(ids.length).toBeGreaterThan(20);
+    const res = await send<{ previous: Mark[] }>('POST', '/api/marks', {
+      ids,
+      action: 'snooze',
+      until: null,
+    });
+    expect(res.status).toBe(200);
+    state.now += 3 * 60 * MIN;
+    const after = await inbox();
+    expect(after).toMatchObject({ todo: [], waiting: [] });
+    expect(after.snoozed.map(({ id }) => id)).toEqual(expect.arrayContaining(ids));
+    await send('PUT', '/api/marks', { marks: res.body.previous });
+    const { todo, waiting } = await inbox();
+    expect({ todo, waiting }).toEqual({ todo: before.todo, waiting: before.waiting });
+  });
+});

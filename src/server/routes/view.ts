@@ -1,0 +1,93 @@
+import { type Context, Hono } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import { LATE_MINUTES, RULE_DEFAULTS } from '../../rules/reasons.ts';
+import { buildView, type View } from '../../rules/view.ts';
+import { nextVisit } from '../../rules/visit.ts';
+import { IDLE, type Inbox, type Overview, type Subset, type SubsetKey } from '../../shared/api.ts';
+import type { Snapshot, Visit } from '../../shared/model.ts';
+import { type Settings, settingsSchema } from '../../shared/settings.ts';
+import type { Stores } from '../db/stores.ts';
+import type { Env } from '../env.ts';
+
+type Weeks = Settings['general']['weeks'];
+const WEEKS = [...settingsSchema.shape.general.shape.weeks.values];
+
+// A record, so that a key added to the API without its place here does not compile.
+type FixedKey = Exclude<SubsetKey, `${string}:${string}`>;
+const FIXED_KEYS: Record<FixedKey, true> = {
+  todo: true,
+  waiting: true,
+  nudge: true,
+  new: true,
+  snoozed: true,
+  ci_failed: true,
+  bots: true,
+  tickets: true,
+  asleep: true,
+};
+
+function isSubsetKey(key: string): key is SubsetKey {
+  return (
+    Object.hasOwn(FIXED_KEYS, key) ||
+    IDLE.some((bucket) => key === `idle:${bucket}`) ||
+    /^(repo:.+|(opened|closed):(0|[1-9]\d*))$/.test(key)
+  );
+}
+
+/** To call for each request I cause myself, once it is known to be valid. */
+export function recordVisit({ visit }: Stores, now: number): Visit {
+  const next = nextVisit(visit.get(), now);
+  visit.set(next);
+  return next;
+}
+
+export function viewRoutes(deps: {
+  env: Env;
+  stores: Stores;
+  snapshot: () => Snapshot;
+  now: () => number;
+}): Hono {
+  const { env, stores } = deps;
+
+  function readWeeks(value: string | undefined): Weeks {
+    if (value === undefined) return stores.settings.get().general.weeks;
+    const weeks = WEEKS.find((known) => String(known) === value);
+    if (weeks === undefined) throw new HTTPException(400);
+    return weeks;
+  }
+
+  function read(c: Context): View {
+    const snapshot = deps.snapshot();
+    const now = deps.now();
+    const spaceId = c.req.query('space') ?? null;
+    if (spaceId !== null && !snapshot.spaces.some(({ id }) => id === spaceId)) {
+      throw new HTTPException(400);
+    }
+    const weeks = readWeeks(c.req.query('weeks'));
+    // The interface refreshes itself: a tab left open is not someone reading.
+    const background = c.req.header('X-Background') === '1';
+    const visit = background ? stores.visit.get() : recordVisit(stores, now);
+    return buildView({
+      snapshot,
+      marks: stores.marks.all(),
+      visitRef: visit.reference,
+      options: { ...RULE_DEFAULTS, now },
+      spaceId,
+      weeks,
+      lateMinutes: LATE_MINUTES,
+      demo: env.demo !== 'off',
+    });
+  }
+
+  return (
+    new Hono()
+      .get('/overview', (c) => c.json<Overview>(read(c).overview()))
+      .get('/inbox', (c) => c.json<Inbox>(read(c).inbox()))
+      // The name of a repository contains a slash, which some proxies decode on the way.
+      .get('/subset/:key{.+}', (c) => {
+        const key = c.req.param('key');
+        if (!isSubsetKey(key)) throw new HTTPException(404);
+        return c.json<Subset>(read(c).select(key));
+      })
+  );
+}

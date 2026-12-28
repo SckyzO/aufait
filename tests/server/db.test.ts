@@ -190,14 +190,18 @@ describe('marks', () => {
     const { marks } = memory();
     marks.seen(['a#1'], NOW - D);
     const before = marks.all();
-    const previous = marks.snooze(['a#1', 'b#2'], NOW + D, NOW);
+    const events = new Map([
+      ['a#1', NOW - 2 * D],
+      ['b#2', NOW - 3 * D],
+    ]);
+    const previous = marks.snooze(events, NOW + D);
     expect(previous).toEqual([
       { itemId: 'a#1', snooze: null, seenAt: NOW - D },
       { itemId: 'b#2', snooze: null, seenAt: null },
     ]);
     expect(marks.all()).toEqual([
-      { itemId: 'a#1', snooze: { at: NOW, until: NOW + D }, seenAt: NOW - D },
-      { itemId: 'b#2', snooze: { at: NOW, until: NOW + D }, seenAt: null },
+      { itemId: 'a#1', snooze: { at: NOW - 2 * D, until: NOW + D }, seenAt: NOW - D },
+      { itemId: 'b#2', snooze: { at: NOW - 3 * D, until: NOW + D }, seenAt: null },
     ]);
     marks.restore(previous);
     expect(marks.all()).toEqual(before);
@@ -205,7 +209,7 @@ describe('marks', () => {
 
   test('seen gives back what was there, and keeps the snooze', () => {
     const { marks } = memory();
-    marks.snooze(['a#1'], null, NOW - D);
+    marks.snooze(new Map([['a#1', NOW - D]]), null);
     const before = marks.all();
     const previous = marks.seen(['a#1'], NOW);
     expect(previous).toEqual(before);
@@ -218,13 +222,23 @@ describe('marks', () => {
 
   test('an item named twice is still restored', () => {
     const { marks } = memory();
-    marks.restore(marks.snooze(['a#1', 'a#1'], null, NOW));
+    marks.restore(marks.seen(['a#1', 'a#1'], NOW));
     expect(marks.all()).toEqual([]);
   });
 
   // The trigger stands for whatever may fail halfway: a full disk, for example.
   test.each<[string, (marks: ReturnType<typeof createStores>['marks']) => unknown]>([
-    ['snooze', (marks) => marks.snooze(['a#1', 'bad'], null, NOW)],
+    [
+      'snooze',
+      (marks) =>
+        marks.snooze(
+          new Map([
+            ['a#1', NOW],
+            ['bad', NOW],
+          ]),
+          null
+        ),
+    ],
     ['seen', (marks) => marks.seen(['a#1', 'bad'], NOW)],
     [
       'restore',

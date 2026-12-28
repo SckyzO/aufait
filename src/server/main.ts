@@ -3,9 +3,11 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { getConnInfo } from '@hono/node-server/conninfo';
+import type { Snapshot } from '../shared/model.ts';
 import { createApp } from './app.ts';
 import { DataDirError, openDatabase } from './db/database.ts';
 import { createStores } from './db/stores.ts';
+import { startDemo } from './demo.ts';
 import { EnvError, readEnv } from './env.ts';
 import { createLogger } from './log.ts';
 
@@ -13,6 +15,9 @@ import { createLogger } from './log.ts';
 process.umask(0o077);
 
 const STOP_TIMEOUT_MS = 5000;
+
+// Nothing collects yet.
+const EMPTY: Snapshot = { repos: [], items: [], spaces: [], sources: [] };
 
 // Without the characters that look alike: this code is read and typed.
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -24,14 +29,19 @@ function createSetupCode(): string {
 function start(): void {
   const env = readEnv(process.env);
   const log = createLogger(env.logLevel);
-  const db = openDatabase(join(env.dataDir, 'aufait.db'));
+  const demo = env.demo !== 'off';
+  // A demonstration lets anyone in: it must never open the real file.
+  const db = openDatabase(demo ? ':memory:' : join(env.dataDir, 'aufait.db'));
   const stores = createStores(db);
-  const setupCode = env.proxy || stores.auth.hash() !== null ? null : createSetupCode();
+  const snapshot = env.demo === 'off' ? () => EMPTY : startDemo(env.demo, stores, Date.now);
+  const needsSetup = !demo && !env.proxy && stores.auth.hash() === null;
+  const setupCode = needsSetup ? createSetupCode() : null;
   const webRoot = join(import.meta.dirname, '../../dist/web');
 
   const app = createApp({
     env,
     stores,
+    snapshot,
     now: Date.now,
     log,
     setupCode,

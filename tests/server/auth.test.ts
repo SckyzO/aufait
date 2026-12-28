@@ -41,6 +41,7 @@ function start({
   const app = createApp({
     env: parsed,
     stores,
+    snapshot: () => ({ repos: [], items: [], spaces: [], sources: [] }),
     now: () => state.now,
     log: createLogger('debug', (line) => written.push(line)),
     setupCode: CODE,

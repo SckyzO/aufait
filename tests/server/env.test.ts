@@ -13,7 +13,8 @@ test('defaults', () =>
   }));
 
 test('demo variants', () =>
-  expect(['1', 'empty', 'late'].map((DEMO) => ok({ DEMO }).demo)).toEqual([
+  expect(['off', '1', 'empty', 'late'].map((DEMO) => ok({ DEMO }).demo)).toEqual([
+    'off',
     'normal',
     'empty',
     'late',
@@ -26,6 +27,26 @@ test('proxy', () =>
   expect(
     ok({ AUTH_PROXY_HEADER: 'Remote-User', AUTH_PROXY_FROM: '10.0.0.2/32, fd00::/8' }).proxy
   ).toEqual({ header: 'Remote-User', from: ['10.0.0.2/32', 'fd00::/8'] }));
+
+// Whoever sets up a proxy expects it to guard the door, and a demonstration has none.
+test.each<Record<string, string>>([
+  { AUTH_PROXY_HEADER: 'Remote-User', AUTH_PROXY_FROM: '10.0.0.2' },
+  { AUTH_PROXY_HEADER: 'Remote-User' },
+  { AUTH_PROXY_FROM: '10.0.0.2' },
+])('a demonstration refuses %o, and says what to remove', (proxy) => {
+  for (const DEMO of ['1', 'empty', 'late']) {
+    expect(() => ok({ ...proxy, DEMO })).toThrow(EnvError);
+    expect(() => ok({ ...proxy, DEMO })).toThrow(
+      /Remove DEMO.*or remove AUTH_PROXY_HEADER and AUTH_PROXY_FROM/
+    );
+  }
+});
+
+test.each(['', 'off'])('DEMO "%s" leaves the proxy alone', (DEMO) => {
+  const env = ok({ DEMO, AUTH_PROXY_HEADER: 'Remote-User', AUTH_PROXY_FROM: '10.0.0.2' });
+  expect(env.demo).toBe('off');
+  expect(env.proxy).toEqual({ header: 'Remote-User', from: ['10.0.0.2'] });
+});
 
 test.each<Record<string, string>>([
   { PORT: 'abc' },

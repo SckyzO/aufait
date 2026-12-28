@@ -1,12 +1,22 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import { type AddressInfo, connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 
 const MAIN = join(import.meta.dirname, '../../src/server/main.ts');
+
+const MINUTE = 60_000;
 
 let dir: string;
 let running: ChildProcess[];
@@ -143,4 +153,50 @@ test('so does a data directory it cannot write to', async () => {
   expect(await closed).toBe(1);
   expect(output.stdout).toBe('');
   expect(output.stderr).toMatch(/^Cannot write to the data directory .* chown .*\n$/);
+}, 20_000);
+
+// The worst mistake would be DEMO=1 on a real instance: it must show nothing of it.
+test('a demonstration opens nothing real, writes nowhere, and starts again from zero', async () => {
+  const real = await launchReady();
+  real.child.kill('SIGTERM');
+  expect(await real.closed).toBe(0);
+  const files = () => readdirSync(dir).map((name) => [name, readFileSync(join(dir, name), 'hex')]);
+  const before = files();
+  expect(before.map(([name]) => name)).toContain('aufait.db');
+
+  const read = async (url: string) => (await fetch(`${url}/api/settings`)).json();
+  const first = await launchReady({ DEMO: '1' });
+  const overview = await (await fetch(`${first.url}/api/overview`)).json();
+  expect(overview).toMatchObject({ demo: true, boxes: { todo: { count: 12 } } });
+  expect(Math.abs(overview.now - Date.now())).toBeLessThan(MINUTE);
+  const defaults = await read(first.url);
+  const res = await fetch(`${first.url}/api/settings`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{"general":{"weeks":26}}',
+  });
+  expect(res.status).toBe(200);
+  expect((await read(first.url)).general.weeks).toBe(26);
+  first.child.kill('SIGTERM');
+  expect(await first.closed).toBe(0);
+  expect(first.output.stderr).toBe('');
+  expect(events(first.output.stdout).map(({ event }) => event)).toEqual(['started']);
+  expect(files()).toEqual(before);
+
+  const second = await launchReady({ DEMO: '1' });
+  expect(await read(second.url)).toEqual(defaults);
+}, 40_000);
+
+test('a demonstration needs no data directory', async () => {
+  const missing = join(dir, 'missing');
+  const { url } = await launchReady({ DEMO: 'late', DATA_DIR: missing });
+  expect((await fetch(`${url}/api/inbox`)).status).toBe(200);
+  expect(existsSync(missing)).toBe(false);
+}, 20_000);
+
+test('a real instance has no data yet, and still asks to sign in', async () => {
+  const { url } = await launchReady({ DEMO: 'off' });
+  expect((await fetch(`${url}/api/overview`)).status).toBe(401);
+  const session = await (await fetch(`${url}/api/session`)).json();
+  expect(session).toEqual({ state: 'setup', demo: false, mode: 'password' });
 }, 20_000);

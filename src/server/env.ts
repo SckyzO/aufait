@@ -1,13 +1,13 @@
 import { isIP } from 'node:net';
 
 const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
-const DEMOS = { '1': 'normal', empty: 'empty', late: 'late' } as const;
+const DEMOS = { off: 'off', '1': 'normal', empty: 'empty', late: 'late' } as const;
 
 export type Env = {
   port: number;
   dataDir: string;
   logLevel: (typeof LOG_LEVELS)[number];
-  demo: 'off' | (typeof DEMOS)[keyof typeof DEMOS];
+  demo: (typeof DEMOS)[keyof typeof DEMOS];
   proxy: { header: string; from: string[] } | null;
 };
 
@@ -18,11 +18,18 @@ export class EnvError extends Error {
 
 export function readEnv(vars: Record<string, string | undefined>): Env {
   // `||` and not `??`: a compose file sets a variable it has no value for to ''.
+  const demo = readDemo(vars.DEMO || 'off');
+  if (demo !== 'off' && (vars.AUTH_PROXY_HEADER || vars.AUTH_PROXY_FROM)) {
+    // Rather than ignoring what was meant to guard the door.
+    throw new EnvError(
+      'DEMO runs without any sign-in, so it does not go with a proxy. Remove DEMO to run the real dashboard, or remove AUTH_PROXY_HEADER and AUTH_PROXY_FROM to run the demonstration'
+    );
+  }
   return {
     port: readPort(vars.PORT || '8080'),
     dataDir: vars.DATA_DIR || '/data',
     logLevel: readLogLevel(vars.LOG_LEVEL || 'info'),
-    demo: vars.DEMO ? readDemo(vars.DEMO) : 'off',
+    demo,
     proxy: readProxy(vars.AUTH_PROXY_HEADER || '', vars.AUTH_PROXY_FROM || ''),
   };
 }
@@ -43,7 +50,7 @@ function readLogLevel(value: string): Env['logLevel'] {
 
 function readDemo(value: string): Env['demo'] {
   if (!Object.hasOwn(DEMOS, value)) {
-    throw new EnvError(`DEMO must be 1, empty or late, or left out, not "${value}"`);
+    throw new EnvError(`DEMO must be 1, empty, late or off, not "${value}"`);
   }
   return DEMOS[value as keyof typeof DEMOS];
 }

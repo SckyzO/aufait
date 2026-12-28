@@ -5,14 +5,17 @@ import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import type { ErrorBody, ErrorCode, Session } from '../shared/api.ts';
+import type { Snapshot } from '../shared/model.ts';
 import { createProxyCheck } from './auth/proxy.ts';
 import { hasSession } from './auth/sessions.ts';
 import { plainAddress } from './auth/throttle.ts';
 import type { Stores } from './db/stores.ts';
 import type { Env } from './env.ts';
 import type { Logger } from './log.ts';
+import { marksRoutes } from './routes/marks.ts';
 import { logoutRoute, signInRoutes } from './routes/session.ts';
 import { settingsRoutes } from './routes/settings.ts';
+import { viewRoutes } from './routes/view.ts';
 
 const MAX_BODY_BYTES = 256 * 1024;
 
@@ -28,7 +31,9 @@ const CODES: Partial<Record<number, ErrorCode>> = {
 
 export function createApp(deps: {
   env: Env;
+  /** In memory for a demonstration, which anyone may enter. */
   stores: Stores;
+  snapshot: () => Snapshot;
   now: () => number;
   log: Logger;
   /** Null once there is a password. */
@@ -39,9 +44,12 @@ export function createApp(deps: {
   webRoot: string | null;
 }): Hono {
   const { env, stores, now, log, remoteAddress, webRoot } = deps;
+  const demo = env.demo !== 'off';
   const fromProxy = env.proxy && createProxyCheck(env.proxy);
+  const mode: Session['mode'] = demo ? 'demo' : fromProxy ? 'proxy' : 'password';
 
   function isOpen(c: Context): boolean {
+    if (demo) return true;
     if (!fromProxy) return hasSession(c, stores.sessions, now());
     const address = remoteAddress(c);
     const open = fromProxy(address, (c.env as HttpBindings).incoming.headersDistinct);
@@ -100,15 +108,15 @@ export function createApp(deps: {
   app.get('/healthz', (c) => c.json({ status: 'ok' }));
 
   app.get('/api/session', (c) => {
-    const closed = !fromProxy && stores.auth.hash() === null ? 'setup' : 'login';
+    const closed = mode === 'password' && stores.auth.hash() === null ? 'setup' : 'login';
     return c.json<Session>({
       state: isOpen(c) ? 'open' : closed,
-      demo: false,
-      mode: fromProxy ? 'proxy' : 'password',
+      demo,
+      mode,
     });
   });
 
-  if (!fromProxy) app.route('/api', signInRoutes(deps));
+  if (mode === 'password') app.route('/api', signInRoutes(deps));
 
   // The rest of the API needs to be signed in. The interface does not: it has no
   // data, and holds the form, or explains why the proxy is refused.
@@ -117,8 +125,10 @@ export function createApp(deps: {
     await next();
   });
 
-  if (!fromProxy) app.route('/api', logoutRoute(stores));
+  if (mode === 'password') app.route('/api', logoutRoute(stores));
   app.route('/api', settingsRoutes(stores));
+  app.route('/api', viewRoutes(deps));
+  app.route('/api', marksRoutes(deps));
   app.all('/api/*', (c) => c.notFound());
 
   if (webRoot !== null) {

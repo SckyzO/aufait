@@ -96,13 +96,12 @@ function marksStore(db: Db) {
   }
 
   /** Returns the marks as they were, for `restore`. */
-  function change(ids: string[], next: (mark: Mark) => Mark): Mark[] {
+  function change(dates: Map<string, number>, next: (mark: Mark, date: number) => Mark): Mark[] {
     return transaction(db, () =>
-      // A second pass on the same id would return the change as the past.
-      [...new Set(ids)].map((itemId) => {
+      [...dates].map(([itemId, date]) => {
         const row = select.get(itemId) as MarkRow | undefined;
         const previous = row ? toMark(row) : { itemId, snooze: null, seenAt: null };
-        write(next(previous));
+        write(next(previous, date));
         return previous;
       })
     );
@@ -110,9 +109,12 @@ function marksStore(db: Db) {
 
   return {
     all: (): Mark[] => (selectAll.all() as MarkRow[]).map(toMark),
-    snooze: (ids: string[], until: number | null, now: number): Mark[] =>
-      change(ids, (mark) => ({ ...mark, snooze: { at: now, until } })),
-    seen: (ids: string[], now: number): Mark[] => change(ids, (mark) => ({ ...mark, seenAt: now })),
+    /** `events` gives the last known event of each item, see `lastEventAt`. */
+    snooze: (events: Map<string, number>, until: number | null): Mark[] =>
+      change(events, (mark, at) => ({ ...mark, snooze: { at, until } })),
+    // A map, because a second pass on the same id would return the change as the past.
+    seen: (ids: string[], now: number): Mark[] =>
+      change(new Map(ids.map((id) => [id, now])), (mark, seenAt) => ({ ...mark, seenAt })),
     restore(marks: Mark[]): void {
       transaction(db, () => marks.forEach(write));
     },
