@@ -1,0 +1,146 @@
+import { type ChildProcess, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { chmodSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { type AddressInfo, connect, createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+
+const MAIN = join(import.meta.dirname, '../../src/server/main.ts');
+
+let dir: string;
+let running: ChildProcess[];
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'aufait-'));
+  running = [];
+});
+afterEach(() => {
+  for (const child of running) child.kill('SIGKILL');
+  chmodSync(dir, 0o755);
+  rmSync(dir, { recursive: true });
+});
+
+async function freePort(): Promise<number> {
+  const server = createServer().listen(0);
+  await once(server, 'listening');
+  const { port } = server.address() as AddressInfo;
+  server.close();
+  await once(server, 'close');
+  return port;
+}
+
+async function launch(env: Record<string, string> = {}) {
+  const port = await freePort();
+  const child = spawn(process.execPath, [MAIN], {
+    env: { PORT: String(port), DATA_DIR: dir, ...env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  running.push(child);
+  const output = { stdout: '', stderr: '' };
+  child.stdout.on('data', (chunk) => (output.stdout += chunk));
+  child.stderr.on('data', (chunk) => (output.stderr += chunk));
+  const closed = once(child, 'close').then(([code]) => code as number | null);
+  return { child, closed, output, port, url: `http://127.0.0.1:${port}` };
+}
+
+async function launchReady(env?: Record<string, string>) {
+  const server = await launch(env);
+  await expect
+    .poll(
+      () =>
+        fetch(`${server.url}/healthz`).then(
+          (res) => res.status,
+          () => 0
+        ),
+      {
+        timeout: 10_000,
+      }
+    )
+    .toBe(200);
+  return server;
+}
+
+const events = (stdout: string) =>
+  stdout
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+
+const post = (url: string, body: unknown) =>
+  fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+test('installs with the code of the log, stops cleanly, and no longer needs it', async () => {
+  // The quietest level: the code must be readable all the same.
+  const first = await launchReady({ LOG_LEVEL: 'error' });
+  const written = events(first.output.stdout).filter(({ event }) => event === 'setup_code');
+  expect(written).toHaveLength(1);
+  const { code } = written[0];
+  expect(code).toMatch(/^[A-Z2-9]{8}$/);
+  const password = 'a long enough password';
+  const setup = await post(`${first.url}/api/setup`, { code, password, language: 'fr' });
+  expect(setup.status).toBe(204);
+  first.child.kill('SIGTERM');
+  expect(await first.closed).toBe(0);
+  expect(first.output.stderr).toBe('');
+
+  const second = await launchReady();
+  expect(events(second.output.stdout)).toMatchObject([{ event: 'started', port: second.port }]);
+  expect((await post(`${second.url}/api/login`, { password })).status).toBe(204);
+}, 30_000);
+
+test('only its owner can read what it writes', async () => {
+  await launchReady();
+  const modes = Object.fromEntries(
+    readdirSync(dir).map((name) => [name, statSync(join(dir, name)).mode & 0o777])
+  );
+  expect(modes).toEqual({
+    'aufait.db': 0o600,
+    'aufait.db-shm': 0o600,
+    'aufait.db-wal': 0o600,
+  });
+}, 20_000);
+
+test('a client that never finishes its request does not hold up the stop', async () => {
+  const { child, closed, port } = await launchReady();
+  const slow = connect(port, '127.0.0.1');
+  slow.on('error', () => {});
+  await once(slow, 'connect');
+  slow.write('POST /api/login HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\n');
+  slow.write('Content-Type: application/json\r\nContent-Length: 99\r\n\r\n');
+  // The server answers this once it has taken the request in charge.
+  await once(slow, 'data');
+  const before = Date.now();
+  child.kill('SIGTERM');
+  expect(await closed).toBe(0);
+  expect(Date.now() - before).toBeLessThan(8000);
+  slow.destroy();
+}, 30_000);
+
+test('limits by the address of the connection', async () => {
+  const { url, output } = await launchReady();
+  expect((await post(`${url}/api/login`, { password: 'wrong' })).status).toBe(401);
+  await expect
+    .poll(() => events(output.stdout).filter(({ event }) => event === 'login_failed'))
+    .toMatchObject([{ address: '127.0.0.1' }]);
+}, 20_000);
+
+test('a wrong variable stops the start with its message alone', async () => {
+  const { closed, output } = await launch({ LOG_LEVEL: 'loud' });
+  expect(await closed).toBe(1);
+  expect(output).toEqual({
+    stdout: '',
+    stderr: 'LOG_LEVEL must be debug, info, warn, error, not "loud"\n',
+  });
+}, 20_000);
+
+test('so does a data directory it cannot write to', async () => {
+  chmodSync(dir, 0o555);
+  const { closed, output } = await launch();
+  expect(await closed).toBe(1);
+  expect(output.stdout).toBe('');
+  expect(output.stderr).toMatch(/^Cannot write to the data directory .* chown .*\n$/);
+}, 20_000);

@@ -68,3 +68,19 @@ export type Overview = {
   asleep: number;
 };
 export type Inbox = { todo: ItemRow[]; waiting: ItemRow[]; new: ItemRow[]; snoozed: ItemRow[] };
+
+export type Session = {
+  state: 'setup' | 'login' | 'open';
+  demo: boolean;
+  mode: 'password' | 'proxy' | 'demo';
+};
+export const ERROR_CODES = [
+  'unauthorized',
+  'invalid_input',
+  'not_found',
+  'throttled',
+  'unsupported_media_type',
+  'internal',
+] as const;
+export type ErrorCode = (typeof ERROR_CODES)[number];
+export type ErrorBody = { error: ErrorCode; retryAfter?: number }; // seconds, with `throttled`

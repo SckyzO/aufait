@@ -1,0 +1,486 @@
+import { once } from 'node:events';
+import { type IncomingMessage, request as httpRequest } from 'node:http';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { serve } from '@hono/node-server';
+import { afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { createApp } from '../../src/server/app.ts';
+import { hashPassword, verifyPassword } from '../../src/server/auth/password.ts';
+import { createProxyCheck } from '../../src/server/auth/proxy.ts';
+import { createGate, createThrottle } from '../../src/server/auth/throttle.ts';
+import { openDatabase } from '../../src/server/db/database.ts';
+import { createStores } from '../../src/server/db/stores.ts';
+import { type Env, readEnv } from '../../src/server/env.ts';
+import { createLogger } from '../../src/server/log.ts';
+
+const NOW = Date.UTC(2026, 0, 15, 12);
+const S = 1000;
+const MIN = 60 * S;
+const D = 86_400_000;
+const PASSWORD = 'a long enough password';
+const CODE = 'ABCD2345';
+
+// Hashing is slow on purpose: once is enough for the tests that only need one.
+let passwordHash: string;
+beforeAll(async () => {
+  passwordHash = await hashPassword(PASSWORD);
+});
+
+function start({
+  hash = null as string | null,
+  env = {} as Record<string, string>,
+  webRoot = null as string | null,
+} = {}) {
+  const stores = createStores(openDatabase(':memory:'));
+  if (hash) stores.auth.setHash(hash);
+  const written: string[] = [];
+  const state = { now: NOW, address: '192.0.2.1' };
+  const parsed: Env = readEnv(env);
+  const app = createApp({
+    env: parsed,
+    stores,
+    now: () => state.now,
+    log: createLogger('debug', (line) => written.push(line)),
+    setupCode: CODE,
+    remoteAddress: (c) => c.req.header('X-Test-Address') ?? state.address,
+    webRoot,
+  });
+  const send = (method: string, path: string, body?: unknown, headers = {}) =>
+    app.request(path, {
+      method,
+      headers: { ...(body !== undefined && { 'Content-Type': 'application/json' }), ...headers },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    });
+  const login = (password: unknown, headers = {}) =>
+    send('POST', '/api/login', { password }, headers);
+  const setup = (fields = {}) =>
+    send('POST', '/api/setup', { code: CODE, password: PASSWORD, language: 'fr', ...fields });
+  const session = async (headers = {}) =>
+    (await send('GET', '/api/session', undefined, headers)).json();
+  return { app, stores, written, state, send, login, setup, session };
+}
+
+const cookieOf = (res: Response) => (res.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+
+describe('password', () => {
+  test('only the right one matches, and two hashes of it differ', async () => {
+    expect(await verifyPassword(PASSWORD, passwordHash)).toBe(true);
+    expect(await verifyPassword(`${PASSWORD}.`, passwordHash)).toBe(false);
+    const [, , , , salt = ''] = passwordHash.split('$');
+    expect(Buffer.from(salt, 'base64url')).toHaveLength(16);
+    expect(passwordHash).toMatch(/^scrypt\$131072\$8\$1\$/);
+    expect(await hashPassword(PASSWORD)).not.toBe(passwordHash);
+  });
+});
+
+describe('throttle', () => {
+  const fail = (throttle: ReturnType<typeof createThrottle>, address: string, now: number) => {
+    expect(throttle.wait(address, now)).toBe(0);
+    throttle.count(address, now);
+  };
+
+  test('five attempts, then a delay that doubles up to 15 minutes', () => {
+    const throttle = createThrottle();
+    let now = NOW;
+    for (let i = 0; i < 5; i++) fail(throttle, '192.0.2.1', now);
+    const waits: number[] = [];
+    for (let i = 0; i < 7; i++) {
+      const wait = throttle.wait('192.0.2.1', now);
+      waits.push(wait);
+      expect(throttle.wait('192.0.2.1', now + wait - 1)).toBe(1);
+      now += wait;
+      fail(throttle, '192.0.2.1', now);
+    }
+    expect(waits).toEqual([30 * S, 1 * MIN, 2 * MIN, 4 * MIN, 8 * MIN, 15 * MIN, 15 * MIN]);
+  });
+
+  test('a success, or an hour without an attempt, starts again from nothing', () => {
+    const throttle = createThrottle();
+    for (let i = 0; i < 5; i++) fail(throttle, '192.0.2.1', NOW);
+    throttle.clear('192.0.2.1');
+    for (let i = 0; i < 5; i++) fail(throttle, '192.0.2.1', NOW);
+    fail(throttle, '192.0.2.1', NOW + 60 * MIN);
+    expect(throttle.wait('192.0.2.1', NOW + 60 * MIN)).toBe(0);
+  });
+
+  // A home connection or a rented server owns a whole /64.
+  test('the addresses of one IPv6 network count together', () => {
+    const throttle = createThrottle();
+    for (const end of ['::1', '::2', ':a:b:c:d', ':0:0:0:9', '::ffff:1']) {
+      fail(throttle, `2001:db8:0:7${end}`, NOW);
+    }
+    expect(throttle.wait('2001:db8:0:7::3', NOW)).toBe(30 * S);
+    expect(throttle.wait('2001:db8::7:0:0:0:3', NOW)).toBe(30 * S);
+    expect(throttle.wait('2001:db8:0:8::3', NOW)).toBe(0);
+  });
+
+  test('IPv4 addresses count apart, however they are written', () => {
+    const throttle = createThrottle();
+    for (let i = 0; i < 5; i++) fail(throttle, '::ffff:192.0.2.1', NOW);
+    expect(throttle.wait('192.0.2.1', NOW)).toBe(30 * S);
+    expect(throttle.wait('::ffff:192.0.2.2', NOW)).toBe(0);
+  });
+
+  test('it remembers a bounded number of addresses, the latest ones', () => {
+    const throttle = createThrottle(3);
+    for (let i = 0; i < 5; i++) fail(throttle, '192.0.2.1', NOW);
+    fail(throttle, '192.0.2.2', NOW);
+    fail(throttle, '192.0.2.3', NOW);
+    expect(throttle.wait('192.0.2.1', NOW)).toBe(30 * S);
+    fail(throttle, '192.0.2.4', NOW);
+    expect(throttle.wait('192.0.2.1', NOW)).toBe(0);
+  });
+});
+
+describe('gate', () => {
+  test('runs one at a time, in order, and refuses beyond its queue', async () => {
+    const gate = createGate(3);
+    const events: string[] = [];
+    const task = (name: string) => async () => {
+      events.push(`+${name}`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      events.push(`-${name}`);
+      if (name === 'a') throw new Error('a failed');
+      return name;
+    };
+    const a = gate.run(task('a'));
+    const b = gate.run(task('b'));
+    expect(gate.full()).toBe(false);
+    const c = gate.run(task('c'));
+    expect(gate.full()).toBe(true);
+    await expect(a).rejects.toThrow('a failed');
+    expect(await b).toBe('b');
+    expect(await c).toBe('c');
+    expect(events).toEqual(['+a', '-a', '+b', '-b', '+c', '-c']);
+    expect(gate.full()).toBe(false);
+  });
+});
+
+describe('without a session', () => {
+  test.each([
+    ['GET', '/api/settings'],
+    ['PATCH', '/api/settings'],
+    ['POST', '/api/logout'],
+    ['GET', '/api/login'],
+    ['GET', '/api/unknown'],
+    ['GET', '/api'],
+    ['GET', '/%61pi/settings'],
+  ])('%s %s is refused', async (method, path) => {
+    const res = await start({ hash: passwordHash }).send(
+      method,
+      path,
+      method === 'GET' ? undefined : {}
+    );
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: 'unauthorized' });
+  });
+
+  test('a made-up cookie is refused', async () => {
+    const { send } = start({ hash: passwordHash });
+    const res = await send('GET', '/api/settings', undefined, { Cookie: 'aufait_session=abc' });
+    expect(res.status).toBe(401);
+  });
+
+  test('health and the state of the session are open', async () => {
+    const { send, session } = start({ hash: passwordHash });
+    const health = await send('GET', '/healthz');
+    expect(health.status).toBe(200);
+    expect(await health.json()).toEqual({ status: 'ok' });
+    expect(await session()).toEqual({ state: 'login', demo: false, mode: 'password' });
+  });
+});
+
+describe('setup', () => {
+  test('sets the password and the language, and signs in', async () => {
+    const { stores, send, setup, session } = start();
+    expect(await session()).toEqual({ state: 'setup', demo: false, mode: 'password' });
+    const res = await setup();
+    expect(res.status).toBe(204);
+    const Cookie = cookieOf(res);
+    expect(await session({ Cookie })).toMatchObject({ state: 'open' });
+    expect((await send('GET', '/api/settings', undefined, { Cookie })).status).toBe(200);
+    expect(stores.settings.get().general.language).toBe('fr');
+    expect(await verifyPassword(PASSWORD, stores.auth.hash() ?? '')).toBe(true);
+  });
+
+  test('a wrong code is refused, and nothing is kept', async () => {
+    const { stores, setup } = start();
+    for (const code of ['ABCD2346', '', `${CODE}2`]) {
+      const res = await setup({ code });
+      expect(res.status).toBe(401);
+      expect(res.headers.has('set-cookie')).toBe(false);
+    }
+    expect(stores.auth.hash()).toBeNull();
+    expect(stores.settings.get().general.language).toBe('auto');
+  });
+
+  test('wrong codes are limited like passwords, even before the right one', async () => {
+    const { state, setup } = start();
+    for (let i = 0; i < 5; i++) expect((await setup({ code: 'x' })).status).toBe(401);
+    expect((await setup()).status).toBe(429);
+    state.address = '192.0.2.2';
+    expect((await setup()).status).toBe(204);
+  });
+
+  test.each([
+    [{ password: 'elevenchars' }],
+    [{ password: 123456789012 }],
+    [{ language: 'xx' }],
+    [{ code: undefined }],
+  ])('%o is an invalid input', async (fields) => {
+    const { stores, setup } = start();
+    const res = await setup(fields);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'invalid_input' });
+    expect(stores.auth.hash()).toBeNull();
+  });
+
+  test('it only happens once', async () => {
+    const { stores, setup } = start({ hash: passwordHash });
+    const res = await setup({ password: 'another long password' });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: 'not_found' });
+    expect(stores.auth.hash()).toBe(passwordHash);
+  });
+
+  test('two at the same time: one wins', async () => {
+    const { stores, setup } = start();
+    const all = await Promise.all([setup(), setup({ password: 'another long password' })]);
+    expect(all.map((res) => res.status).sort()).toEqual([204, 404]);
+    const winner = all[0]?.status === 204 ? PASSWORD : 'another long password';
+    expect(await verifyPassword(winner, stores.auth.hash() ?? '')).toBe(true);
+  });
+});
+
+describe('login', () => {
+  test('opens a session of 30 days, of which the database only has a hash', async () => {
+    const { stores, state, login, session } = start({ hash: passwordHash });
+    let stored = '';
+    const add = stores.sessions.add;
+    stores.sessions.add = (idHash, expiresAt) => {
+      stored = idHash;
+      add(idHash, expiresAt);
+    };
+    const res = await login(PASSWORD);
+    expect(res.status).toBe(204);
+    const Cookie = cookieOf(res);
+    const id = Cookie.split('=')[1] ?? '';
+    expect(Buffer.from(id, 'base64url')).toHaveLength(32);
+    expect(stored).toMatch(/^[0-9a-f]{64}$/);
+    expect(stored).not.toContain(id);
+    state.now = NOW + 30 * D - 1;
+    expect(await session({ Cookie })).toMatchObject({ state: 'open' });
+    state.now = NOW + 30 * D;
+    expect(await session({ Cookie })).toMatchObject({ state: 'login' });
+  });
+
+  test('the cookie is out of reach of scripts, and Secure behind HTTPS', async () => {
+    const { login } = start({ hash: passwordHash });
+    const plain = (await login(PASSWORD)).headers.get('set-cookie') ?? '';
+    expect(plain.split('; ').slice(1).sort()).toEqual([
+      'HttpOnly',
+      'Max-Age=2592000',
+      'Path=/',
+      'SameSite=Lax',
+    ]);
+    const https = await login(PASSWORD, { 'X-Forwarded-Proto': 'https' });
+    expect(https.headers.get('set-cookie')).toMatch(/; Secure/);
+  });
+
+  test('five failures block their address only', async () => {
+    const { state, login } = start({ hash: passwordHash });
+    for (let i = 0; i < 5; i++) {
+      const res = await login('wrong');
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual({ error: 'unauthorized' });
+    }
+    const blocked = await login(PASSWORD);
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get('retry-after')).toBe('30');
+    expect(await blocked.json()).toEqual({ error: 'throttled', retryAfter: 30 });
+    state.address = '192.0.2.2';
+    expect((await login(PASSWORD)).status).toBe(204);
+    state.address = '192.0.2.1';
+    state.now += 30 * S;
+    expect((await login(PASSWORD)).status).toBe(204);
+  }, 20_000);
+
+  test('X-Forwarded-For does not change the address', async () => {
+    const { login } = start({ hash: passwordHash });
+    for (let i = 0; i < 5; i++) await login('wrong', { 'X-Forwarded-For': `198.51.100.${i}` });
+    const res = await login(PASSWORD, { 'X-Forwarded-For': '198.51.100.9' });
+    expect(res.status).toBe(429);
+  }, 20_000);
+
+  // Each hash takes 128 MB: a burst must neither run at once nor escape the limit.
+  test('a burst from one address gets five attempts at most', async () => {
+    const { login } = start({ hash: passwordHash });
+    const all = await Promise.all(Array.from({ length: 20 }, () => login('wrong')));
+    const statuses = all.map((res) => res.status);
+    expect(statuses.filter((status) => status === 401).length).toBeLessThanOrEqual(5);
+    expect(new Set(statuses)).toEqual(new Set([401, 429]));
+  }, 20_000);
+
+  test('a burst from many addresses is cut short', async () => {
+    const { login } = start({ hash: passwordHash });
+    const all = await Promise.all(
+      Array.from({ length: 20 }, (_, i) => login('wrong', { 'X-Test-Address': `198.51.100.${i}` }))
+    );
+    const busy = all.filter((res) => res.status === 429);
+    expect(busy).toHaveLength(16);
+    expect(await busy[0]?.json()).toEqual({ error: 'throttled', retryAfter: 1 });
+    expect((await login(PASSWORD)).status).toBe(204);
+  }, 20_000);
+
+  test('without a password yet, the answer takes as long', async () => {
+    const timed = async (hash: string | null) => {
+      const { login } = start({ hash });
+      const before = performance.now();
+      expect((await login(PASSWORD)).status).toBe(hash ? 204 : 401);
+      return performance.now() - before;
+    };
+    const set = await timed(passwordHash);
+    expect(await timed(null)).toBeGreaterThan(set / 4);
+  });
+
+  test.each([[{}], [{ password: 1 }], [null], [[]]])('%o is an invalid input', async (body) => {
+    const res = await start({ hash: passwordHash }).send('POST', '/api/login', body);
+    expect(res.status).toBe(400);
+  });
+});
+
+test('after a logout, the cookie is worth nothing', async () => {
+  const { login, send } = start({ hash: passwordHash });
+  const Cookie = cookieOf(await login(PASSWORD));
+  const other = cookieOf(await login(PASSWORD));
+  const res = await send('POST', '/api/logout', {}, { Cookie });
+  expect(res.status).toBe(204);
+  expect(res.headers.get('set-cookie')).toMatch(/^aufait_session=;.*Max-Age=0/);
+  expect((await send('GET', '/api/settings', undefined, { Cookie })).status).toBe(401);
+  expect((await send('GET', '/api/settings', undefined, { Cookie: other })).status).toBe(200);
+});
+
+test('the log names the address of a failure, never what was typed', async () => {
+  const { app, state, written, setup, login } = start();
+  state.address = '::ffff:192.0.2.1';
+  await setup({ code: 'WRONGCODE' });
+  await setup({ password: 'tooshort' });
+  await setup();
+  await login('a wrong password');
+  // The message of a JSON error quotes what it could not read.
+  await app.request('/api/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: 'hunter2hunter2',
+  });
+  const entries = written.map((line) => JSON.parse(line));
+  expect(entries).toMatchObject([
+    { level: 'warn', event: 'setup_failed', address: '192.0.2.1' },
+    { level: 'warn', event: 'login_failed', address: '192.0.2.1' },
+  ]);
+  for (const secret of ['WRONGCODE', CODE, 'tooshort', PASSWORD, 'a wrong password', 'hunter2']) {
+    expect(written.join('\n')).not.toContain(secret);
+  }
+});
+
+describe('proxy addresses', () => {
+  const trusts = (from: string[], address: string) =>
+    createProxyCheck({ header: 'Remote-User', from })(address, { 'remote-user': ['someone'] });
+
+  test.each([
+    ['10.0.0.2', '10.0.0.2', true],
+    ['10.0.0.2', '::ffff:10.0.0.2', true],
+    ['10.0.0.2', '10.0.0.3', false],
+    ['10.0.0.0/8', '10.200.0.1', true],
+    ['10.0.0.0/8', '11.0.0.1', false],
+    ['fd00::/8', 'fd12::1', true],
+    ['fd00::/8', 'fe80::1', false],
+    ['10.0.0.2', '', false],
+  ])('%s declared, %s calling: %s', (from, address, expected) =>
+    expect(trusts([from], address)).toBe(expected)
+  );
+});
+
+describe('behind an authentication proxy', () => {
+  const PROXY = { AUTH_PROXY_HEADER: 'Remote-User', AUTH_PROXY_FROM: '10.0.0.2' };
+  const servers: ReturnType<typeof serve>[] = [];
+  let webRoot: string;
+  beforeEach(() => {
+    webRoot = mkdtempSync(join(tmpdir(), 'aufait-'));
+    writeFileSync(join(webRoot, 'index.html'), 'the page');
+  });
+  afterEach(() => {
+    servers.splice(0).forEach((server) => server.close());
+    rmSync(webRoot, { recursive: true });
+  });
+
+  // A real server: only it can tell a header sent twice from a value with a comma.
+  async function open(address: string) {
+    const { app, state, stores, written } = start({ hash: passwordHash, env: PROXY, webRoot });
+    state.address = address;
+    // A session left from before the proxy must not replace the header.
+    stores.sessions.valid = () => true;
+    const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' });
+    servers.push(server);
+    await once(server, 'listening');
+    const { port } = server.address() as AddressInfo;
+    const send = async (path: string, user?: string | string[], method = 'GET') => {
+      const req = httpRequest({ port, host: '127.0.0.1', path, method });
+      if (user !== undefined) req.setHeader('Remote-User', user);
+      req.setHeader('Content-Type', 'application/json');
+      req.setHeader('Cookie', 'aufait_session=abc');
+      req.end(method === 'GET' ? undefined : '{}');
+      const [res] = (await once(req, 'response')) as [IncomingMessage];
+      let body = '';
+      for await (const chunk of res) body += chunk;
+      const json = res.headers['content-type']?.startsWith('application/json');
+      return { status: res.statusCode, body: json ? JSON.parse(body) : body };
+    };
+    return { send, written };
+  }
+
+  test('the declared address and the header give access', async () => {
+    const { send: get, written } = await open('::ffff:10.0.0.2');
+    expect(await get('/api/settings', 'someone')).toMatchObject({ status: 200 });
+    expect(await get('/api/settings', 'Someone, Else')).toMatchObject({ status: 200 });
+    expect((await get('/api/session', 'someone')).body).toEqual({
+      state: 'open',
+      demo: false,
+      mode: 'proxy',
+    });
+    expect(written).toEqual([]);
+  });
+
+  test.each<[string, string, string | string[] | undefined]>([
+    ['another address', '10.0.0.3', 'someone'],
+    ['no header', '10.0.0.2', undefined],
+    ['an empty header', '10.0.0.2', ''],
+    ['the header twice', '10.0.0.2', ['someone', 'admin']],
+  ])('%s: the whole API is refused, except the session', async (_, address, user) => {
+    const { send: get, written } = await open(address);
+    for (const path of ['/api/settings', '/api/unknown']) {
+      expect(await get(path, user)).toEqual({ status: 401, body: { error: 'unauthorized' } });
+    }
+    expect((await get('/api/login', user, 'POST')).status).toBe(401);
+    expect((await get('/healthz', user)).status).toBe(200);
+    // It explains the refusal, and holds no data.
+    for (const path of ['/', '/inbox']) {
+      expect(await get(path, user)).toEqual({ status: 200, body: 'the page' });
+    }
+    // The only request that page makes: the log must name the address all the same.
+    written.length = 0;
+    expect((await get('/api/session', user)).body).toMatchObject({ state: 'login', mode: 'proxy' });
+    expect(written.map((line) => JSON.parse(line))).toMatchObject([
+      { level: 'warn', event: 'proxy_refused', address },
+    ]);
+  });
+
+  test('there is no password to set or to give', async () => {
+    const { send } = await open('10.0.0.2');
+    for (const path of ['/api/setup', '/api/login', '/api/logout']) {
+      expect((await send(path, 'someone', 'POST')).status).toBe(404);
+    }
+  });
+});
