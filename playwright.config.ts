@@ -9,7 +9,10 @@ const phone = (look: Look) => ({
   hasTouch: true,
 });
 
-const INSTANCES = ['demo', 'empty', 'late', 'real'].map((name) => `http://${name}:8080`);
+// One instance for each worker, for the tests that write: ./devctl e2e says how many it started.
+const WORKERS = Number(process.env['E2E_WORKERS']);
+const OWN = Array.from({ length: WORKERS }, (_, i) => `inbox${i}`);
+const INSTANCES = ['demo', 'empty', 'late', 'real', ...OWN].map((name) => `http://${name}:8080`);
 
 // Run by ./devctl e2e, which starts one instance per data set and names its host after it.
 export default defineConfig({
@@ -18,7 +21,7 @@ export default defineConfig({
   globalSetup: './tests/e2e/setup.ts',
   fullyParallel: true,
   forbidOnly: true,
-  workers: 4,
+  workers: WORKERS,
   timeout: 60_000,
   reporter: 'list',
   use: {

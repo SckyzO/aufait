@@ -3,6 +3,7 @@ import {
   AlertBanner,
   AppearanceMenu,
   applyAppearance,
+  Badge,
   COSMOS_SYSTEM_THEME,
   COSMOS_THEMES,
   ErrorState,
@@ -16,18 +17,21 @@ import {
   watchSystemTheme,
   type LinkComponentProps,
 } from '@sckyzo/cosmos-react';
-import { Layers, LayoutDashboard, LogOut, Settings as SettingsIcon } from 'lucide-react';
+import { Inbox, Layers, LayoutDashboard, LogOut, Settings as SettingsIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo } from 'react';
-import { Link, Redirect, Route, Switch, useLocation } from 'wouter';
+import { Link, Redirect, Route, Switch, useLocation, useSearch } from 'wouter';
 import type { Session } from '../shared/api.ts';
 import type { Settings } from '../shared/settings.ts';
-import { useLogout, useSaveSettings, useSession, useSettings } from './api.ts';
+import { useLogout, useOverview, useSaveSettings, useSession, useSettings } from './api.ts';
 import { errorText } from './error-text.ts';
+import { pageHref, readFilter } from './filter.ts';
 import { createI18n, I18nContext, LANGUAGES, resolveLanguage, useI18n } from './i18n/index.ts';
+import { InboxPage } from './pages/inbox.tsx';
 import { LoginPage } from './pages/login.tsx';
 import { OverviewPage } from './pages/overview.tsx';
 import { SettingsPage } from './pages/settings.tsx';
 import { SetupPage } from './pages/setup.tsx';
+import { MarksProvider } from './parts/undo-toast.tsx';
 import { rememberSettings } from './remembered.ts';
 
 // What leaves the dashboard opens beside it, and does not learn the address of the instance.
@@ -103,7 +107,11 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
   const save = useSaveSettings();
   const logout = useLogout();
   const { appearance } = settings;
+  const search = useSearch();
+  const overview = useOverview(readFilter(search, settings.general.weeks));
+  const todo = overview.data?.boxes.todo.count ?? 0;
   const onSettings = path === '/settings';
+  const onInbox = path === '/inbox';
 
   const problems = [
     [t('problem.settings'), loadError],
@@ -119,7 +127,7 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
       }
       topbar={
         <Topbar
-          pageTitle={t(onSettings ? 'settings.title' : 'overview.title')}
+          pageTitle={t(onSettings ? 'settings.title' : onInbox ? 'inbox.title' : 'overview.title')}
           endActions={
             <AppearanceMenu
               themes={[COSMOS_SYSTEM_THEME, ...COSMOS_THEMES]}
@@ -145,8 +153,22 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
             <Sidebar.Item
               icon={LayoutDashboard}
               label={t('overview.title')}
-              href="/"
+              href={pageHref('/', search)}
               active={path === '/'}
+            />
+            <Sidebar.Item
+              icon={Inbox}
+              label={t('inbox.title')}
+              href={pageHref('/inbox', search)}
+              active={onInbox}
+              badge={
+                todo > 0 ? (
+                  <Badge size="sm" intent="info">
+                    {i18n.number(todo)}
+                    <span className="sr-only"> {t('subset.todo')}</span>
+                  </Badge>
+                ) : undefined
+              }
             />
             <Sidebar.Item
               icon={SettingsIcon}
@@ -168,17 +190,22 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
                 </AlertBanner>
               )
           )}
-          <Switch>
-            <Route path="/">
-              <OverviewPage defaultWeeks={settings.general.weeks} />
-            </Route>
-            <Route path="/settings">
-              <SettingsPage settings={settings} onChange={save.mutate} />
-            </Route>
-            <Route>
-              <Redirect to="/" replace />
-            </Route>
-          </Switch>
+          <MarksProvider>
+            <Switch>
+              <Route path="/">
+                <OverviewPage defaultWeeks={settings.general.weeks} />
+              </Route>
+              <Route path="/inbox">
+                <InboxPage defaultWeeks={settings.general.weeks} />
+              </Route>
+              <Route path="/settings">
+                <SettingsPage settings={settings} onChange={save.mutate} />
+              </Route>
+              <Route>
+                <Redirect to="/" replace />
+              </Route>
+            </Switch>
+          </MarksProvider>
         </div>
       </PageContainer>
     </Shell>

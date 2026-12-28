@@ -437,6 +437,68 @@ describe('marks', () => {
     });
   });
 
+  describe('waking', () => {
+    const SEEN = NOW - 2 * D;
+    /** Snoozed after having been seen. News of before the visit: without a place of its own. */
+    async function snoozed(until: number | null, fields: ItemFields = {}) {
+      const [item, repo] = mk({ createdAt: NOW - 2.5 * D, ...fields });
+      const app = start({ data: { ...EMPTY, repos: [repo], items: [item] } });
+      app.stores.visit.set({ reference: NOW - D, lastRequestAt: NOW - MIN });
+      app.stores.marks.seen([A], SEEN);
+      await post(app, { ids: [A], action: 'snooze', until });
+      const marks = app.stores.marks.all();
+      expect(marks).toMatchObject([{ snooze: { until }, seenAt: SEEN }]);
+      app.state.now += MIN;
+      return { ...app, item, marks, woken: app.state.now };
+    }
+
+    test.each([null, NOW + D])('until %s, it is back in the news, as a return', async (until) => {
+      const app = await snoozed(until);
+      const { status, body } = await post(app, { ids: [A], action: 'wake' });
+      expect(status).toBe(200);
+      expect(body.previous).toEqual(app.marks);
+      const { new: news, snoozed: rest } = await app.inbox();
+      expect(news).toMatchObject([{ id: A, returnedAt: app.woken, since: app.woken }]);
+      expect(rest).toEqual([]);
+      expect(app.stores.marks.all()).toMatchObject([
+        { snooze: { until: app.woken }, seenAt: SEEN },
+      ]);
+    });
+
+    test('with a list of its own, it is back there', async () => {
+      const app = await snoozed(null, { assignedAt: NOW - D });
+      await post(app, { ids: [A], action: 'wake' });
+      const inbox = await app.inbox();
+      expect(inbox.todo).toMatchObject([{ id: A, returnedAt: null }]);
+      expect([...inbox.new, ...inbox.snoozed]).toEqual([]);
+    });
+
+    test.each([null, NOW + D])('until %s, undoing puts the very mark back', async (until) => {
+      const app = await snoozed(until);
+      const before = await app.inbox();
+      const { body } = await post(app, { ids: [A], action: 'wake' });
+      expect((await app.send('PUT', '/api/marks', { marks: body.previous })).status).toBe(204);
+      expect(app.stores.marks.all()).toEqual(app.marks);
+      expect(await app.inbox()).toEqual(before);
+    });
+
+    test('what is not snoozed any more is left alone', async () => {
+      const closed = await snoozed(null);
+      closed.item.state = 'closed';
+      const over = await snoozed(NOW + D);
+      over.state.now = NOW + 2 * D;
+      const never = start({ data: twoSpaces() });
+      for (const app of [closed, over, never]) {
+        // The snooze that a closure ends is dropped by any request.
+        await app.inbox();
+        const marks = app.stores.marks.all();
+        const { body } = await post(app, { ids: [A, B], action: 'wake' });
+        expect(body.previous).toEqual([]);
+        expect(app.stores.marks.all()).toEqual(marks);
+      }
+    });
+  });
+
   test.each(['seen', 'snooze', 'undo'])('a failed %s cannot consume news', async (action) => {
     const data = twoSpaces();
     for (const item of data.items) item.assignedAt = null;
@@ -576,6 +638,8 @@ describe('marks', () => {
     ['POST', { ids: [A], action: 'forget' }],
     ['POST', { ids: [A] }],
     ['POST', { ids: [], action: 'seen' }],
+    ['POST', { ids: [], action: 'wake' }],
+    ['POST', { ids: Array.from({ length: 501 }, () => A), action: 'wake' }],
     ['POST', { ids: [1], action: 'seen' }],
     ['POST', { ids: A, action: 'seen' }],
     ['POST', { ids: [`${LONG}x`], action: 'seen' }],

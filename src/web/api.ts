@@ -4,6 +4,7 @@ import {
   QueryCache,
   QueryClient,
   useMutation,
+  useMutationState,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
@@ -12,13 +13,16 @@ import {
   ERROR_CODES,
   type ErrorBody,
   type ErrorCode,
+  type Inbox,
   type Overview,
   type Session,
   type Subset,
   type SubsetKey,
 } from '../shared/api.ts';
+import type { Mark } from '../shared/model.ts';
 import type { Settings } from '../shared/settings.ts';
 import { type Filter, filterQuery } from './filter.ts';
+import { applyWrite, type MarksWrite } from './marks.ts';
 import { recallSettings } from './remembered.ts';
 
 export class ApiError extends Error {
@@ -177,12 +181,13 @@ export function useSaveSettings() {
   });
 }
 
+const FIGURES = ['figures'];
 const REFRESH_EVERY = 60_000;
 
 /** Figures that keep themselves up to date. A failure leaves the last ones in `data`. */
 function useFigures<T>(path: string, { enabled = true, keep = false } = {}) {
   const client = useQueryClient();
-  const queryKey = ['figures', path];
+  const queryKey = [...FIGURES, path];
   const query = useQuery<T>({
     queryKey,
     queryFn: () => request<T>('GET', path),
@@ -199,8 +204,10 @@ function useFigures<T>(path: string, { enabled = true, keep = false } = {}) {
     const timer = setInterval(() => {
       if (document.hidden) return;
       void client.prefetchQuery({
-        queryKey: ['figures', path],
+        queryKey: [...FIGURES, path],
         queryFn: () => request<T>('GET', path, undefined, { background: true }),
+        // The navigation and the page may show the same figures, each with its timer.
+        staleTime: REFRESH_EVERY / 2,
       });
     }, REFRESH_EVERY);
     return () => clearInterval(timer);
@@ -217,3 +224,67 @@ export const useSubset = (key: SubsetKey | null, filter: Filter) =>
   useFigures<Subset>(`/api/subset/${encodeURIComponent(key ?? '')}?${filterQuery(filter)}`, {
     enabled: key !== null,
   });
+
+const MARKS_CHANGE = ['marks', 'change'];
+const MARKS_SCOPE = { id: 'marks' }; // one at a time: a change and its undoing must not cross
+const MAX_ITEMS = 500; // what the server takes in one request
+
+function* parts<T>(all: readonly T[]): Generator<T[]> {
+  for (let i = 0; i < all.length; i += MAX_ITEMS) yield all.slice(i, i + MAX_ITEMS);
+}
+
+/** `previous` undoes what was done, even when an error stopped the rest. */
+export type MarksResult = { previous: Mark[]; error: Error | null };
+
+export async function writeMarks({ change, ids }: MarksWrite): Promise<MarksResult> {
+  const previous: Mark[] = [];
+  try {
+    for (const part of parts(ids)) {
+      const answer = await request<{ previous: Mark[] }>('POST', '/api/marks', {
+        ...change,
+        ids: part,
+      });
+      previous.push(...answer.previous);
+    }
+  } catch (error) {
+    return { previous, error: error as Error };
+  }
+  return { previous, error: null };
+}
+
+export function useChangeMarks(onDone: (result: MarksResult, write: MarksWrite) => void) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: MARKS_CHANGE,
+    scope: MARKS_SCOPE,
+    mutationFn: writeMarks,
+    onSuccess: (result, write) => {
+      onDone(result, write);
+      // Awaited: the change stays pending, so on screen, until the new figures are there.
+      return client.invalidateQueries({ queryKey: FIGURES });
+    },
+  });
+}
+
+export function useUndoMarks() {
+  const client = useQueryClient();
+  return useMutation({
+    scope: MARKS_SCOPE,
+    mutationFn: async (previous: Mark[]) => {
+      for (const marks of parts(previous)) await request<void>('PUT', '/api/marks', { marks });
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: FIGURES }),
+  });
+}
+
+/** The lists, with the changes that the server has not confirmed yet. `now` dates those. */
+export function useInbox(filter: Filter, now: number) {
+  const query = useFigures<Inbox>(`/api/inbox?${filterQuery(filter)}`, { keep: true });
+  const pending = useMutationState({
+    filters: { mutationKey: MARKS_CHANGE, status: 'pending' },
+    select: ({ state }) => state.variables as MarksWrite,
+  });
+  const data =
+    query.data && pending.reduce((inbox, write) => applyWrite(inbox, write, now), query.data);
+  return { ...query, data };
+}

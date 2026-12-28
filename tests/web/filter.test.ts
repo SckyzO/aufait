@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { filterQuery, readFilter } from '../../src/web/filter.ts';
+import { filterQuery, pageHref, readFilter, readList } from '../../src/web/filter.ts';
 
 test('without anything in the address, every space over the default period', () => {
   expect(readFilter('', 12)).toEqual({ space: null, weeks: 12 });
@@ -21,4 +21,17 @@ test('what is written reads back the same', () => {
   const filter = { space: 'a&b=c /é', weeks: 26 } as const;
   expect(readFilter(filterQuery(filter), 4)).toEqual(filter);
   expect(filterQuery({ space: null, weeks: 4 })).toBe('weeks=4');
+});
+
+test.each([
+  ['', 'todo'],
+  ['list=waiting', 'waiting'],
+  ['space=work&list=snoozed', 'snoozed'],
+  ['list=nonsense', 'todo'],
+])('"%s" opens the list %s', (search, list) => expect(readList(search)).toBe(list));
+
+test('a link keeps the space and the period, and nothing else', () => {
+  expect(pageHref('/inbox', 'space=a%26b&weeks=4&list=new&x=1')).toBe('/inbox?space=a%26b&weeks=4');
+  expect(pageHref('/inbox', 'weeks=4', 'waiting')).toBe('/inbox?weeks=4&list=waiting');
+  expect(pageHref('/', '')).toBe('/');
 });

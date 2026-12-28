@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
-import { ApiError, mergeSettings, request } from '../../src/web/api.ts';
+import { ApiError, mergeSettings, request, writeMarks } from '../../src/web/api.ts';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -71,3 +71,40 @@ test('a change keeps the other settings', () =>
     general: DEFAULT_SETTINGS.general,
     appearance: { ...DEFAULT_SETTINGS.appearance, theme: 'sand' },
   }));
+
+describe('writeMarks', () => {
+  const ids = Array.from({ length: 1001 }, (_, i) => `r#${i}`);
+  const change = { action: 'seen' } as const;
+  /** Gives back a mark for each item, until the call number `failing`. */
+  function server(failing = Infinity) {
+    const sizes: number[] = [];
+    vi.stubGlobal(
+      'fetch',
+      async (_: string, { body, headers }: { body: string; headers: object }) => {
+        expect(headers).not.toHaveProperty('X-Background');
+        const sent = JSON.parse(body) as { ids: string[] };
+        sizes.push(sent.ids.length);
+        if (sizes.length === failing) return Response.json({ error: 'internal' }, { status: 500 });
+        const previous = sent.ids.map((itemId) => ({ itemId, snooze: null, seenAt: null }));
+        return Response.json({ previous });
+      }
+    );
+    return sizes;
+  }
+
+  test('sends 500 items at a time, and gives every mark back', async () => {
+    const sizes = server();
+    const { previous, error } = await writeMarks({ change, ids });
+    expect(sizes).toEqual([500, 500, 1]);
+    expect(previous.map(({ itemId }) => itemId)).toEqual(ids);
+    expect(error).toBeNull();
+  });
+
+  test('stops at a failure, and still gives back what can be undone', async () => {
+    const sizes = server(2);
+    const { previous, error } = await writeMarks({ change, ids });
+    expect(sizes).toEqual([500, 500]);
+    expect(previous).toHaveLength(500);
+    expect(error).toMatchObject({ code: 'internal' });
+  });
+});

@@ -41,9 +41,12 @@ export function repoDetail(repo: RepoRow, i18n: I18n): string {
 type Sources = Overview['sources'];
 const active = (sources: Sources) => sources.filter(({ paused }) => !paused);
 
-/** Saying that nothing waits is a promise: it takes sources, all of them up to date. */
+/** Saying that a list is empty is a promise: it takes sources, all of them up to date. */
+export const isComplete = (sources: Sources): boolean =>
+  active(sources).length > 0 && !sources.some(({ late }) => late);
+
 export const isCalm = ({ boxes, sources }: Overview): boolean =>
-  boxes.todo.count === 0 && active(sources).length > 0 && !sources.some(({ late }) => late);
+  boxes.todo.count === 0 && isComplete(sources);
 
 /** The figures are as old as the source furthest behind. Null when one was never read. */
 export function syncedAt(sources: Sources): number | null {

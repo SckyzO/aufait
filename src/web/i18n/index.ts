@@ -69,6 +69,13 @@ export function createI18n(lang: Lang) {
     day: 'numeric',
     month: 'long',
   });
+  const moments = new Intl.DateTimeFormat(locale, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
   const relative = new Intl.RelativeTimeFormat(locale);
   const justNow = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(0, 'second');
 
@@ -80,6 +87,8 @@ export function createI18n(lang: Lang) {
     date: (ms: number) => dates.format(ms),
     /** "28 Dec", for the axis of a chart. */
     day: (ms: number) => days.format(ms),
+    /** "Mon, Dec 28, 8:00 AM", for a date to come: its day matters more than its year. */
+    moment: (ms: number) => moments.format(ms),
     /** "Monday, December 28", as a title: French does not capitalize its days by itself. */
     today(ms: number): string {
       const text = fullDays.format(ms);

@@ -18,6 +18,7 @@ const ids = z.array(itemId).min(1).max(MAX_ITEMS);
 const changeSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('snooze'), ids, until: date.nullable() }),
   z.object({ action: z.literal('seen'), ids }),
+  z.object({ action: z.literal('wake'), ids }),
 ]);
 const undoSchema = z.object({
   marks: z
@@ -66,10 +67,19 @@ export function marksRoutes(deps: {
       const found = findItems(snapshot, change.ids);
       const previous = stores.atomic(() => {
         recordVisit(stores, now);
-        currentMarks(stores, snapshot, now);
-        if (change.action === 'seen') {
-          const known = found.map(({ item }) => item.id);
-          return stores.marks.seen(known, now);
+        const marks = currentMarks(stores, snapshot, now);
+        const known = found.map(({ item }) => item.id);
+        if (change.action === 'seen') return stores.marks.seen(known, now);
+        if (change.action === 'wake') {
+          const asleep = new Set(
+            marks
+              .filter(({ snooze }) => snooze && (snooze.until === null || snooze.until > now))
+              .map(({ itemId }) => itemId)
+          );
+          return stores.marks.wake(
+            known.filter((id) => asleep.has(id)),
+            now
+          );
         }
         const options = { ...RULE_DEFAULTS, now };
         const events = new Map(

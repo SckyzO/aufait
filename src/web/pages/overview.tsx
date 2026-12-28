@@ -1,127 +1,61 @@
-import {
-  AlertBanner,
-  Badge,
-  EmptyState,
-  ErrorState,
-  LoadingState,
-  PageHeader,
-  SectionCard,
-  SegmentedControl,
-} from '@sckyzo/cosmos-react';
-import { Check, CircleHelp, Unplug } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
-import { useSearch, useSearchParams } from 'wouter';
+import { EmptyState, Link, SectionCard, SegmentedControl } from '@sckyzo/cosmos-react';
+import { Check, CircleHelp } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
+import { useSearch } from 'wouter';
 import type { Overview, SubsetKey } from '../../shared/api.ts';
-import { ApiError, useOverview } from '../api.ts';
-import { errorText } from '../error-text.ts';
-import { type Filter, filterQuery, readFilter, type Weeks, WEEKS } from '../filter.ts';
+import { useOverview } from '../api.ts';
+import { type Filter, pageHref, type Weeks, WEEKS } from '../filter.ts';
 import { type I18n, useI18n } from '../i18n/index.ts';
 import { Boxes } from '../parts/boxes.tsx';
-import { CountButton, type OpenSubset } from '../parts/count.tsx';
+import type { OpenSubset } from '../parts/count.tsx';
 import { isCalm, syncedAt, unreadable } from '../parts/figures.ts';
 import { FlowChart } from '../parts/flow-chart.tsx';
 import { ItemList } from '../parts/item-list.tsx';
-import { LateBanner } from '../parts/late-banner.tsx';
 import { NextRepos } from '../parts/next-repos.tsx';
 import { RepoMap } from '../parts/repo-map.tsx';
 import { StockByAge, StockByRepo } from '../parts/stock.tsx';
 import { SubsetDrawer } from '../parts/subset-drawer.tsx';
+import { useFilter, ViewFrame } from '../parts/view-frame.tsx';
 
 export function OverviewPage({ defaultWeeks }: { defaultWeeks: Weeks }) {
   const i18n = useI18n();
-  const { t, date } = i18n;
-  const search = useSearch();
-  const [, setSearch] = useSearchParams();
+  const { t } = i18n;
   const [open, setOpen] = useState<SubsetKey | null>(null);
-
-  const filter = readFilter(search, defaultWeeks);
+  const { filter, setFilter } = useFilter(defaultWeeks);
   const query = useOverview(filter);
-  const { data: overview, error, dataUpdatedAt, isPlaceholderData, refetch } = query;
-  const change = (next: Partial<Filter>) => setSearch(filterQuery({ ...filter, ...next }));
+  const { data: overview } = query;
 
-  // An old bookmark: the server refuses a space that is gone.
-  const isGone =
-    filter.space !== null && error instanceof ApiError && error.code === 'invalid_input';
-  useEffect(() => {
-    if (isGone) setSearch(filterQuery({ space: null, weeks: filter.weeks }), { replace: true });
-  }, [isGone, filter.weeks, setSearch]);
-
-  if (!overview || isGone) {
-    return (
-      <>
-        <h1 className="sr-only">{t('overview.title')}</h1>
-        {error && !isGone ? (
-          <ErrorState
-            title={t('problem.overview')}
-            description={errorText(error, i18n)}
-            onRetry={() => void refetch()}
-          />
-        ) : (
-          <LoadingState />
-        )}
-      </>
-    );
-  }
-
-  const { sources, spaces } = overview;
   return (
-    <>
-      <PageHeader
-        as="h1"
-        title={titleOf(overview, filter, i18n)}
-        badge={overview.demo && <Badge>{t('overview.demo')}</Badge>}
-        description={sources.length > 0 ? descriptionOf(overview, i18n) : undefined}
-        actions={
-          sources.length > 0 && (
-            <>
-              {spaces.length > 0 && (
-                <SegmentedControl
-                  size="sm"
-                  aria-label={t('overview.space')}
-                  value={filter.space ?? ''}
-                  onChange={(space) => change({ space: space || null })}
-                  options={[
-                    { value: '', label: t('overview.space.all') },
-                    ...spaces.map(({ id, name }) => ({ value: id, label: name })),
-                  ]}
-                />
-              )}
-              <SegmentedControl
-                size="sm"
-                aria-label={t('overview.weeks')}
-                value={String(filter.weeks)}
-                onChange={(value) => change({ weeks: WEEKS.find((w) => String(w) === value) })}
-                options={WEEKS.map((weeks) => ({
-                  value: String(weeks),
-                  label: t('overview.weeks.option', { count: weeks }),
-                }))}
-              />
-            </>
-          )
-        }
-      />
-      {error && (
-        <AlertBanner
-          role="status"
-          intent="warning"
-          title={t('problem.refresh', { date: date(dataUpdatedAt) })}
-        >
-          {errorText(error, i18n)}
-        </AlertBanner>
-      )}
-      {sources.length === 0 ? (
-        <EmptyState icon={Unplug} title={t('source.none')} description={t('source.none.help')} />
-      ) : (
+    <ViewFrame
+      name={t('overview.title')}
+      problem={t('problem.overview')}
+      title={overview && titleOf(overview, filter, i18n)}
+      description={overview && descriptionOf(overview, i18n)}
+      overview={overview}
+      queries={[query]}
+      filter={filter}
+      onFilter={setFilter}
+      actions={
+        <SegmentedControl
+          size="sm"
+          aria-label={t('overview.weeks')}
+          value={String(filter.weeks)}
+          onChange={(value) =>
+            setFilter({
+              ...filter,
+              weeks: WEEKS.find((weeks) => String(weeks) === value) ?? filter.weeks,
+            })
+          }
+          options={WEEKS.map((weeks) => ({
+            value: String(weeks),
+            label: t('overview.weeks.option', { count: weeks }),
+          }))}
+        />
+      }
+    >
+      {overview && (
         <>
-          <LateBanner overview={overview} />
-          {/* The figures of the previous filter, for the moment it takes to read the new ones. */}
-          <div
-            aria-busy={isPlaceholderData}
-            inert={isPlaceholderData}
-            className="grid grid-cols-[minmax(0,1fr)] gap-6"
-          >
-            <Figures overview={overview} onOpen={setOpen} />
-          </div>
+          <Figures overview={overview} onOpen={setOpen} />
           <SubsetDrawer
             subset={open}
             overview={overview}
@@ -130,7 +64,7 @@ export function OverviewPage({ defaultWeeks }: { defaultWeeks: Weeks }) {
           />
         </>
       )}
-    </>
+    </ViewFrame>
   );
 }
 
@@ -155,7 +89,7 @@ function Figures({ overview, onOpen }: { overview: Overview; onOpen: OpenSubset 
     <>
       <Boxes overview={overview} onOpen={onOpen} />
       <Row columns="lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
-        <Todo overview={overview} onOpen={onOpen} />
+        <Todo overview={overview} />
         <FlowChart overview={overview} onOpen={onOpen} />
       </Row>
       <Row columns="lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
@@ -174,8 +108,9 @@ const Row = ({ columns, children }: { columns: string; children: ReactNode }) =>
   <div className={`grid grid-cols-[minmax(0,1fr)] items-stretch gap-6 ${columns}`}>{children}</div>
 );
 
-function Todo({ overview, onOpen }: { overview: Overview; onOpen: OpenSubset }) {
+function Todo({ overview }: { overview: Overview }) {
   const { t } = useI18n();
+  const search = useSearch();
   const { count } = overview.boxes.todo;
   return (
     <SectionCard
@@ -185,9 +120,9 @@ function Todo({ overview, onOpen }: { overview: Overview; onOpen: OpenSubset }) 
       desc={t('todo.desc')}
       action={
         count > 0 && (
-          <CountButton subset="todo" n={count} onOpen={onOpen}>
+          <Link href={pageHref('/inbox', search, 'todo')} className="text-xs">
             {t('todo.all', { count })}
-          </CountButton>
+          </Link>
         )
       }
     >

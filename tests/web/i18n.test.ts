@@ -106,3 +106,9 @@ test('dates and numbers follow the language', () => {
 // A title comes from a forge: `$&` and `{count}` in it are text.
 test('parameters are inserted as they are', () =>
   expect(fr.t('settings.reset.label', { section: '$& {count}' })).toContain('$& {count}'));
+
+test('the date of a snooze says its day', () => {
+  const at = new Date(2027, 0, 4, 8).getTime();
+  expect(plain(fr.moment(at))).toBe('lun. 4 janv., 8:00');
+  expect(plain(en.moment(at))).toBe('Mon, Jan 4, 8:00 AM');
+});

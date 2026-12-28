@@ -121,6 +121,12 @@ function marksStore(db: Db, atomic: <T>(run: () => T) => T) {
     // A map, because a second pass on the same id would return the change as the past.
     seen: (ids: string[], now: number): Mark[] =>
       change(new Map(ids.map((id) => [id, now])), (mark, seenAt) => ({ ...mark, seenAt })),
+    /** Ends snoozes as their date would: without a list of its own, an item is then a return. */
+    wake: (ids: string[], now: number): Mark[] =>
+      change(new Map(ids.map((id) => [id, now])), ({ snooze, ...mark }, until) => ({
+        ...mark,
+        snooze: snooze && { ...snooze, until },
+      })),
     restore(marks: Mark[]): void {
       atomic(() => marks.forEach(write));
     },

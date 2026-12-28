@@ -1,35 +1,8 @@
-import { type Locator, type Page, expect, test as base } from '@playwright/test';
-
-/** Every test also checks that the console stays empty and that nothing leaves the instance. */
-const test = base.extend<{ said: string[]; say: (fr: string, en: string) => string }>({
-  said: [
-    async ({ page }, use) => {
-      const said: string[] = [];
-      page.on('console', (message) => said.push(message.text()));
-      page.on('pageerror', (error) => said.push(String(error)));
-      page.on('request', (request) => {
-        const { host, protocol } = new URL(request.url());
-        if (protocol !== 'blob:' && !/^(demo|empty|late|real):8080$/.test(host)) {
-          said.push(`request to ${request.url()}`);
-        }
-      });
-      await use(said);
-      expect(said).toEqual([]);
-    },
-    { auto: true },
-  ],
-  say: async ({ locale }, use) => use((fr, en) => (locale?.startsWith('fr') ? fr : en)),
-});
+import { type Locator, type Page, expect } from '@playwright/test';
+import { drawer, open, test } from './fixtures.ts';
 
 const counts = (page: Page) => page.locator('main [data-subset]');
 const box = (page: Page, key: string) => page.locator(`main [data-subset="${key}"]`).first();
-const drawer = (page: Page) => page.getByRole('dialog');
-
-async function open(page: Page, address = '/') {
-  await page.goto(address);
-  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-  await expect(page.locator('main [aria-busy="true"]')).toHaveCount(0);
-}
 
 async function checkEveryNumber(page: Page, say: (fr: string, en: string) => string) {
   await expect(box(page, 'todo')).toBeVisible();
@@ -252,6 +225,14 @@ test('a hostile title is only text, and opens the forge in a new tab', async ({ 
     )
   );
   expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test('"See all" goes to the inbox, over the same space', async ({ page, say }) => {
+  await open(page, '/?space=work&weeks=4');
+  const n = await box(page, 'todo').getAttribute('data-count');
+  await page.getByRole('link', { name: say(`Tout voir (${n})`, `See all (${n})`) }).click();
+  await expect(page).toHaveURL(/\/inbox\?space=work&weeks=4&list=todo$/);
+  await expect(page.locator('main [data-row-main]')).toHaveCount(Number(n));
 });
 
 for (const instance of ['demo', 'empty', 'late', 'real']) {
