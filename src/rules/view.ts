@@ -106,6 +106,7 @@ function itemRow(item: Item, repo: Repo, placement: Placement, mark: Mark | null
     since: placement.since,
     nudge: placement.nudge,
     snoozedUntil: placement.snoozed ? (mark?.snooze?.until ?? null) : null,
+    returnedAt: placement.returnedAt,
   };
 }
 

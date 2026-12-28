@@ -1,5 +1,6 @@
 import type { Item, Mark, Repo } from '../shared/model.ts';
 import { DAY, isBot, isReviewed, reasonsFor, type Reason, type RuleOptions } from './reasons.ts';
+import { isSnoozed, returnDate } from './snooze.ts';
 
 export type Placement = {
   list: 'todo' | 'waiting' | 'new' | null;
@@ -7,16 +8,8 @@ export type Placement = {
   reasons: Reason[];
   since: number;
   nudge: boolean;
+  returnedAt: number | null; // in the news only because a snooze ended then
 };
-
-export function isSnoozed(item: Item, mark: Mark | null, reasons: Reason[], now: number): boolean {
-  const snooze = mark?.snooze ?? null;
-  if (snooze === null || item.state !== 'open') return false;
-  if (reasons.some((reason) => reason.at > snooze.at)) return false;
-  if (snooze.until !== null) return now < snooze.until;
-  if (item.myLastAt !== null && item.myLastAt > snooze.at) return false;
-  return item.lastHuman === null || item.lastHuman.at <= snooze.at;
-}
 
 /** Only for an item without a reason: what is waiting for me does not wait for someone else. */
 function isWaiting(item: Item, repo: Repo): boolean {
@@ -53,11 +46,13 @@ export function place(
     reasons,
     since: reasons[0]?.at ?? lastActivity,
     nudge: false,
+    returnedAt: null,
   };
+  const mayShow = repo.follow === 'full' || item.involvesMe;
 
   if (isBot(item, opt)) return unlisted;
   if (isSnoozed(item, mark, reasons, opt.now)) {
-    return { ...unlisted, snoozed: repo.follow === 'full' || item.involvesMe };
+    return { ...unlisted, snoozed: mayShow };
   }
   if (reasons.length > 0) return { ...unlisted, list: 'todo' };
   if (isWaiting(item, repo)) {
@@ -65,5 +60,11 @@ export function place(
     const nudge = opt.now - since >= opt.nudgeDays * DAY;
     return { ...unlisted, list: 'waiting', since, nudge };
   }
-  return isNews(item, repo, mark, visitRef) ? { ...unlisted, list: 'new' } : unlisted;
+  const returnedAt = mayShow ? returnDate(item, mark, reasons, visitRef, opt.now) : null;
+  const newsAt = isNews(item, repo, mark, visitRef) ? (item.lastHuman?.knownAt ?? null) : null;
+  // What I learnt after the return says more than the return itself.
+  if (returnedAt !== null && (newsAt === null || newsAt <= returnedAt)) {
+    return { ...unlisted, list: 'new', since: returnedAt, returnedAt };
+  }
+  return newsAt === null ? unlisted : { ...unlisted, list: 'new' };
 }

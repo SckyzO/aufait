@@ -1,9 +1,8 @@
 import { type Context, Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
-import { isSnoozed } from '../../rules/lists.ts';
-import { DAY, reasonsFor, RULE_DEFAULTS } from '../../rules/reasons.ts';
-import { lastEventAt } from '../../rules/snooze.ts';
+import { DAY, RULE_DEFAULTS } from '../../rules/reasons.ts';
+import { endSnoozes, lastEventAt } from '../../rules/snooze.ts';
 import type { Item, Mark, Repo, Snapshot } from '../../shared/model.ts';
 import type { Stores } from '../db/stores.ts';
 import { currentMarks, recordVisit } from './view.ts';
@@ -86,23 +85,14 @@ export function marksRoutes(deps: {
       const { marks } = await readBody(c, undoSchema);
       const snapshot = deps.snapshot();
       const ids = marks.map((mark) => mark.itemId);
-      const known = new Map(findItems(snapshot, ids).map((entry) => [entry.item.id, entry]));
+      const known = new Set(findItems(snapshot, ids).map(({ item }) => item.id));
       stores.atomic(() => {
         const now = deps.now();
         recordVisit(stores, now);
         currentMarks(stores, snapshot, now);
-        const options = { ...RULE_DEFAULTS, now };
-        const restore = marks.filter((mark) => known.has(mark.itemId));
-        for (const mark of restore) {
-          if (!mark.snooze) continue;
-          const { item, repo } = known.get(mark.itemId)!;
-          // An expired date is valid undo data, but a closure or new request cancels a live one.
-          if (item.state === 'open' && mark.snooze.until !== null && mark.snooze.until <= now) {
-            continue;
-          }
-          if (!isSnoozed(item, mark, reasonsFor(item, repo, options), now)) mark.snooze = null;
-        }
-        stores.marks.restore(restore);
+        const restored = marks.filter((mark) => known.has(mark.itemId));
+        // A closure or a new request may have come since the change that is being undone.
+        stores.marks.restore(endSnoozes(restored, snapshot, { ...RULE_DEFAULTS, now }));
       });
       return c.body(null, 204);
     });

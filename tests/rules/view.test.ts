@@ -154,7 +154,7 @@ function randomInput(seed: number): Pick<Input, 'snapshot' | 'marks'> {
     .filter(() => chance(0.2))
     .map(({ id }) => ({
       itemId: id,
-      snooze: chance(0.6) ? { at: past(5), until: chance(0.5) ? NOW + D : null } : null,
+      snooze: chance(0.6) ? { at: past(5), until: pick([NOW + D, NOW - D, null]) } : null,
       seenAt: maybe(0.5, 5),
     }));
   return { snapshot, marks };
@@ -228,6 +228,38 @@ describe('every counter equals the rows it opens', () => {
       expect(v.select(list)).toEqual({ key: list, items: inbox[list], repos: [] });
     }
     expect(o.todo).toEqual(inbox.todo.slice(0, 5));
+
+    // One place each, and only the news tell of a return.
+    const listed = [...inbox.todo, ...inbox.waiting, ...inbox.new, ...inbox.snoozed];
+    expect(new Set(listed.map(({ id }) => id)).size).toBe(listed.length);
+    const back = listed.filter(({ returnedAt }) => returnedAt !== null);
+    expect(inbox.new).toEqual(expect.arrayContaining(back));
+    const opened = new Map(o.repos.map(({ id }) => [id, v.select(`repo:${id}`).items]));
+    for (const row of back) {
+      expect(row).toMatchObject({ state: 'open', since: row.returnedAt, snoozedUntil: null });
+      const rows = opened.get(row.repoId);
+      if (rows) expect(rows).toContainEqual(row);
+    }
+  });
+
+  test('a snooze whose date has come since my last visit always leads to a list', () => {
+    let returns = 0;
+    for (const { snapshot, marks } of SEEDS.map(randomInput)) {
+      const { todo, waiting, new: news } = viewOf(snapshot, { marks }).inbox();
+      const listed = new Set([...todo, ...waiting, ...news].map(({ id }) => id));
+      const repos = new Map(snapshot.repos.map((repo) => [repo.id, repo]));
+      const items = new Map(snapshot.items.map((item) => [item.id, item]));
+      const due = marks.filter(({ itemId, snooze, seenAt }) => {
+        const item = items.get(itemId)!;
+        if (item.state !== 'open' || item.authorIsBot) return false;
+        if (repos.get(item.repoId)!.follow !== 'full' && !item.involvesMe) return false;
+        return snooze?.until === NOW - D && (seenAt ?? 0) < NOW - D;
+      });
+      expect(due.length).toBeGreaterThan(0);
+      expect(due.filter(({ itemId }) => !listed.has(itemId))).toEqual([]);
+      returns += news.filter(({ returnedAt }) => returnedAt === NOW - D).length;
+    }
+    expect(returns).toBeGreaterThan(0);
   });
 
   test('together, the random items reach every counter', () => {
@@ -544,8 +576,23 @@ test('a row of an item says all there is to show', () => {
       since: NOW - D,
       nudge: false,
       snoozedUntil: null,
+      returnedAt: null,
     },
   ]);
+});
+
+test('an item that is back is one more news, and changes nothing else', () => {
+  const quiet = { createdAt: NOW - 9 * D, updatedAt: NOW - 9 * D, ...mine };
+  const snapshot = world([{}, [quiet, { createdAt: NOW - D / 2 }]]);
+  const snooze = { at: NOW - 5 * D, until: NOW - D / 4 };
+  const marks = [{ itemId: 'forge.example/0#0', snooze, seenAt: null }];
+  const before = viewOf(snapshot).overview();
+  const v = viewOf(snapshot, { marks });
+  expect(v.inbox().new.map((row) => [row.title, row.since, row.returnedAt])).toEqual([
+    ['0/0', NOW - D / 4, NOW - D / 4],
+    ['0/1', NOW - D / 2, null],
+  ]);
+  expect(v.overview()).toEqual({ ...before, boxes: { ...before.boxes, new: { count: 2 } } });
 });
 
 test('a snooze that has ended leaves no date on the row', () => {

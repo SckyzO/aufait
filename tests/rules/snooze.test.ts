@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import { place } from '../../src/rules/lists.ts';
-import { lastEventAt } from '../../src/rules/snooze.ts';
+import { endSnoozes, lastEventAt } from '../../src/rules/snooze.ts';
 import type { Item, Mark, Repo } from '../../src/shared/model.ts';
-import { D, type ItemFields, mine, mk, NOW, OPT, pull } from './build.ts';
+import { D, type ItemFields, mine, mk, NOW, OPT, other, pull } from './build.ts';
 
 const MIN = 60_000;
 const event = ([item, repo]: [Item, Repo]) => lastEventAt(item, repo, OPT);
@@ -93,5 +93,40 @@ describe('a snooze', () => {
       const placement = place(...known, snoozed(known, until), null, later);
       expect(placement).toMatchObject({ list: null, snoozed: true });
     }
+  });
+});
+
+describe('a snooze that is over for good', () => {
+  const at = NOW - D;
+  const closed: ItemFields = { ...other(0, 'close'), state: 'closed', closedAt: NOW };
+  const end = ([item, repo]: [Item, Repo], mark: Mark) =>
+    endSnoozes([mark], { items: [item], repos: [repo], spaces: [], sources: [] }, OPT);
+
+  test.each<[string, ItemFields, number | null, boolean]>([
+    ['closed', closed, NOW + D, true],
+    ['merged', { ...closed, state: 'merged' }, null, true],
+    ['closed after its date', closed, NOW - 1, true],
+    ['a newer reason', { mentionedAt: NOW }, NOW + D, true],
+    ['a newer reason after its date', { mentionedAt: NOW }, NOW - 1, true],
+    ['nothing to do, then a word', other(0), null, true],
+    ['nothing to do, then my own act', { myLastAt: NOW }, null, true],
+    ['a reason already known', { assignedAt: at }, NOW + D, false],
+    ['its date has come', {}, NOW, false],
+    ['its date is long gone', {}, at, false],
+    ['a word that asks nothing, before its date', other(0, 'commit'), NOW + D, false],
+    ['nothing to do, and nothing happened', {}, null, false],
+  ])('%s', (_, fields, until, over) => {
+    const mark: Mark = { itemId: 'forge.example/1#1', snooze: { at, until }, seenAt: at };
+    const [after] = end(mk(fields), mark);
+    if (over) expect(after).toEqual({ ...mark, snooze: null });
+    // The very same object: this is how the caller knows what to save.
+    else expect(after).toBe(mark);
+  });
+
+  test('a mark whose item or repository is unknown is left alone', () => {
+    const [item, repo] = mk(closed);
+    const mark: Mark = { itemId: item.id, snooze: { at, until: null }, seenAt: null };
+    expect(end([{ ...item, id: 'forge.example/1#2' }, repo], mark)[0]).toBe(mark);
+    expect(end([item, { ...repo, id: 'forge.example/2' }], mark)[0]).toBe(mark);
   });
 });

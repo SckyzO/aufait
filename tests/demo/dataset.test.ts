@@ -182,9 +182,17 @@ describe('the normal day', () => {
 
   test('has snoozed items, dated and until something happens', () => {
     const snoozed = placed(normal).filter((p) => p.snoozed);
-    expect(snoozed).toHaveLength(normal.marks.length);
+    expect(snoozed).toHaveLength(2);
     expect(normal.marks.some((m) => m.snooze?.until === null)).toBe(true);
     expect(normal.marks.some((m) => typeof m.snooze?.until === 'number')).toBe(true);
+  });
+
+  test('has a snooze that ended since the last visit, back in the news', () => {
+    const back = inList(normal, 'new').filter((p) => p.returnedAt !== null);
+    expect(back).toHaveLength(1);
+    expect(back[0]!.returnedAt).toBeGreaterThan(normal.visit.reference!);
+    expect(back[0]!.returnedAt).toBeLessThan(NOW);
+    expect(normal.marks).toHaveLength(3);
   });
 
   test('the initial snoozes remember the last known event', () => {

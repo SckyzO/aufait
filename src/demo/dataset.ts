@@ -736,8 +736,8 @@ export function createDemo(now: number, variant: Variant, size: Size = DEFAULT_S
     }
   }
 
-  function fresh(): void {
-    add(ownRepo(), {
+  function fresh(): Item {
+    return add(ownRepo(), {
       type: 'issue',
       title: issueTitle(),
       author: pick(STRANGERS),
@@ -782,7 +782,9 @@ export function createDemo(now: number, variant: Variant, size: Size = DEFAULT_S
     author: ME,
     opened: 45,
   });
-  for (let n = 0; n < 3; n += 1) fresh();
+  const [returned] = [fresh(), fresh(), fresh()];
+  // Back two hours ago: nothing else would put it in a list.
+  if (variant !== 'empty') snooze(returned!, -2 / 24);
 
   const openByPeople = () =>
     items.filter(({ item }) => item.state === 'open' && !item.authorIsBot).length;

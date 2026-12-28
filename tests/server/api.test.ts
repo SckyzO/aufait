@@ -326,7 +326,6 @@ describe('marks', () => {
   test.each([
     ['refresh', 'closure'],
     ['refresh', 'mention'],
-    ['refresh', 'deadline'],
     ['snooze', 'closure'],
     ['undo', 'closure'],
     ['undo', 'mention'],
@@ -339,13 +338,13 @@ describe('marks', () => {
     const change = { ids: [A], action: 'snooze', until: NOW + D };
     await post(app, { ...change, ids: [A, B] });
     const { body } = await post(app, { ...change, until: NOW + 2 * D });
-    const at = end === 'deadline' ? NOW + 2 * D : NOW + MIN;
+    const at = NOW + MIN;
     app.state.now = at;
     if (end === 'closure') {
       item.state = 'closed';
       item.closedAt = item.updatedAt = at;
       item.lastHuman = { at, knownAt: at, byMe: false, kind: 'close' };
-    } else if (end === 'mention') {
+    } else {
       item.mentionedAt = item.updatedAt = at;
       item.lastHuman = { at, knownAt: at, byMe: false, kind: 'message' };
     }
@@ -355,19 +354,87 @@ describe('marks', () => {
       const res = await app.get<Inbox>('/api/inbox', { 'X-Background': '1' });
       expect(res.body.snoozed.map(({ id }) => id)).not.toContain(A);
     }
-    // Reopened, mention answered, or clock corrected just after the deadline.
-    if (end === 'deadline') app.state.now -= 1;
-    else {
-      item.state = 'open';
-      item.closedAt = null;
-      app.state.now += MIN;
-      item.myLastAt = item.updatedAt = app.state.now;
-      item.lastHuman = { at: app.state.now, knownAt: app.state.now, byMe: true, kind: 'message' };
-    }
+    // Reopened, or mention answered.
+    item.state = 'open';
+    item.closedAt = null;
+    app.state.now += MIN;
+    item.myLastAt = item.updatedAt = app.state.now;
+    item.lastHuman = { at: app.state.now, knownAt: app.state.now, byMe: true, kind: 'message' };
     const inbox = await app.inbox();
     expect(inbox.todo.map(({ id }) => id)).toContain(A);
     expect(app.stores.marks.all()).toContainEqual({ itemId: A, seenAt, snooze: null });
-    if (end !== 'deadline') expect(inbox.snoozed.map(({ id }) => id)).toEqual([B]);
+    expect(inbox.snoozed.map(({ id }) => id)).toEqual([B]);
+  });
+
+  describe('at the date of a snooze', () => {
+    const until = NOW + D;
+
+    /** News of yesterday, snoozed until tomorrow, and I come back the day after. */
+    async function snoozedNews(fields: ItemFields = {}) {
+      const [item, repo] = mk({ createdAt: NOW - D, ...fields });
+      const app = start({ data: { ...EMPTY, repos: [repo], items: [item] } });
+      app.stores.visit.set({ reference: NOW - 2 * D, lastRequestAt: NOW - MIN });
+      await post(app, { ids: [A], action: 'snooze', until });
+      const lists = async () => {
+        const { todo, waiting, new: news, snoozed } = await app.inbox();
+        const back = (rows: Inbox['new']) => rows.map(({ returnedAt }) => returnedAt);
+        return {
+          todo: back(todo),
+          waiting: back(waiting),
+          new: back(news),
+          snoozed: snoozed.length,
+        };
+      };
+      expect(await lists()).toEqual({ ...NOWHERE, snoozed: 1 });
+      app.state.now = until + MIN;
+      return { ...app, item, lists };
+    }
+    const NOWHERE = { todo: [], waiting: [], new: [], snoozed: 0 };
+    const BACK = { ...NOWHERE, new: [until] };
+
+    test('it is back in the news for the whole visit, and gone at the next one', async () => {
+      const { state, lists, overview, stores } = await snoozedNews();
+      expect(await lists()).toEqual(BACK);
+      expect((await overview()).boxes.new.count).toBe(1);
+      state.now += 20 * MIN;
+      expect(await lists()).toEqual(BACK);
+      expect(stores.marks.all()).toMatchObject([{ snooze: { until } }]);
+      state.now += 31 * MIN;
+      expect(await lists()).toEqual(NOWHERE);
+    });
+
+    test.each([
+      ['todo', { assignedAt: NOW - D }],
+      ['waiting', { myLastAt: NOW - D / 2 }],
+    ])('with a place of its own, it is back in %s', async (list, fields) => {
+      const { lists } = await snoozedNews(fields);
+      expect(await lists()).toEqual({ ...NOWHERE, [list]: [null] });
+    });
+
+    test.each([
+      ['seen', {}, NOWHERE],
+      ['snooze', { until: until + D }, { ...NOWHERE, snoozed: 1 }],
+      ['snooze', { until: null }, { ...NOWHERE, snoozed: 1 }],
+    ])('%s %o takes it out, and undoing puts it back', async (action, more, expected) => {
+      const app = await snoozedNews();
+      const before = await app.inbox();
+      const marks = app.stores.marks.all();
+      const { body } = await post(app, { ids: [A], action, ...more });
+      expect(await app.lists()).toEqual(expected);
+      expect((await app.send('PUT', '/api/marks', { marks: body.previous })).status).toBe(204);
+      expect(await app.inbox()).toEqual(before);
+      expect(app.stores.marks.all()).toEqual(marks);
+    });
+
+    test('a mention after the date ends it for good', async () => {
+      const { state, item, lists, stores } = await snoozedNews();
+      expect(await lists()).toEqual(BACK);
+      const at = state.now;
+      item.mentionedAt = item.updatedAt = at;
+      item.lastHuman = { at, knownAt: at, byMe: false, kind: 'message' };
+      expect(await lists()).toEqual({ ...NOWHERE, todo: [null] });
+      expect(stores.marks.all()).toEqual([]);
+    });
   });
 
   test.each(['seen', 'snooze', 'undo'])('a failed %s cannot consume news', async (action) => {
@@ -471,7 +538,7 @@ describe('marks', () => {
   // The deadline may pass between a change and its undoing.
   test('a snooze that is over can be put back', async () => {
     const app = start({ data: twoSpaces() });
-    const marks = [{ itemId: A, snooze: { at: NOW - 2 * D, until: NOW - D }, seenAt: null }];
+    const marks = [{ itemId: A, snooze: { at: NOW - D, until: NOW - MIN }, seenAt: null }];
     expect((await app.send('PUT', '/api/marks', { marks })).status).toBe(204);
     expect(app.stores.marks.all()).toEqual(marks);
   });

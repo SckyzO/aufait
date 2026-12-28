@@ -31,6 +31,7 @@ export type ItemRow = {
   since: number;
   nudge: boolean;
   snoozedUntil: number | null;
+  returnedAt: number | null; // in the news because its snooze ended then, not for its last event
 };
 export type RepoRow = {
   id: string;

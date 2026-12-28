@@ -1,7 +1,7 @@
 import { type Context, Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { isSnoozed } from '../../rules/lists.ts';
-import { LATE_MINUTES, reasonsFor, RULE_DEFAULTS } from '../../rules/reasons.ts';
+import { LATE_MINUTES, RULE_DEFAULTS } from '../../rules/reasons.ts';
+import { endSnoozes } from '../../rules/snooze.ts';
 import { buildView, type View } from '../../rules/view.ts';
 import { nextVisit } from '../../rules/visit.ts';
 import { IDLE, type Inbox, type Overview, type Subset, type SubsetKey } from '../../shared/api.ts';
@@ -45,24 +45,12 @@ export function recordVisit({ atomic, visit }: Stores, now: number): Visit {
   });
 }
 
-/** A wake-up is final, even if the reason goes away. Check the whole snapshot under the lock. */
+/** A wake-up is final, even if the reason goes away: to call in the transaction that uses the marks. */
 export function currentMarks(stores: Stores, snapshot: Snapshot, now: number): Mark[] {
-  const marks = stores.marks.all();
-  const asleep = new Map(marks.filter((m) => m.snooze).map((m) => [m.itemId, m]));
-  if (!asleep.size) return marks;
-  const repos = new Map(snapshot.repos.map((repo) => [repo.id, repo]));
-  const options = { ...RULE_DEFAULTS, now };
-  const ended: Mark[] = [];
-  for (const item of snapshot.items) {
-    const mark = asleep.get(item.id);
-    if (!mark) continue;
-    const repo = repos.get(item.repoId);
-    if (repo && !isSnoozed(item, mark, reasonsFor(item, repo, options), now)) {
-      mark.snooze = null;
-      ended.push(mark);
-    }
-  }
-  if (ended.length) stores.marks.restore(ended);
+  const saved = stores.marks.all();
+  const marks = endSnoozes(saved, snapshot, { ...RULE_DEFAULTS, now });
+  const ended = marks.filter((mark, i) => mark !== saved[i]);
+  if (ended.length > 0) stores.marks.restore(ended);
   return marks;
 }
 
