@@ -1,10 +1,11 @@
 import { type Context, Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { LATE_MINUTES, RULE_DEFAULTS } from '../../rules/reasons.ts';
+import { isSnoozed } from '../../rules/lists.ts';
+import { LATE_MINUTES, reasonsFor, RULE_DEFAULTS } from '../../rules/reasons.ts';
 import { buildView, type View } from '../../rules/view.ts';
 import { nextVisit } from '../../rules/visit.ts';
 import { IDLE, type Inbox, type Overview, type Subset, type SubsetKey } from '../../shared/api.ts';
-import type { Snapshot, Visit } from '../../shared/model.ts';
+import type { Mark, Snapshot, Visit } from '../../shared/model.ts';
 import { type Settings, settingsSchema } from '../../shared/settings.ts';
 import type { Stores } from '../db/stores.ts';
 import type { Env } from '../env.ts';
@@ -35,10 +36,33 @@ function isSubsetKey(key: string): key is SubsetKey {
 }
 
 /** To call for each request I cause myself, once it is known to be valid. */
-export function recordVisit({ visit }: Stores, now: number): Visit {
-  const next = nextVisit(visit.get(), now);
-  visit.set(next);
-  return next;
+export function recordVisit({ atomic, visit }: Stores, now: number): Visit {
+  return atomic(() => {
+    const next = nextVisit(visit.get(), now);
+    visit.set(next);
+    return next;
+  });
+}
+
+/** A wake-up is final, even if the reason goes away. Check the whole snapshot under the lock. */
+export function currentMarks(stores: Stores, snapshot: Snapshot, now: number): Mark[] {
+  const marks = stores.marks.all();
+  const asleep = new Map(marks.filter((m) => m.snooze).map((m) => [m.itemId, m]));
+  if (!asleep.size) return marks;
+  const repos = new Map(snapshot.repos.map((repo) => [repo.id, repo]));
+  const options = { ...RULE_DEFAULTS, now };
+  const ended: Mark[] = [];
+  for (const item of snapshot.items) {
+    const mark = asleep.get(item.id);
+    if (!mark) continue;
+    const repo = repos.get(item.repoId);
+    if (repo && !isSnoozed(item, mark, reasonsFor(item, repo, options), now)) {
+      mark.snooze = null;
+      ended.push(mark);
+    }
+  }
+  if (ended.length) stores.marks.restore(ended);
+  return marks;
 }
 
 export function viewRoutes(deps: {
@@ -65,11 +89,14 @@ export function viewRoutes(deps: {
     }
     const weeks = readWeeks(c.req.query('weeks'));
     // The interface refreshes itself: a tab left open is not someone reading.
-    const background = c.req.header('X-Background') === '1';
-    const visit = background ? stores.visit.get() : recordVisit(stores, now);
+    const background = c.req.method === 'HEAD' || c.req.header('X-Background') === '1';
+    const { visit, marks } = stores.atomic(() => ({
+      visit: background ? stores.visit.get() : recordVisit(stores, now),
+      marks: currentMarks(stores, snapshot, now),
+    }));
     return buildView({
       snapshot,
-      marks: stores.marks.all(),
+      marks,
       visitRef: visit.reference,
       options: { ...RULE_DEFAULTS, now },
       spaceId,

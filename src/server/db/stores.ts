@@ -8,9 +8,14 @@ type DeepPartial<T> = T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } 
 export type Stores = ReturnType<typeof createStores>;
 
 export function createStores(db: Db) {
+  // A visit and its marks share one transaction. Let errors reach the outer caller.
+  function atomic<T>(run: () => T): T {
+    return db.isTransaction ? run() : transaction(db, run);
+  }
   return {
+    atomic,
     settings: settingsStore(db),
-    marks: marksStore(db),
+    marks: marksStore(db, atomic),
     visit: visitStore(db),
     auth: authStore(db),
     sessions: sessionsStore(db),
@@ -77,7 +82,7 @@ function toMark(row: MarkRow): Mark {
   };
 }
 
-function marksStore(db: Db) {
+function marksStore(db: Db, atomic: <T>(run: () => T) => T) {
   const selectAll = db.prepare('SELECT * FROM marks ORDER BY item_id');
   const select = db.prepare('SELECT * FROM marks WHERE item_id = ?');
   const upsert = db.prepare(
@@ -97,7 +102,7 @@ function marksStore(db: Db) {
 
   /** Returns the marks as they were, for `restore`. */
   function change(dates: Map<string, number>, next: (mark: Mark, date: number) => Mark): Mark[] {
-    return transaction(db, () =>
+    return atomic(() =>
       [...dates].map(([itemId, date]) => {
         const row = select.get(itemId) as MarkRow | undefined;
         const previous = row ? toMark(row) : { itemId, snooze: null, seenAt: null };
@@ -116,7 +121,7 @@ function marksStore(db: Db) {
     seen: (ids: string[], now: number): Mark[] =>
       change(new Map(ids.map((id) => [id, now])), (mark, seenAt) => ({ ...mark, seenAt })),
     restore(marks: Mark[]): void {
-      transaction(db, () => marks.forEach(write));
+      atomic(() => marks.forEach(write));
     },
   };
 }

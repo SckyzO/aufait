@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { createDemo } from '../../src/demo/dataset.ts';
 import { place } from '../../src/rules/lists.ts';
 import { LATE_MINUTES, RULE_DEFAULTS } from '../../src/rules/reasons.ts';
+import { lastEventAt } from '../../src/rules/snooze.ts';
 import { buildView } from '../../src/rules/view.ts';
 import { IDLE, type SubsetKey } from '../../src/shared/api.ts';
 import { REASONS, type Item, type Repo } from '../../src/shared/model.ts';
@@ -184,6 +185,14 @@ describe('the normal day', () => {
     expect(snoozed).toHaveLength(normal.marks.length);
     expect(normal.marks.some((m) => m.snooze?.until === null)).toBe(true);
     expect(normal.marks.some((m) => typeof m.snooze?.until === 'number')).toBe(true);
+  });
+
+  test('the initial snoozes remember the last known event', () => {
+    const repo = repoOf(normal);
+    for (const mark of normal.marks) {
+      const item = snapshot.items.find(({ id }) => id === mark.itemId)!;
+      expect(mark.snooze?.at).toBe(lastEventAt(item, repo(item), OPT));
+    }
   });
 
   test('has repositories followed elsewhere, unreadable and without a known CI', () => {

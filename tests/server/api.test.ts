@@ -17,7 +17,8 @@ const VIEWS = ['/api/overview', '/api/inbox', '/api/subset/todo'];
 
 function start({ env = {} as Record<string, string>, data = EMPTY, signedIn = true } = {}) {
   const parsed = readEnv(env);
-  const stores = createStores(openDatabase(':memory:'));
+  const db = openDatabase(':memory:');
+  const stores = createStores(db);
   if (signedIn) stores.sessions.valid = () => true;
   const state = { now: NOW, data };
   const now = () => state.now;
@@ -44,7 +45,7 @@ function start({ env = {} as Record<string, string>, data = EMPTY, signedIn = tr
   const overview = async (query = '', headers = {}) =>
     (await get<Overview>(`/api/overview${query}`, headers)).body;
   const inbox = async () => (await get<Inbox>('/api/inbox')).body;
-  return { stores, state, send, get, overview, inbox };
+  return { db, stores, state, send, get, overview, inbox };
 }
 
 /** One repository per space, and one item in each: assigned to me, so in "todo". */
@@ -205,6 +206,16 @@ describe('the visit', () => {
     expect(stores.visit.get().lastRequestAt).toBe(NOW);
   });
 
+  test.each(VIEWS)('HEAD %s delivers no view and leaves the visit alone', async (path) => {
+    const { stores, send, state, overview } = start();
+    await overview();
+    state.now += 20 * MIN;
+    expect((await send('HEAD', path)).status).toBe(200);
+    expect(stores.visit.get().lastRequestAt).toBe(NOW);
+    state.now += 10 * MIN;
+    expect((await overview()).visitRef).toBe(NOW);
+  });
+
   test.each<[string, unknown]>([
     ['POST', { ids: ['a'], action: 'seen' }],
     ['POST', { ids: ['a'], action: 'snooze', until: null }],
@@ -222,6 +233,106 @@ describe('the visit', () => {
 describe('marks', () => {
   const post = (app: ReturnType<typeof start>, body: unknown) =>
     app.send<{ previous: Mark[] }>('POST', '/api/marks', body);
+
+  test('a full selection can be snoozed, undone and snoozed again after SQLITE_FULL', async () => {
+    const data = twoSpaces();
+    const item = data.items[0]!;
+    data.items = Array.from({ length: 500 }, (_, i) => ({
+      ...item,
+      id: `${item.repoId}#${i + 1}`,
+      number: i + 1,
+    }));
+    const app = start({ data });
+    const ids = data.items.map(({ id }) => id);
+    const change = { action: 'snooze', ids, until: null };
+    const pages = app.db.prepare('PRAGMA page_count').get()!.page_count;
+    app.db.exec(`PRAGMA max_page_count = ${pages}`);
+    expect((await post(app, change)).status).toBe(500);
+    expect(app.stores.marks.all()).toEqual([]);
+    expect(app.stores.visit.get().lastRequestAt).toBeNull();
+    app.db.exec('PRAGMA max_page_count = 1000');
+    const { body } = await post(app, change);
+    expect(body.previous).toHaveLength(ids.length);
+    expect((await app.inbox()).snoozed).toHaveLength(ids.length);
+    expect((await app.send('PUT', '/api/marks', { marks: body.previous })).status).toBe(204);
+    expect((await app.inbox()).todo).toHaveLength(ids.length);
+    const again = await post(app, { ...change, until: NOW + D });
+    expect(again.body.previous).toEqual(body.previous);
+    const { snoozed } = await app.inbox();
+    expect(snoozed).toHaveLength(ids.length);
+    expect(snoozed.every((row) => row.snoozedUntil === NOW + D)).toBe(true);
+  });
+
+  test.each([
+    ['refresh', 'closure'],
+    ['refresh', 'mention'],
+    ['refresh', 'deadline'],
+    ['snooze', 'closure'],
+    ['undo', 'closure'],
+    ['undo', 'mention'],
+  ])('%s observes a %s: the old snooze never hides the assignment again', async (action, end) => {
+    const app = start({ data: twoSpaces() });
+    const item = app.state.data.items[0]!;
+    item.involvesMe = true;
+    const seenAt = NOW - MIN;
+    app.stores.marks.seen([A], seenAt);
+    const change = { ids: [A], action: 'snooze', until: NOW + D };
+    await post(app, { ...change, ids: [A, B] });
+    const { body } = await post(app, { ...change, until: NOW + 2 * D });
+    const at = end === 'deadline' ? NOW + 2 * D : NOW + MIN;
+    app.state.now = at;
+    if (end === 'closure') {
+      item.state = 'closed';
+      item.closedAt = item.updatedAt = at;
+      item.lastHuman = { at, knownAt: at, byMe: false, kind: 'close' };
+    } else if (end === 'mention') {
+      item.mentionedAt = item.updatedAt = at;
+      item.lastHuman = { at, knownAt: at, byMe: false, kind: 'message' };
+    }
+    if (action === 'snooze') await post(app, change);
+    else if (action === 'undo') await app.send('PUT', '/api/marks', { marks: body.previous });
+    else {
+      const res = await app.get<Inbox>('/api/inbox', { 'X-Background': '1' });
+      expect(res.body.snoozed.map(({ id }) => id)).not.toContain(A);
+    }
+    // Reopened, mention answered, or clock corrected just after the deadline.
+    if (end === 'deadline') app.state.now -= 1;
+    else {
+      item.state = 'open';
+      item.closedAt = null;
+      app.state.now += MIN;
+      item.myLastAt = item.updatedAt = app.state.now;
+      item.lastHuman = { at: app.state.now, knownAt: app.state.now, byMe: true, kind: 'message' };
+    }
+    const inbox = await app.inbox();
+    expect(inbox.todo.map(({ id }) => id)).toContain(A);
+    expect(app.stores.marks.all()).toContainEqual({ itemId: A, seenAt, snooze: null });
+    if (end !== 'deadline') expect(inbox.snoozed.map(({ id }) => id)).toEqual([B]);
+  });
+
+  test.each(['seen', 'snooze', 'undo'])('a failed %s cannot consume news', async (action) => {
+    const data = twoSpaces();
+    for (const item of data.items) item.assignedAt = null;
+    const app = start({ data });
+    const visit = { reference: NOW - 3 * D, lastRequestAt: NOW - 2 * D };
+    app.stores.visit.set(visit);
+    const ids = [A, B];
+    const previous = action === 'undo' ? app.stores.marks.seen(ids, NOW - 2 * D) : [];
+    const before = app.stores.marks.all();
+    const operation = action === 'undo' ? 'DELETE' : 'INSERT';
+    const row = action === 'undo' ? 'OLD' : 'NEW';
+    app.db.exec(`CREATE TRIGGER fail BEFORE ${operation} ON marks WHEN ${row}.item_id = '${B}'
+                 BEGIN SELECT RAISE(ROLLBACK, 'halfway'); END`);
+    const result =
+      action === 'undo'
+        ? await app.send('PUT', '/api/marks', { marks: previous })
+        : await post(app, { ids, action, until: null });
+    expect(result.status).toBe(500);
+    expect(app.stores.marks.all()).toEqual(before);
+    expect(app.stores.visit.get()).toEqual(visit);
+    app.state.now += 31 * MIN;
+    expect((await app.inbox()).new).toHaveLength(2);
+  });
 
   test('snoozing takes the items out of the list, and undoing puts them back', async () => {
     const app = start({ data: twoSpaces() });

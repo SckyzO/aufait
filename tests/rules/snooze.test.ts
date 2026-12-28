@@ -13,6 +13,33 @@ const snoozed = (known: [Item, Repo], until: number | null): Mark => ({
 });
 
 describe('the last event I could know of', () => {
+  test('publishing my draft does not turn a known CI failure into a new event', () => {
+    const at = NOW - MIN;
+    const fields: ItemFields = {
+      ...mine,
+      createdAt: NOW - 5 * D,
+      updatedAt: at,
+      type: 'pr',
+      pr: pull({ ci: { state: 'failure', at } }),
+    };
+    const mark = snoozed(mk({ ...fields, draft: true }), NOW + D);
+    const published = mk({ ...fields, updatedAt: NOW, myLastAt: NOW });
+    expect(place(...published, mark, null, OPT)).toMatchObject({ list: null, snoozed: true });
+    expect(mark.snooze?.at).toBe(at);
+  });
+
+  test('a review request on a draft is known even before the activity feed catches up', () => {
+    const at = NOW - MIN;
+    const draft = mk({
+      draft: true,
+      type: 'pr',
+      updatedAt: at,
+      pr: pull({ reviewPending: true }),
+      reviewRequest: { by: 'me', at },
+    });
+    expect(event(draft)).toBe(at);
+  });
+
   test.each<[string, ItemFields, number]>([
     ['the opening', { createdAt: NOW - 9 * D, lastHuman: null }, NOW - 9 * D],
     [

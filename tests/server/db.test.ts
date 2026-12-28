@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { DataDirError, type Db, openDatabase } from '../../src/server/db/database.ts';
 import { createStores } from '../../src/server/db/stores.ts';
+import { recordVisit } from '../../src/server/routes/view.ts';
 import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
 
 const NOW = Date.UTC(2026, 0, 15, 12);
@@ -107,6 +108,28 @@ describe('data directory', () => {
 });
 
 describe('two processes on one file', () => {
+  test('a request still being committed keeps the visit going', async () => {
+    const stores = createStores(open(path));
+    const minute = 60_000;
+    stores.visit.set({ reference: NOW - D, lastRequestAt: NOW - 30 * minute });
+    // The previous request was just before the timeout. Its write is still in progress.
+    const other = spawn(process.execPath, [
+      '-e',
+      `const db = new (require('node:sqlite').Database)(process.argv[1]);
+       db.exec('BEGIN IMMEDIATE');
+       db.prepare('UPDATE visit SET last_request_at = ?').run(${NOW - 10});
+       console.log('locked');
+       setTimeout(() => { db.exec('COMMIT'); db.close(); }, 200);`,
+      path,
+    ]);
+    const closed = once(other, 'close');
+    await once(other.stdout, 'data');
+    const visit = recordVisit(stores, NOW);
+    await closed;
+    expect(visit).toEqual({ reference: NOW - D, lastRequestAt: NOW });
+    expect(stores.visit.get()).toEqual(visit);
+  });
+
   test('a file uses a write-ahead log', () =>
     expect(pragma(open(path), 'journal_mode')).toBe('wal'));
 

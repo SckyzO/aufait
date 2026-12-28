@@ -507,9 +507,9 @@ export function createDemo(now: number, variant: Variant, size: Size = DEFAULT_S
   }
 
   const marks: Mark[] = [];
-  const snoozed: { item: Item; at: number; until: number | null }[] = [];
-  const snooze = (item: Item, at: number, until: number | null) =>
-    snoozed.push({ item, at: now - at * DAY, until: until === null ? null : now + until * DAY });
+  const snoozed: { item: Item; until: number | null }[] = [];
+  const snooze = (item: Item, until: number | null) =>
+    snoozed.push({ item, until: until === null ? null : now + until * DAY });
 
   // Written by hand, one story each: what a visitor reads first.
   function todo(): void {
@@ -669,7 +669,6 @@ export function createDemo(now: number, variant: Variant, size: Size = DEFAULT_S
         author: 'lucasbrandt',
         opened: 8,
       }),
-      2,
       3
     );
     snooze(
@@ -682,7 +681,6 @@ export function createDemo(now: number, variant: Variant, size: Size = DEFAULT_S
         involved: true,
         last: [5, 'adaeze-obi', 'message'],
       }),
-      4,
       null
     );
   }
@@ -840,8 +838,8 @@ export function createDemo(now: number, variant: Variant, size: Size = DEFAULT_S
     const pulls = url.startsWith(FORGE) ? 'pulls' : 'pull';
     item.url = `${url}/${item.type === 'pr' ? pulls : 'issues'}/${number}`;
   }
-  for (const { item, at, until } of snoozed) {
-    marks.push({ itemId: item.id, snooze: { at, until }, seenAt: null });
+  for (const { item, until } of snoozed) {
+    marks.push({ itemId: item.id, snooze: { at: item.updatedAt, until }, seenAt: null });
   }
 
   for (const source of statuses) {

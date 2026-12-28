@@ -7,6 +7,18 @@ import { reasonsFor, type RuleOptions } from './reasons.ts';
  */
 export function lastEventAt(item: Item, repo: Repo, opt: RuleOptions): number {
   const reasons = reasonsFor(item, repo, opt).map(({ at }) => at);
-  const acts = [item.lastHuman?.at ?? 0, item.myLastAt ?? 0];
-  return Math.max(item.createdAt, ...acts, ...reasons);
+  // An event can already be known while its reason is inactive, e.g. CI on my draft.
+  return Math.max(
+    item.createdAt,
+    item.lastHuman?.at ?? 0,
+    item.myLastAt ?? 0,
+    item.assignedAt ?? 0,
+    item.mentionedAt ?? 0,
+    item.reviewRequest?.at ?? 0,
+    item.pr?.changesRequestedAt ?? 0,
+    item.pr?.approvedAt ?? 0,
+    item.pr?.conflictSince ?? 0,
+    item.pr?.ci.at ?? 0,
+    ...reasons
+  );
 }

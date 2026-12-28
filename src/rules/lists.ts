@@ -9,7 +9,7 @@ export type Placement = {
   nudge: boolean;
 };
 
-function isSnoozed(item: Item, mark: Mark | null, reasons: Reason[], now: number): boolean {
+export function isSnoozed(item: Item, mark: Mark | null, reasons: Reason[], now: number): boolean {
   const snooze = mark?.snooze ?? null;
   if (snooze === null || item.state !== 'open') return false;
   if (reasons.some((reason) => reason.at > snooze.at)) return false;
