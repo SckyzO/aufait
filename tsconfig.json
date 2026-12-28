@@ -9,8 +9,9 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
 
-    "lib": ["esnext"],
-    "types": ["node"],
+    "jsx": "react-jsx",
+    "lib": ["esnext", "dom", "dom.iterable"],
+    "types": ["node", "vite/client"],
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,

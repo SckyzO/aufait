@@ -1,0 +1,11 @@
+@import 'tailwindcss';
+@source '../../node_modules/@sckyzo/cosmos-react/dist/index.js';
+@import '@sckyzo/cosmos-theme/tailwind';
+@import '@sckyzo/cosmos-theme/vars';
+@import '@sckyzo/cosmos-theme/fonts';
+
+/* The theme colors the body too: the loading and error screens have no shell around them. */
+body {
+  background: var(--color-bg-base);
+  color: var(--color-text-primary);
+}

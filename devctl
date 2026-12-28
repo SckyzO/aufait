@@ -22,13 +22,16 @@ Usage: ./devctl <command> [args...]
   build            Build the development image
   install [args]   Install the dependencies, again after a merge that changed them;
                    takes what 'pnpm install' takes
-  check            Formatting, lint, types and tests: what must pass before a merge
+  check            Formatting, lint, types, tests and build: what must pass before a
+                   merge
+  dev              Serve the interface on http://127.0.0.1:\${DEV_PORT:-5173}, reloaded
+                   at each change
   test [args]      Run the tests; takes what 'vitest run' takes
   run <cmd>        Run any command in the container
   shell            Open a shell in the container
   help             Show this help
 
-Only build and install reach the network.
+Only build, install and dev reach the network.
 USAGE
 }
 
@@ -68,8 +71,13 @@ in_container() {
     options+=(--mount "type=tmpfs,target=/workspace/.worktrees")
   fi
   # Every working copy installs from this store: only an install may write to it.
-  if [ "$network" != none ]; then
+  if [ "$command" = install ]; then
     options+=(--volume "${PROJECT}-pnpm-store:/pnpm-store")
+  fi
+  # Docker publishes no port without a network. On this machine only: the
+  # development server has no sign-in of its own and serves the sources.
+  if [ "$command" = dev ]; then
+    options+=(--publish "127.0.0.1:${DEV_PORT:-5173}:5173")
   fi
   if [ -t 0 ] && [ -t 1 ]; then
     options+=(--interactive --tty)
@@ -84,6 +92,7 @@ case "$command" in
   build) build_image ;;
   install) in_container bridge pnpm install "$@" ;;
   check) in_container none pnpm check ;;
+  dev) in_container bridge pnpm dev --host 0.0.0.0 ;;
   test) in_container none pnpm test "$@" ;;
   run)
     if [ $# -eq 0 ]; then

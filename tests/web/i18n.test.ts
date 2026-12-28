@@ -1,0 +1,108 @@
+import { describe, expect, test } from 'vitest';
+import { ERROR_CODES } from '../../src/shared/api.ts';
+import { REASONS } from '../../src/shared/model.ts';
+import { createI18n, LANGUAGES, resolveLanguage, type Lang } from '../../src/web/i18n/index.ts';
+
+const LANGS = Object.keys(LANGUAGES) as Lang[];
+const fr = createI18n('fr');
+const en = createI18n('en');
+// Intl puts no-break spaces inside numbers and before some French signs.
+const plain = (text: string) => text.replace(/[\u00a0\u202f]/g, ' ');
+
+describe.each(LANGS)('%s', (lang) => {
+  const { t } = createI18n(lang);
+
+  test.each([
+    ...REASONS.map((code) => `reason.${code}` as const),
+    ...(['todo', 'ci_failed', 'watch', 'open', 'calm'] as const).map((s) => `state.${s}` as const),
+    'error.unreachable' as const,
+    ...ERROR_CODES.map((code) => `error.${code}` as const),
+  ])('%s has a label', (key) => expect(t(key, { wait: '' }).trim()).not.toBe(''));
+
+  test.each(['todo', 'ci_failed', 'pr_blocked', 'bot_failed', 'idle'] as const)(
+    'the repository reason %s has a label, with its count',
+    (code) => {
+      expect(t(`repoReason.${code}`, { count: 1 }).trim()).not.toBe('');
+      expect(t(`repoReason.${code}`, { count: 1 })).not.toContain('{');
+    }
+  );
+});
+
+test('every language has the same keys and the same parameters', () => {
+  const params = (entry: string | { one: string; other: string }) =>
+    [...JSON.stringify(entry).matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
+  const shape = (lang: Lang) =>
+    Object.entries(LANGUAGES[lang].dictionary)
+      .map(([key, entry]) => [key, [...new Set(params(entry))]] as const)
+      .sort(([a], [b]) => a.localeCompare(b));
+  for (const lang of LANGS) expect(shape(lang)).toEqual(shape('fr'));
+});
+
+test.each([
+  [0, '0 dépôt', '0 repositories'],
+  [1, '1 dépôt', '1 repository'],
+  [2, '2 dépôts', '2 repositories'],
+  [1234, '1 234 dépôts', '1,234 repositories'],
+  // French has a third category, "many", for whole millions.
+  [1_000_000, '1 000 000 dépôts', '1,000,000 repositories'],
+])('plural of %i', (count, french, english) => {
+  expect(plain(fr.t('repos', { count }))).toBe(french);
+  expect(en.t('repos', { count })).toBe(english);
+});
+
+test.each([
+  ['auto', ['fr-CA'], 'fr'],
+  ['auto', ['de'], 'en'],
+  ['auto', ['de', 'fr-FR', 'en'], 'fr'],
+  ['auto', ['EN-gb', 'fr'], 'en'],
+  ['auto', ['fro', 'de'], 'en'],
+  ['auto', [], 'en'],
+  ['en', ['fr'], 'en'],
+  ['fr', ['en'], 'fr'],
+] as const)('language %s in a browser set to %j', (choice, browser, expected) =>
+  expect(resolveLanguage(choice, browser)).toBe(expected)
+);
+
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const NOW = Date.UTC(2027, 0, 15, 12);
+
+test.each([
+  [30 * SECOND, 'maintenant', 'now'],
+  [MINUTE, 'il y a 1 minute', '1 minute ago'],
+  [59 * MINUTE, 'il y a 59 minutes', '59 minutes ago'],
+  [23 * HOUR, 'il y a 23 heures', '23 hours ago'],
+  [47 * HOUR, 'il y a 1 jour', '1 day ago'],
+  [29 * DAY, 'il y a 29 jours', '29 days ago'],
+  [31 * DAY, 'il y a 1 mois', '1 month ago'],
+  [364 * DAY, 'il y a 11 mois', '11 months ago'],
+  [800 * DAY, 'il y a 2 ans', '2 years ago'],
+  // The clocks of the browser and of the forge never agree exactly.
+  [-5 * MINUTE, 'maintenant', 'now'],
+])('ago, %i ms earlier', (elapsed, french, english) => {
+  expect(plain(fr.ago(NOW - elapsed, NOW))).toBe(french);
+  expect(en.ago(NOW - elapsed, NOW)).toBe(english);
+});
+
+test.each([
+  [1, 'dans 1 seconde', 'in 1 second'],
+  [59, 'dans 59 secondes', 'in 59 seconds'],
+  [61, 'dans 2 minutes', 'in 2 minutes'],
+  [900, 'dans 15 minutes', 'in 15 minutes'],
+])('a wait of %i s never says less than it is', (seconds, french, english) => {
+  expect(plain(fr.wait(seconds))).toBe(french);
+  expect(en.wait(seconds)).toBe(english);
+});
+
+test('dates and numbers follow the language', () => {
+  expect(plain(fr.number(1234.5))).toBe('1 234,5');
+  expect(en.number(1234.5)).toBe('1,234.5');
+  expect(fr.date(NOW)).toContain('janv. 2027');
+  expect(en.date(NOW)).toContain('Jan 15, 2027');
+});
+
+// A title comes from a forge: `$&` and `{count}` in it are text.
+test('parameters are inserted as they are', () =>
+  expect(fr.t('settings.reset.label', { section: '$& {count}' })).toContain('$& {count}'));

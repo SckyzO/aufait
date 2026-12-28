@@ -1,0 +1,102 @@
+import { createContext, useContext } from 'react';
+import type { LabelsInput } from '@sckyzo/cosmos-react';
+import { frenchLabels } from '@sckyzo/cosmos-react/locales/fr';
+import type { Settings } from '../../shared/settings.ts';
+import { en } from './en.ts';
+import { fr, type Dictionary } from './fr.ts';
+
+export type Lang = Exclude<Settings['general']['language'], 'auto'>;
+export type Key = keyof Dictionary;
+export type Params = Record<string, string | number>;
+
+type Language = {
+  label: string;
+  locale: string;
+  dictionary: Dictionary;
+  /** The texts cosmos writes itself. What is left out is in English. */
+  cosmos: LabelsInput;
+};
+
+export const LANGUAGES: Record<Lang, Language> = {
+  fr: { label: 'Français', locale: 'fr-FR', dictionary: fr, cosmos: frenchLabels },
+  en: { label: 'English', locale: 'en-US', dictionary: en, cosmos: {} },
+};
+
+export function resolveLanguage(
+  choice: Settings['general']['language'],
+  browser: readonly string[]
+): Lang {
+  if (choice !== 'auto') return choice;
+  const known = Object.keys(LANGUAGES) as Lang[];
+  for (const tag of browser) {
+    const language = tag.toLowerCase().split('-')[0];
+    const match = known.find((lang) => lang === language);
+    if (match) return match;
+  }
+  return 'en';
+}
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const UNITS = [
+  ['year', 365 * DAY],
+  ['month', (365 / 12) * DAY],
+  ['day', DAY],
+  ['hour', HOUR],
+  ['minute', MINUTE],
+] as const;
+
+export type I18n = ReturnType<typeof createI18n>;
+
+export function createI18n(lang: Lang) {
+  const { locale, dictionary } = LANGUAGES[lang];
+  const plural = new Intl.PluralRules(locale);
+  const numbers = new Intl.NumberFormat(locale);
+  const dates = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
+  const relative = new Intl.RelativeTimeFormat(locale);
+  const justNow = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(0, 'second');
+
+  const number = (n: number) => numbers.format(n);
+
+  return {
+    lang,
+    number,
+    date: (ms: number) => dates.format(ms),
+
+    t<K extends Key>(key: K, params: Params = {}): string {
+      const entry: string | { one: string; other: string } = dictionary[key];
+      const text =
+        typeof entry === 'string'
+          ? entry
+          : plural.select(Number(params.count)) === 'one'
+            ? entry.one
+            : entry.other;
+      return text.replace(/\{(\w+)\}/g, (placeholder, name: string) => {
+        const value = params[name] ?? placeholder;
+        return typeof value === 'number' ? number(value) : value;
+      });
+    },
+
+    /** How long before `now` the moment `ms` was: "3 days ago". */
+    ago(ms: number, now: number): string {
+      const elapsed = now - ms;
+      const unit = UNITS.find(([, length]) => elapsed >= length);
+      return unit ? relative.format(-Math.floor(elapsed / unit[1]), unit[0]) : justNow;
+    },
+
+    /** When to try again, never too early: "in 2 minutes". */
+    wait: (seconds: number) =>
+      seconds < 60
+        ? relative.format(Math.ceil(seconds), 'second')
+        : relative.format(Math.ceil(seconds / 60), 'minute'),
+  };
+}
+
+export const I18nContext = createContext<I18n | null>(null);
+
+export function useI18n(): I18n {
+  const i18n = useContext(I18nContext);
+  if (!i18n) throw new Error('useI18n needs an I18nContext above it');
+  return i18n;
+}
