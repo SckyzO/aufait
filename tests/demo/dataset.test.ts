@@ -1,0 +1,352 @@
+import { describe, expect, test } from 'vitest';
+import { createDemo } from '../../src/demo/dataset.ts';
+import { place } from '../../src/rules/lists.ts';
+import { LATE_MINUTES, RULE_DEFAULTS } from '../../src/rules/reasons.ts';
+import { buildView } from '../../src/rules/view.ts';
+import { IDLE, type SubsetKey } from '../../src/shared/api.ts';
+import { REASONS, type Item, type Repo } from '../../src/shared/model.ts';
+
+const D = 86_400_000;
+const MINUTE = 60_000;
+const NOW = Date.UTC(2026, 0, 12, 7, 30); // a Monday morning
+const OPT = { ...RULE_DEFAULTS, now: NOW };
+
+type Demo = ReturnType<typeof createDemo>;
+
+const normal = createDemo(NOW, 'normal');
+const empty = createDemo(NOW, 'empty');
+const late = createDemo(NOW, 'late');
+
+const repoOf = ({ snapshot }: Demo) => {
+  const byId = new Map(snapshot.repos.map((repo) => [repo.id, repo]));
+  return (item: Item): Repo => byId.get(item.repoId)!;
+};
+
+function placed(demo: Demo) {
+  const repo = repoOf(demo);
+  const marks = new Map(demo.marks.map((mark) => [mark.itemId, mark]));
+  return demo.snapshot.items.map((item) => ({
+    item,
+    ...place(item, repo(item), marks.get(item.id) ?? null, demo.visit.reference, OPT),
+  }));
+}
+
+const inList = (demo: Demo, list: 'todo' | 'waiting' | 'new') =>
+  placed(demo).filter((p) => p.list === list);
+
+/** What the "Tickets" box will count: open, by people, in what I follow. */
+function tickets(demo: Demo): Item[] {
+  const repo = repoOf(demo);
+  return demo.snapshot.items.filter(
+    (item) =>
+      item.state === 'open' &&
+      !item.authorIsBot &&
+      (repo(item).follow === 'full' || (repo(item).follow === 'mine' && item.involvesMe))
+  );
+}
+
+function datesOf({ snapshot, marks, visit }: Demo): number[] {
+  return [
+    visit.reference,
+    visit.lastRequestAt,
+    ...snapshot.sources.map((source) => source.lastSuccessAt),
+    ...snapshot.repos.map((repo) => repo.defaultCi.at),
+    ...marks.flatMap((mark) => [mark.snooze?.at, mark.seenAt]),
+    ...snapshot.items.flatMap((item) => [
+      item.createdAt,
+      item.updatedAt,
+      item.closedAt,
+      item.assignedAt,
+      item.reviewRequest?.at,
+      item.mentionedAt,
+      item.myLastAt,
+      item.lastHuman?.at,
+      item.lastHuman?.knownAt,
+      item.pr?.ci.at,
+      item.pr?.conflictSince,
+      item.pr?.changesRequestedAt,
+      item.pr?.approvedAt,
+    ]),
+  ].filter((date): date is number => typeof date === 'number');
+}
+
+/** Events per rolling week, this week first. */
+function perWeek(dates: (number | null)[], weeks = 12): number[] {
+  const counts = Array<number>(weeks).fill(0);
+  for (const date of dates) {
+    const week = date === null ? weeks : Math.floor((NOW - date) / (7 * D));
+    if (week < weeks) counts[week]! += 1;
+  }
+  return counts;
+}
+
+test('the same call gives the same data, whatever was asked before', () => {
+  expect(createDemo(NOW, 'normal')).toEqual(normal);
+  expect(createDemo(NOW, 'late')).toEqual(late);
+});
+
+test('every date moves with now', () => {
+  const shift = 40 * D + 5 * MINUTE;
+  const later = createDemo(NOW + shift, 'normal');
+  expect(datesOf(later)).toEqual(datesOf(normal).map((date) => date + shift));
+});
+
+describe.each([
+  ['normal', normal],
+  ['empty', empty],
+  ['late', late],
+])('%s holds together', (_, demo) => {
+  const { snapshot, marks } = demo;
+
+  test('no date is in the future', () => {
+    expect(datesOf(demo).filter((date) => date > NOW)).toEqual([]);
+  });
+
+  test('dates of an item agree with each other', () => {
+    const wrong = snapshot.items.filter(
+      (item) =>
+        item.updatedAt < item.createdAt ||
+        (item.closedAt !== null) !== (item.state !== 'open') ||
+        (item.closedAt !== null && item.closedAt < item.createdAt) ||
+        (item.lastHuman !== null &&
+          (item.lastHuman.knownAt < item.lastHuman.at ||
+            item.lastHuman.at < item.createdAt ||
+            item.updatedAt < item.lastHuman.at))
+    );
+    expect(wrong).toEqual([]);
+  });
+
+  test('ids are unique and every reference resolves', () => {
+    const ids = (list: { id: string }[]) => new Set(list.map((x) => x.id));
+    const repos = ids(snapshot.repos);
+    const items = ids(snapshot.items);
+    expect(repos.size).toBe(snapshot.repos.length);
+    expect(items.size).toBe(snapshot.items.length);
+    expect(snapshot.items.filter((i) => i.id !== `${i.repoId}#${i.number}`)).toEqual([]);
+    expect(snapshot.items.filter((i) => !repos.has(i.repoId))).toEqual([]);
+    expect(marks.filter((m) => !items.has(m.itemId))).toEqual([]);
+    const sources = ids(snapshot.sources);
+    const spaces = ids(snapshot.spaces);
+    expect(snapshot.repos.filter((r) => !sources.has(r.sourceId))).toEqual([]);
+    expect(snapshot.repos.filter((r) => r.spaceId !== null && !spaces.has(r.spaceId))).toEqual([]);
+  });
+
+  test('every address is under example.com', () => {
+    const addresses = JSON.stringify(demo).match(/https?:\/\/[^/"\s]+/g)!;
+    expect(addresses.filter((a) => !/^https:\/\/([a-z]+\.)?example\.com$/.test(a))).toEqual([]);
+  });
+
+  test('numbers grow with the date of opening', () => {
+    const wrong = snapshot.repos.filter((repo) => {
+      const own = snapshot.items.filter((i) => i.repoId === repo.id);
+      const dates = own.sort((a, b) => a.number - b.number).map((i) => i.createdAt);
+      return dates.some((date, n) => n > 0 && date < dates[n - 1]!);
+    });
+    expect(wrong).toEqual([]);
+  });
+});
+
+describe('the normal day', () => {
+  const { snapshot } = normal;
+
+  test('has a hundred repositories and about 140 open tickets', () => {
+    expect(snapshot.repos).toHaveLength(100);
+    expect(tickets(normal).length).toBeGreaterThanOrEqual(130);
+    expect(tickets(normal).length).toBeLessThanOrEqual(150);
+    expect(snapshot.spaces.map((s) => s.name)).toEqual(['Personal', 'Work']);
+    expect(snapshot.sources.map((s) => s.name)).toEqual(['GitHub', 'Forgejo at home']);
+  });
+
+  test.each(REASONS)('has something to do because of %s', (code) => {
+    expect(inList(normal, 'todo').map((p) => p.reasons[0]!.code)).toContain(code);
+  });
+
+  test('reads like an ordinary day', () => {
+    const counts = {
+      todo: inList(normal, 'todo').length,
+      new: inList(normal, 'new').length,
+      waiting: inList(normal, 'waiting').length,
+      nudge: inList(normal, 'waiting').filter((p) => p.nudge).length,
+    };
+    expect(counts.todo).toBeGreaterThanOrEqual(9);
+    expect(counts.todo).toBeLessThanOrEqual(15);
+    expect(counts.new).toBeGreaterThanOrEqual(6);
+    expect(counts.new).toBeLessThanOrEqual(14);
+    expect(counts.waiting).toBeGreaterThanOrEqual(8);
+    expect(counts.waiting).toBeLessThanOrEqual(20);
+    expect(counts.nudge).toBeGreaterThanOrEqual(2);
+    expect(counts.nudge).toBeLessThanOrEqual(5);
+    expect(normal.visit).toEqual({ reference: NOW - D, lastRequestAt: NOW - D });
+  });
+
+  test('has snoozed items, dated and until something happens', () => {
+    const snoozed = placed(normal).filter((p) => p.snoozed);
+    expect(snoozed).toHaveLength(normal.marks.length);
+    expect(normal.marks.some((m) => m.snooze?.until === null)).toBe(true);
+    expect(normal.marks.some((m) => typeof m.snooze?.until === 'number')).toBe(true);
+  });
+
+  test('has repositories followed elsewhere, unreadable and without a known CI', () => {
+    expect(snapshot.repos.some((r) => r.follow === 'elsewhere')).toBe(true);
+    expect(snapshot.repos.some((r) => !r.readable)).toBe(true);
+    expect(snapshot.repos.some((r) => r.readable && r.defaultCi.state === 'unknown')).toBe(true);
+    for (const source of snapshot.sources) {
+      expect(source.unreadableRepos).toBe(
+        snapshot.repos.filter((r) => r.sourceId === source.id && !r.readable).length
+      );
+    }
+  });
+
+  test('has tickets of every age', () => {
+    const ages = tickets(normal).map((i) => (NOW - i.updatedAt) / D);
+    for (const [from, to] of [
+      [0, 7],
+      [7, 28],
+      [28, 90],
+      [90, 180],
+      [180, 9999],
+    ]) {
+      expect(ages.filter((a) => a >= from! && a < to!).length).toBeGreaterThan(3);
+    }
+  });
+
+  test('has a few busy repositories and many quiet ones', () => {
+    const open = snapshot.repos
+      .map((r) => tickets(normal).filter((i) => i.repoId === r.id).length)
+      .sort((a, b) => b - a);
+    expect(open.slice(0, 6).reduce((a, b) => a + b, 0)).toBeGreaterThan(tickets(normal).length / 3);
+    expect(open.filter((n) => n === 0).length).toBeGreaterThan(50);
+  });
+
+  test.each(['createdAt', 'closedAt'] as const)('has a slow and a heavy week of %s', (field) => {
+    const weeks = perWeek(snapshot.items.map((i) => i[field]));
+    const mean = weeks.reduce((a, b) => a + b, 0) / weeks.length;
+    expect(Math.min(...weeks)).toBeLessThan(mean / 2);
+    expect(Math.max(...weeks)).toBeGreaterThan(mean * 1.6);
+  });
+
+  test('never shows the same title on two open tickets', () => {
+    const titles = tickets(normal).map((i) => i.title);
+    expect(titles.filter((title, n) => titles.indexOf(title) !== n)).toEqual([]);
+  });
+
+  test('has titles a screen must not trip over', () => {
+    const titles = tickets(normal).map((i) => i.title);
+    expect(titles.some((t) => t.includes('<img src=x onerror=alert(1)>'))).toBe(true);
+    expect(titles.some((t) => /\S{250}/.test(t))).toBe(true);
+    expect(titles.some((t) => /\p{Script=Arabic}/u.test(t))).toBe(true);
+    expect(titles.some((t) => /\p{Extended_Pictographic}/u.test(t))).toBe(true);
+  });
+});
+
+test('a day with nothing to do keeps its stock and its history', () => {
+  for (const list of ['todo', 'waiting', 'new'] as const) expect(inList(empty, list)).toEqual([]);
+  expect(tickets(empty).length).toBeGreaterThan(100);
+  const closed = perWeek(empty.snapshot.items.map((i) => i.closedAt));
+  expect(closed.filter((n) => n > 0).length).toBeGreaterThan(10);
+});
+
+test('the late source stopped 11 days ago and nothing newer came from it', () => {
+  const [github, forge] = late.snapshot.sources;
+  expect(NOW - github!.lastSuccessAt!).toBeLessThan(15 * MINUTE);
+  expect(github!.problem).toBeNull();
+  expect(NOW - forge!.lastSuccessAt!).toBe(11 * D);
+  expect(forge!.problem).toBe('unreachable');
+
+  const repos = new Set(
+    late.snapshot.repos.filter((r) => r.sourceId === forge!.id).map((r) => r.id)
+  );
+  const items = late.snapshot.items.filter((i) => repos.has(i.repoId));
+  expect(items.length).toBeGreaterThan(5);
+  const dates = datesOf({
+    ...late,
+    marks: [],
+    visit: { reference: null, lastRequestAt: null },
+    snapshot: {
+      ...late.snapshot,
+      sources: [],
+      repos: late.snapshot.repos.filter((r) => repos.has(r.id)),
+      items,
+    },
+  });
+  expect(dates.filter((date) => date > forge!.lastSuccessAt!)).toEqual([]);
+});
+
+test('a size can be asked for', () => {
+  const { snapshot } = createDemo(NOW, 'normal', { repos: 300, items: 10_000 });
+  expect(snapshot.repos).toHaveLength(300);
+  expect(new Set(snapshot.repos.map((r) => `${r.url}`)).size).toBe(300);
+  const open = snapshot.items.filter((i) => i.state === 'open' && !i.authorIsBot);
+  expect(open).toHaveLength(10_000);
+});
+
+const viewOf = ({ snapshot, marks, visit }: Demo) =>
+  buildView({
+    snapshot,
+    marks,
+    visitRef: visit.reference,
+    options: OPT,
+    spaceId: null,
+    weeks: 12,
+    lateMinutes: LATE_MINUTES,
+    demo: true,
+  });
+
+describe('on screen', () => {
+  const view = viewOf(normal);
+  const { repos } = view.overview();
+
+  test.each(['todo', 'ci_failed', 'watch', 'open', 'calm'] as const)(
+    'has a repository in state %s',
+    (state) => expect(repos.map((r) => r.state)).toContain(state)
+  );
+
+  test.each(['todo', 'ci_failed', 'pr_blocked', 'bot_failed', 'idle'] as const)(
+    'has a repository because of %s',
+    (code) => expect(repos.flatMap((r) => r.reasons.map((x) => x.code))).toContain(code)
+  );
+
+  test('has a repository with a known CI and one without', () => {
+    expect(new Set(repos.map((r) => r.ciUnknown))).toEqual(new Set([true, false]));
+  });
+
+  test.each<SubsetKey>([
+    'todo',
+    'waiting',
+    'nudge',
+    'new',
+    'snoozed',
+    'ci_failed',
+    'bots',
+    'tickets',
+    'asleep',
+    ...IDLE.map((bucket) => `idle:${bucket}` as const),
+  ])('has something behind %s', (key) => {
+    const { items, repos } = view.select(key);
+    expect(items.length + repos.length).toBeGreaterThan(0);
+  });
+
+  test('has nothing to do on the empty day, and full graphs', () => {
+    const { boxes, flow, idle } = viewOf(empty).overview();
+    expect([boxes.todo.count, boxes.new.count, boxes.nudge.count, boxes.nudge.waiting]).toEqual([
+      0, 0, 0, 0,
+    ]);
+    expect(flow.filter((w) => w.opened > 0 && w.closed > 0).length).toBeGreaterThan(10);
+    expect(idle.filter((bucket) => bucket.count > 0)).toHaveLength(IDLE.length);
+  });
+
+  test.each([
+    ['normal', normal, []],
+    ['late', late, ['Forgejo at home']],
+  ])('names the late sources of the %s day', (_, demo, names) => {
+    const { sources } = viewOf(demo).overview();
+    expect(sources.filter((s) => s.late).map((s) => s.name)).toEqual(names);
+  });
+});
+
+test('300 repositories and 10,000 open items make an overview in under 500 ms', () => {
+  const demo = createDemo(NOW, 'normal', { repos: 300, items: 10_000 });
+  const start = performance.now();
+  viewOf(demo).overview();
+  expect(performance.now() - start).toBeLessThan(500);
+});
