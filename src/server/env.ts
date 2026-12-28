@@ -1,0 +1,87 @@
+import { isIP } from 'node:net';
+
+const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
+const DEMOS = { '1': 'normal', empty: 'empty', late: 'late' } as const;
+
+export type Env = {
+  port: number;
+  dataDir: string;
+  logLevel: (typeof LOG_LEVELS)[number];
+  demo: 'off' | (typeof DEMOS)[keyof typeof DEMOS];
+  proxy: { header: string; from: string[] } | null;
+};
+
+/** Its message is written for the administrator, and shown to them as it is. */
+export class EnvError extends Error {
+  override name = 'EnvError';
+}
+
+export function readEnv(vars: Record<string, string | undefined>): Env {
+  // `||` and not `??`: a compose file sets a variable it has no value for to ''.
+  return {
+    port: readPort(vars.PORT || '8080'),
+    dataDir: vars.DATA_DIR || '/data',
+    logLevel: readLogLevel(vars.LOG_LEVEL || 'info'),
+    demo: vars.DEMO ? readDemo(vars.DEMO) : 'off',
+    proxy: readProxy(vars.AUTH_PROXY_HEADER || '', vars.AUTH_PROXY_FROM || ''),
+  };
+}
+
+function readPort(value: string): number {
+  const port = Number(value);
+  if (!/^\d+$/.test(value) || port < 1 || port > 65535) {
+    throw new EnvError(`PORT must be a number from 1 to 65535, not "${value}"`);
+  }
+  return port;
+}
+
+function readLogLevel(value: string): Env['logLevel'] {
+  const level = LOG_LEVELS.find((known) => known === value);
+  if (!level) throw new EnvError(`LOG_LEVEL must be ${LOG_LEVELS.join(', ')}, not "${value}"`);
+  return level;
+}
+
+function readDemo(value: string): Env['demo'] {
+  if (!Object.hasOwn(DEMOS, value)) {
+    throw new EnvError(`DEMO must be 1, empty or late, or left out, not "${value}"`);
+  }
+  return DEMOS[value as keyof typeof DEMOS];
+}
+
+function readProxy(header: string, from: string): Env['proxy'] {
+  if (header) return { header, from: readTrusted(from) };
+  if (from) {
+    throw new EnvError(
+      'AUTH_PROXY_FROM needs AUTH_PROXY_HEADER, the header in which the proxy names the user (Remote-User, for example)'
+    );
+  }
+  return null;
+}
+
+function readTrusted(value: string): string[] {
+  const from = value
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (from.length === 0) {
+    // Without a list, anyone could send the header and be signed in.
+    throw new EnvError(
+      'AUTH_PROXY_HEADER needs AUTH_PROXY_FROM, the addresses of the proxy (10.0.0.2 or 10.0.0.0/24, separated by commas)'
+    );
+  }
+  for (const entry of from) {
+    if (!isAddressOrRange(entry)) {
+      throw new EnvError(`AUTH_PROXY_FROM: "${entry}" is not an IP address or a CIDR range`);
+    }
+  }
+  return from;
+}
+
+function isAddressOrRange(entry: string): boolean {
+  const [address = '', prefix, ...rest] = entry.split('/');
+  const version = isIP(address);
+  if (!version || rest.length > 0) return false;
+  return (
+    prefix === undefined || (/^\d+$/.test(prefix) && Number(prefix) <= (version === 4 ? 32 : 128))
+  );
+}

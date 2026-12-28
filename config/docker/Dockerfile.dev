@@ -1,0 +1,27 @@
+# Development image: Node and pnpm, run as the host user. Built by ./devctl.
+
+# Pinned by digest: tags move, and this image runs install scripts as root.
+FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
+
+# pnpm is fetched here, into a folder every user can read, because the checks
+# run without a network. ./devctl passes the version package.json pins.
+ARG PNPM_VERSION
+ENV COREPACK_HOME=/opt/corepack
+RUN npm install -g corepack@0.36.0 \
+ && corepack enable \
+ && corepack prepare "pnpm@${PNPM_VERSION}" --activate
+
+# Files written to the mounted repository must belong to the host user. -o: the
+# host's ids may already be taken in the image (macOS gives its users group 20).
+ARG USER_UID=1000
+ARG USER_GID=1000
+RUN groupmod -o -g "$USER_GID" node \
+ && usermod -o -u "$USER_UID" -g "$USER_GID" node \
+ && install -d -o "$USER_UID" -g "$USER_GID" /pnpm-store
+
+# ./devctl mounts a volume there, shared by every working copy. Left to itself,
+# pnpm would create one store per copy, inside the repository.
+ENV npm_config_store_dir=/pnpm-store
+
+USER node
+WORKDIR /workspace

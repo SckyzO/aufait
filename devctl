@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Every tool runs in a container: the host only needs docker, git and bash.
+
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
+# package.json is the only place that names the project and pins pnpm.
+PROJECT="$(sed -n 's/^  "name": "\(.*\)",$/\1/p' package.json)"
+PNPM_VERSION="$(sed -n 's/^  "packageManager": "pnpm@\(.*\)",$/\1/p' package.json)"
+HOST_UID="$(id -u)"
+HOST_GID="$(id -g)"
+
+# Tagged by what goes into it: working copies with the same recipe share one
+# image, and a copy that changes the recipe never replaces the others' image.
+RECIPE="$({ cat config/docker/Dockerfile.dev; echo "$PNPM_VERSION $HOST_UID $HOST_GID"; } | git hash-object --stdin)"
+IMAGE="${PROJECT}-dev:${RECIPE:0:12}"
+
+usage() {
+  cat <<USAGE
+Usage: ./devctl <command> [args...]
+
+  build            Build the development image
+  install [args]   Install the dependencies, again after a merge that changed them;
+                   takes what 'pnpm install' takes
+  check            Formatting, lint, types and tests: what must pass before a merge
+  test [args]      Run the tests; takes what 'vitest run' takes
+  run <cmd>        Run any command in the container
+  shell            Open a shell in the container
+  help             Show this help
+
+Only build and install reach the network.
+USAGE
+}
+
+build_image() {
+  docker build -f config/docker/Dockerfile.dev -t "$IMAGE" \
+    --build-arg "PNPM_VERSION=${PNPM_VERSION}" \
+    --build-arg "USER_UID=${HOST_UID}" \
+    --build-arg "USER_GID=${HOST_GID}" .
+}
+
+# in_container <network> <cmd...>: replaces this script, so that signals and the
+# exit code go straight through.
+in_container() {
+  local network="$1" folder
+  shift
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || build_image
+
+  # The folder's name tells working copies apart in 'docker ps'; the process id
+  # lets one copy run two commands at once.
+  folder="$(basename "$PWD" | tr -c 'a-zA-Z0-9_.\n-' '-')"
+  local options=(
+    --rm --init
+    --name "${PROJECT}-${folder}-$$"
+    --network "$network"
+    --memory 3g --memory-swap 3g --cpus 4
+    --mount "type=bind,source=${PWD},target=/workspace"
+    # Read-only, like .git below: the host runs what these hold, so a dependency
+    # must not be able to change them.
+    --mount "type=bind,source=${PWD}/devctl,target=/workspace/devctl,readonly"
+  )
+  # In a linked worktree, .git is a file: it mounts the same way.
+  if [ -e .git ]; then
+    options+=(--mount "type=bind,source=${PWD}/.git,target=/workspace/.git,readonly")
+  fi
+  # Working copies kept inside this one have a .git of their own: hide them.
+  if [ -d .worktrees ]; then
+    options+=(--mount "type=tmpfs,target=/workspace/.worktrees")
+  fi
+  # Every working copy installs from this store: only an install may write to it.
+  if [ "$network" != none ]; then
+    options+=(--volume "${PROJECT}-pnpm-store:/pnpm-store")
+  fi
+  if [ -t 0 ] && [ -t 1 ]; then
+    options+=(--interactive --tty)
+  fi
+  exec docker run "${options[@]}" "$IMAGE" "$@"
+}
+
+command="${1:-help}"
+[ $# -eq 0 ] || shift
+
+case "$command" in
+  build) build_image ;;
+  install) in_container bridge pnpm install "$@" ;;
+  check) in_container none pnpm check ;;
+  test) in_container none pnpm test "$@" ;;
+  run)
+    if [ $# -eq 0 ]; then
+      echo "devctl: 'run' needs a command" >&2
+      exit 2
+    fi
+    in_container none "$@"
+    ;;
+  shell) in_container none bash ;;
+  help | --help | -h) usage ;;
+  *)
+    echo "devctl: unknown command '$command'" >&2
+    usage >&2
+    exit 2
+    ;;
+esac

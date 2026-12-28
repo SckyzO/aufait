@@ -1,0 +1,70 @@
+import type { Item, ReasonCode, SourceStatus, Space } from './model.ts';
+
+export type RepoState = 'todo' | 'ci_failed' | 'watch' | 'open' | 'calm';
+export type RepoReason = 'todo' | 'ci_failed' | 'pr_blocked' | 'bot_failed' | 'idle';
+export const IDLE = ['lt_1w', 'w1_4', 'm1_3', 'm3_6', 'gt_6m'] as const; // bounds in days: 7, 28, 90, 180
+export type SubsetKey =
+  | 'todo'
+  | 'waiting'
+  | 'nudge'
+  | 'new'
+  | 'snoozed'
+  | 'ci_failed'
+  | 'bots'
+  | 'tickets'
+  | 'asleep'
+  | `repo:${string}`
+  | `idle:${(typeof IDLE)[number]}`
+  | `opened:${number}`
+  | `closed:${number}`; // number = weeks ago
+export type ItemRow = {
+  id: string;
+  repoId: string;
+  repo: string;
+  number: number;
+  type: 'issue' | 'pr';
+  title: string;
+  url: string;
+  author: string;
+  state: Item['state'];
+  reason: ReasonCode | null;
+  since: number;
+  nudge: boolean;
+  snoozedUntil: number | null;
+};
+export type RepoRow = {
+  id: string;
+  owner: string;
+  name: string;
+  url: string;
+  kind: string;
+  spaceId: string | null;
+  pinned: boolean;
+  state: RepoState;
+  reasons: { code: RepoReason; count: number }[];
+  ciUnknown: boolean;
+  open: number;
+  bots: number;
+};
+export type Subset = { key: SubsetKey; items: ItemRow[]; repos: RepoRow[] }; // one of the two is always empty
+export type Overview = {
+  demo: boolean;
+  now: number;
+  visitRef: number | null;
+  spaces: Space[];
+  sources: (SourceStatus & { late: boolean })[];
+  boxes: {
+    todo: { count: number; oldest: number | null };
+    new: { count: number };
+    nudge: { count: number; waiting: number };
+    ci_failed: { count: number; first: string | null };
+    bots: { count: number; failed: number };
+    tickets: { count: number };
+  };
+  todo: ItemRow[]; // 5 at most
+  flow: { weeksAgo: number; opened: number; closed: number }[]; // oldest first
+  repos: RepoRow[];
+  idle: { bucket: (typeof IDLE)[number]; count: number }[];
+  asleep: number;
+};
+export type Inbox = { todo: ItemRow[]; waiting: ItemRow[]; new: ItemRow[]; snoozed: ItemRow[] };

@@ -1,0 +1,4 @@
+# Nothing reaches an image unless it is listed here: the folder also holds
+# private notes, other working copies and local data.
+*
+!config/docker

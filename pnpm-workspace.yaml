@@ -1,0 +1,22 @@
+# Supply chain. These apply when pnpm resolves versions, not when it installs an
+# up-to-date lockfile.
+
+# Only versions published at least a day ago: most hijacked releases are found
+# and pulled within hours.
+minimumReleaseAge: 1440
+
+# Refuse a version published with weaker evidence (provenance, trusted publisher)
+# than an earlier one, the mark of a hijacked account. Versions older than 30 days
+# are not checked: some old releases predate provenance.
+trustPolicy: no-downgrade
+trustPolicyIgnoreAfter: 43200
+
+# No git or tarball sources below the direct dependencies.
+blockExoticSubdeps: true
+
+# A package with an install script fails the install until it is reviewed here.
+strictDepBuilds: true
+
+# Stop, rather than check against outdated packages, when node_modules does not
+# match the lockfile (after a merge, usually).
+verifyDepsBeforeRun: error
