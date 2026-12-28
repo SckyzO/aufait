@@ -169,22 +169,17 @@ function authStore(
 
 function sessionsStore(db: Db) {
   const insert = db.prepare('INSERT INTO sessions (id_hash, expires_at) VALUES (?, ?)');
-  const select = db.prepare('SELECT 1 FROM sessions WHERE id_hash = ?');
-  const selectExpired = db.prepare('SELECT 1 FROM sessions WHERE expires_at <= ? LIMIT 1');
+  const select = db.prepare('SELECT 1 FROM sessions WHERE id_hash = ? AND expires_at > ?');
   const removeExpired = db.prepare('DELETE FROM sessions WHERE expires_at <= ?');
   const remove = db.prepare('DELETE FROM sessions WHERE id_hash = ?');
   const removeAll = db.prepare('DELETE FROM sessions');
   return {
-    add(idHash: string, expiresAt: number): void {
+    add(idHash: string, expiresAt: number, now: number): void {
+      // Here and not in `valid`: a full disk or a busy file must not sign anyone out.
+      removeExpired.run(now);
       insert.run(idHash, expiresAt);
     },
-    valid(idHash: string, now: number): boolean {
-      // All of them, not only this one: a browser drops an expired cookie, so most
-      // expired sessions are never presented again. Looked for first, because a
-      // DELETE takes the write lock even when it finds nothing.
-      if (selectExpired.get(now)) removeExpired.run(now);
-      return select.get(idHash) !== undefined;
-    },
+    valid: (idHash: string, now: number): boolean => select.get(idHash, now) !== undefined,
     remove(idHash: string): void {
       remove.run(idHash);
     },

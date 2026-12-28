@@ -274,9 +274,9 @@ describe('login', () => {
     const { stores, state, login, session } = start({ hash: passwordHash });
     let stored = '';
     const add = stores.sessions.add;
-    stores.sessions.add = (idHash, expiresAt) => {
+    stores.sessions.add = (idHash, ...rest) => {
       stored = idHash;
-      add(idHash, expiresAt);
+      add(idHash, ...rest);
     };
     const res = await login(PASSWORD);
     expect(res.status).toBe(204);
@@ -364,6 +364,20 @@ describe('login', () => {
     const res = await start({ hash: passwordHash }).send('POST', '/api/login', body);
     expect(res.status).toBe(400);
   });
+});
+
+// A full disk, or another process that holds the file: reading needs neither.
+test('an expired session does not close the others when nothing can be written', async () => {
+  const { db, state, login, send } = start({ hash: passwordHash });
+  const old = cookieOf(await login(PASSWORD));
+  state.now += D;
+  const current = cookieOf(await login(PASSWORD));
+  state.now = NOW + 30 * D;
+  db.exec('PRAGMA query_only = 1');
+  const overview = async (Cookie: string) =>
+    (await send('GET', '/api/overview', undefined, { Cookie })).status;
+  expect(await overview(current)).toBe(200);
+  expect(await overview(old)).toBe(401);
 });
 
 test('after a logout, the cookie is worth nothing', async () => {

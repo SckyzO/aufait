@@ -8,7 +8,7 @@ const DAYS = 30;
 
 export function openSession(c: Context, sessions: Stores['sessions'], now: number): void {
   const id = randomBytes(32).toString('base64url');
-  sessions.add(hashId(id), now + DAYS * 86_400_000);
+  sessions.add(hashId(id), now + DAYS * 86_400_000, now);
   setCookie(c, COOKIE, id, {
     httpOnly: true,
     sameSite: 'Lax',

@@ -300,27 +300,28 @@ describe('sessions', () => {
 
   test('valid until it expires, and unknown otherwise', () => {
     const { sessions } = memory();
-    sessions.add('a', NOW);
+    sessions.add('a', NOW, NOW - D);
     expect(sessions.valid('a', NOW - 1)).toBe(true);
     expect(sessions.valid('b', NOW - 1)).toBe(false);
     expect(sessions.valid('a', NOW)).toBe(false);
   });
 
-  test('an expired session is erased, whichever one is presented', () => {
+  test('a new one erases those that have expired, and only those', () => {
     const db = open(':memory:');
     const { sessions } = createStores(db);
-    sessions.add('old', NOW);
-    sessions.add('current', NOW + D);
+    sessions.add('old', NOW, NOW - D);
+    sessions.add('current', NOW + 1, NOW - D);
+    expect(count(db)).toBe(2);
+    sessions.add('new', NOW + D, NOW);
+    expect(count(db)).toBe(2);
     expect(sessions.valid('current', NOW)).toBe(true);
-    expect(count(db)).toBe(1);
-    // Refused for good, even if the clock goes back.
-    expect(sessions.valid('old', NOW - 1)).toBe(false);
+    expect(sessions.valid('new', NOW)).toBe(true);
   });
 
   test('a new password ends them all, or changes nothing if it fails', () => {
     const db = open(':memory:');
     const { auth, sessions } = createStores(db);
-    sessions.add('a', NOW + D);
+    sessions.add('a', NOW + D, NOW);
     db.exec("CREATE TRIGGER full BEFORE INSERT ON auth BEGIN SELECT RAISE(ABORT, 'full'); END");
     expect(() => auth.setHash('first')).toThrow('full');
     expect(sessions.valid('a', NOW)).toBe(true);
@@ -331,7 +332,7 @@ describe('sessions', () => {
 
   test('remove ends one, clear ends them all', () => {
     const { sessions } = memory();
-    for (const id of ['a', 'b', 'c']) sessions.add(id, NOW + D);
+    for (const id of ['a', 'b', 'c']) sessions.add(id, NOW + D, NOW);
     const valid = () => ['a', 'b', 'c'].filter((id) => sessions.valid(id, NOW));
     sessions.remove('a');
     expect(valid()).toEqual(['b', 'c']);
