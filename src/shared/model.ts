@@ -15,6 +15,7 @@ export type Repo = {
 };
 export type HumanAct = {
   at: number;
+  knownAt: number; // when the collection learnt of it: what I could not have seen yet is news
   byMe: boolean;
   kind: 'open' | 'message' | 'review' | 'request' | 'commit' | 'close';
 };
