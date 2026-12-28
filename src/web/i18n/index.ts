@@ -1,5 +1,7 @@
 import { createContext, useContext } from 'react';
 import type { LabelsInput } from '@sckyzo/cosmos-react';
+import type { ChartLabelsInput } from '@sckyzo/cosmos-charts';
+import { frenchChartLabels } from '@sckyzo/cosmos-charts/locales/fr';
 import { frenchLabels } from '@sckyzo/cosmos-react/locales/fr';
 import type { Settings } from '../../shared/settings.ts';
 import { en } from './en.ts';
@@ -15,11 +17,18 @@ type Language = {
   dictionary: Dictionary;
   /** The texts cosmos writes itself. What is left out is in English. */
   cosmos: LabelsInput;
+  charts: ChartLabelsInput;
 };
 
 export const LANGUAGES: Record<Lang, Language> = {
-  fr: { label: 'Français', locale: 'fr-FR', dictionary: fr, cosmos: frenchLabels },
-  en: { label: 'English', locale: 'en-US', dictionary: en, cosmos: {} },
+  fr: {
+    label: 'Français',
+    locale: 'fr-FR',
+    dictionary: fr,
+    cosmos: frenchLabels,
+    charts: frenchChartLabels,
+  },
+  en: { label: 'English', locale: 'en-US', dictionary: en, cosmos: {}, charts: {} },
 };
 
 export function resolveLanguage(
@@ -54,6 +63,12 @@ export function createI18n(lang: Lang) {
   const plural = new Intl.PluralRules(locale);
   const numbers = new Intl.NumberFormat(locale);
   const dates = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
+  const days = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' });
+  const fullDays = new Intl.DateTimeFormat(locale, {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  });
   const relative = new Intl.RelativeTimeFormat(locale);
   const justNow = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(0, 'second');
 
@@ -63,6 +78,13 @@ export function createI18n(lang: Lang) {
     lang,
     number,
     date: (ms: number) => dates.format(ms),
+    /** "28 Dec", for the axis of a chart. */
+    day: (ms: number) => days.format(ms),
+    /** "Monday, December 28", as a title: French does not capitalize its days by itself. */
+    today(ms: number): string {
+      const text = fullDays.format(ms);
+      return text.charAt(0).toLocaleUpperCase(locale) + text.slice(1);
+    },
 
     t<K extends Key>(key: K, params: Params = {}): string {
       const entry: string | { one: string; other: string } = dictionary[key];

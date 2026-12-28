@@ -25,6 +25,8 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "1.66.0",
+    "@sckyzo/cosmos-charts": "0.21.0",
     "@sckyzo/cosmos-react": "0.21.0",
     "@sckyzo/cosmos-theme": "0.21.0",
     "@tailwindcss/vite": "^4.3.5",

@@ -1,0 +1,24 @@
+import { expect, test } from 'vitest';
+import { filterQuery, readFilter } from '../../src/web/filter.ts';
+
+test('without anything in the address, every space over the default period', () => {
+  expect(readFilter('', 12)).toEqual({ space: null, weeks: 12 });
+});
+
+test('the address wins over the default period', () => {
+  expect(readFilter('space=work&weeks=26', 12)).toEqual({ space: 'work', weeks: 26 });
+});
+
+test.each(['weeks=5', 'weeks=', 'weeks=abc', 'weeks=012'])('%s falls back to the default', (s) => {
+  expect(readFilter(s, 4).weeks).toBe(4);
+});
+
+test('an empty space means every space', () => {
+  expect(readFilter('space=', 12).space).toBeNull();
+});
+
+test('what is written reads back the same', () => {
+  const filter = { space: 'a&b=c /é', weeks: 26 } as const;
+  expect(readFilter(filterQuery(filter), 4)).toEqual(filter);
+  expect(filterQuery({ space: null, weeks: 4 })).toBe('weeks=4');
+});

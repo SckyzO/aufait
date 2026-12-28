@@ -1,3 +1,4 @@
+import { ChartLabelsProvider } from '@sckyzo/cosmos-charts';
 import {
   AlertBanner,
   AppearanceMenu,
@@ -15,7 +16,7 @@ import {
   watchSystemTheme,
   type LinkComponentProps,
 } from '@sckyzo/cosmos-react';
-import { Layers, LogOut, Settings as SettingsIcon } from 'lucide-react';
+import { Layers, LayoutDashboard, LogOut, Settings as SettingsIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo } from 'react';
 import { Link, Redirect, Route, Switch, useLocation } from 'wouter';
 import type { Session } from '../shared/api.ts';
@@ -24,11 +25,18 @@ import { useLogout, useSaveSettings, useSession, useSettings } from './api.ts';
 import { errorText } from './error-text.ts';
 import { createI18n, I18nContext, LANGUAGES, resolveLanguage, useI18n } from './i18n/index.ts';
 import { LoginPage } from './pages/login.tsx';
+import { OverviewPage } from './pages/overview.tsx';
 import { SettingsPage } from './pages/settings.tsx';
 import { SetupPage } from './pages/setup.tsx';
 import { rememberSettings } from './remembered.ts';
 
-const AppLink = (props: LinkComponentProps) => <Link {...props} />;
+// What leaves the dashboard opens beside it, and does not learn the address of the instance.
+const AppLink = (props: LinkComponentProps) =>
+  /^https?:/.test(props.href) ? (
+    <a {...props} target="_blank" rel="noopener noreferrer" />
+  ) : (
+    <Link {...props} />
+  );
 
 export function App() {
   const session = useSession();
@@ -50,24 +58,26 @@ export function App() {
   return (
     <I18nContext value={i18n}>
       <LabelsProvider labels={LANGUAGES[lang].cosmos} locale={LANGUAGES[lang].locale}>
-        <LinkProvider component={AppLink}>
-          {session.data ? (
-            <Screen session={session.data} settings={settings.data} loadError={settings.error} />
-          ) : (
-            <main className="grid min-h-screen place-items-center">
-              <h1 className="sr-only">aufait</h1>
-              {session.error ? (
-                <ErrorState
-                  title={i18n.t('problem.start')}
-                  description={errorText(session.error, i18n)}
-                  onRetry={() => void session.refetch()}
-                />
-              ) : (
-                <LoadingState />
-              )}
-            </main>
-          )}
-        </LinkProvider>
+        <ChartLabelsProvider labels={LANGUAGES[lang].charts}>
+          <LinkProvider component={AppLink}>
+            {session.data ? (
+              <Screen session={session.data} settings={settings.data} loadError={settings.error} />
+            ) : (
+              <main className="grid min-h-screen place-items-center">
+                <h1 className="sr-only">aufait</h1>
+                {session.error ? (
+                  <ErrorState
+                    title={i18n.t('problem.start')}
+                    description={errorText(session.error, i18n)}
+                    onRetry={() => void session.refetch()}
+                  />
+                ) : (
+                  <LoadingState />
+                )}
+              </main>
+            )}
+          </LinkProvider>
+        </ChartLabelsProvider>
       </LabelsProvider>
     </I18nContext>
   );
@@ -93,6 +103,7 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
   const save = useSaveSettings();
   const logout = useLogout();
   const { appearance } = settings;
+  const onSettings = path === '/settings';
 
   const problems = [
     [t('problem.settings'), loadError],
@@ -108,7 +119,7 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
       }
       topbar={
         <Topbar
-          pageTitle={t('settings.title')}
+          pageTitle={t(onSettings ? 'settings.title' : 'overview.title')}
           endActions={
             <AppearanceMenu
               themes={[COSMOS_SYSTEM_THEME, ...COSMOS_THEMES]}
@@ -132,16 +143,22 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
           <Sidebar.Brand title="aufait" logo={<Layers className="size-5" aria-hidden />} href="/" />
           <Sidebar.Section>
             <Sidebar.Item
+              icon={LayoutDashboard}
+              label={t('overview.title')}
+              href="/"
+              active={path === '/'}
+            />
+            <Sidebar.Item
               icon={SettingsIcon}
               label={t('settings.title')}
               href="/settings"
-              active={path === '/settings'}
+              active={onSettings}
             />
           </Sidebar.Section>
         </Sidebar>
       }
     >
-      <PageContainer>
+      <PageContainer width={onSettings ? 'default' : 'full'}>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
           {problems.map(
             ([title, error]) =>
@@ -152,11 +169,14 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
               )
           )}
           <Switch>
+            <Route path="/">
+              <OverviewPage defaultWeeks={settings.general.weeks} />
+            </Route>
             <Route path="/settings">
               <SettingsPage settings={settings} onChange={save.mutate} />
             </Route>
             <Route>
-              <Redirect to="/settings" replace />
+              <Redirect to="/" replace />
             </Route>
           </Switch>
         </div>

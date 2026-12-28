@@ -35,6 +35,16 @@ describe('request', () => {
     });
   });
 
+  // The server does not count these as a visit.
+  test('says when nobody asked for it', async () => {
+    const fetch = answer(Response.json({}));
+    await request('GET', '/api/overview', undefined, { background: true });
+    expect(fetch).toHaveBeenCalledWith('/api/overview', {
+      method: 'GET',
+      headers: { 'X-Background': '1' },
+    });
+  });
+
   const html = (status: number) => new Response('<h1>Oops</h1>', { status });
   test.each<[string, Response | Error, Partial<ApiError>]>([
     ['a code', Response.json({ error: 'not_found' }, { status: 404 }), { code: 'not_found' }],

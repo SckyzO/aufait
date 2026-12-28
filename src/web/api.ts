@@ -1,4 +1,5 @@
 import {
+  keepPreviousData,
   MutationCache,
   QueryCache,
   QueryClient,
@@ -6,8 +7,18 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { ERROR_CODES, type ErrorBody, type ErrorCode, type Session } from '../shared/api.ts';
+import { useEffect } from 'react';
+import {
+  ERROR_CODES,
+  type ErrorBody,
+  type ErrorCode,
+  type Overview,
+  type Session,
+  type Subset,
+  type SubsetKey,
+} from '../shared/api.ts';
 import type { Settings } from '../shared/settings.ts';
+import { type Filter, filterQuery } from './filter.ts';
 import { recallSettings } from './remembered.ts';
 
 export class ApiError extends Error {
@@ -23,15 +34,22 @@ export class ApiError extends Error {
   }
 }
 
-export async function request<T>(method: string, path: string, body?: object): Promise<T> {
+export async function request<T>(
+  method: string,
+  path: string,
+  body?: object,
+  { background = false } = {}
+): Promise<T> {
+  const headers = {
+    ...(body && { 'Content-Type': 'application/json' }),
+    ...(background && { 'X-Background': '1' }),
+  };
   let response: Response;
   try {
     response = await fetch(path, {
       method,
-      ...(body && {
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      }),
+      ...((body || background) && { headers }),
+      ...(body && { body: JSON.stringify(body) }),
     });
   } catch {
     throw new ApiError('unreachable');
@@ -158,3 +176,44 @@ export function useSaveSettings() {
     },
   });
 }
+
+const REFRESH_EVERY = 60_000;
+
+/** Figures that keep themselves up to date. A failure leaves the last ones in `data`. */
+function useFigures<T>(path: string, { enabled = true, keep = false } = {}) {
+  const client = useQueryClient();
+  const queryKey = ['figures', path];
+  const query = useQuery<T>({
+    queryKey,
+    queryFn: () => request<T>('GET', path),
+    enabled,
+    placeholderData: keep ? keepPreviousData : undefined,
+    // Coming back to the tab is a visit, unlike the timer below.
+    refetchOnWindowFocus: 'always',
+  });
+
+  // Not `refetchInterval`: it would send the very same request, and a tab left open would make the
+  // visit last for ever, so that "New" never starts again.
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      void client.prefetchQuery({
+        queryKey: ['figures', path],
+        queryFn: () => request<T>('GET', path, undefined, { background: true }),
+      });
+    }, REFRESH_EVERY);
+    return () => clearInterval(timer);
+  }, [client, path, enabled]);
+
+  return query;
+}
+
+export const useOverview = (filter: Filter) =>
+  useFigures<Overview>(`/api/overview?${filterQuery(filter)}`, { keep: true });
+
+/** `key` is null while nothing is open. */
+export const useSubset = (key: SubsetKey | null, filter: Filter) =>
+  useFigures<Subset>(`/api/subset/${encodeURIComponent(key ?? '')}?${filterQuery(filter)}`, {
+    enabled: key !== null,
+  });

@@ -7,6 +7,12 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 # package.json is the only place that names the project and pins pnpm.
 PROJECT="$(sed -n 's/^  "name": "\(.*\)",$/\1/p' package.json)"
 PNPM_VERSION="$(sed -n 's/^  "packageManager": "pnpm@\(.*\)",$/\1/p' package.json)"
+# A dependency can write to that file from its container, and the host runs what
+# this script makes of the name.
+if ! [[ "$PROJECT" =~ ^[a-z0-9][a-z0-9_.-]*$ ]]; then
+  echo "devctl: package.json has no usable name" >&2
+  exit 1
+fi
 HOST_UID="$(id -u)"
 HOST_GID="$(id -g)"
 
@@ -14,6 +20,11 @@ HOST_GID="$(id -g)"
 # image, and a copy that changes the recipe never replaces the others' image.
 RECIPE="$({ cat config/docker/Dockerfile.dev; echo "$PNPM_VERSION $HOST_UID $HOST_GID"; } | git hash-object --stdin)"
 IMAGE="${PROJECT}-dev:${RECIPE:0:12}"
+
+# The browsers and @playwright/test only work together at the same version: change
+# both at once.
+PLAYWRIGHT_VERSION=1.66.0
+PLAYWRIGHT_IMAGE="mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-resolute@sha256:b12142793c89073ba625e38174cb5b5b3229b67ab03748cba8e304acf352029b"
 
 usage() {
   cat <<USAGE
@@ -26,12 +37,15 @@ Usage: ./devctl <command> [args...]
                    merge
   dev              Serve the interface on http://127.0.0.1:\${DEV_PORT:-5173}, reloaded
                    at each change
+  image            Build the image people run, as ${PROJECT}:local
+  e2e [args]       Build that image and try it in a browser; takes what
+                   'playwright test' takes
   test [args]      Run the tests; takes what 'vitest run' takes
   run <cmd>        Run any command in the container
   shell            Open a shell in the container
   help             Show this help
 
-Only build, install and dev reach the network.
+Only build, install, image and dev reach the network.
 USAGE
 }
 
@@ -85,6 +99,64 @@ in_container() {
   exec docker run "${options[@]}" "$IMAGE" "$@"
 }
 
+remove_e2e() {
+  local name
+  for name in demo empty late real browser; do
+    # --volumes: their /data.
+    docker rm --force --volumes "$run-$name" >/dev/null 2>&1 || true
+  done
+  docker network rm "$run" >/dev/null 2>&1 || true
+  docker image rm "$run" >/dev/null 2>&1 || true
+}
+
+# One instance per data set, named as the tests call them, on a network of their
+# own that leads nowhere. The names carry the process id: two runs never meet.
+e2e() {
+  if ! grep -q "\"@playwright/test\": \"${PLAYWRIGHT_VERSION}\"" package.json; then
+    echo "devctl: @playwright/test must be at ${PLAYWRIGHT_VERSION}, like the browsers" >&2
+    exit 1
+  fi
+  local name code demo results
+  run="${PROJECT}-e2e-$$" # global: the trap reads it once this function is over
+  trap remove_e2e EXIT
+
+  docker build -t "$run" .
+  docker network create --internal "$run" >/dev/null
+  for name in demo empty late real; do
+    demo="$name"
+    case "$name" in demo) demo=1 ;; real) demo=off ;; esac
+    docker run --detach --name "$run-$name" --network "$run" --network-alias "$name" \
+      --read-only --cap-drop ALL --security-opt no-new-privileges --memory 512m \
+      --env "DEMO=$demo" "$run" >/dev/null
+  done
+  SECONDS=0 # bash counts from here
+  for name in demo empty late real; do
+    until [ "$(docker inspect --format '{{.State.Health.Status}}' "$run-$name")" = healthy ]; do
+      if [ "$(docker inspect --format '{{.State.Running}}' "$run-$name")" != true ] || [ $SECONDS -gt 60 ]; then
+        echo "devctl: the '$name' instance did not start" >&2
+        docker logs "$run-$name" >&2
+        exit 1
+      fi
+      sleep 0.5
+    done
+  done
+  code="$(docker logs "$run-real" 2>&1 | sed -n 's/.*"code":"\([A-Z0-9]*\)".*/\1/p')"
+
+  # Outside the repository, where a dependency could have left a link in its place.
+  results="$(mktemp -d)"
+  docker run --rm --init --name "$run-browser" --network "$run" \
+    --shm-size 2g --cap-drop ALL --security-opt no-new-privileges \
+    --memory 4g --cpus 4 --user "${HOST_UID}:${HOST_GID}" --env HOME=/tmp \
+    --env "SETUP_CODE=$code" --workdir /workspace \
+    --mount "type=bind,source=${PWD},target=/workspace,readonly" \
+    --mount "type=bind,source=${results},target=/results" \
+    "$PLAYWRIGHT_IMAGE" node_modules/.bin/playwright test "$@" || {
+    echo "devctl: the traces of the failures are in ${results}/traces" >&2
+    return 1
+  }
+  rm -r "$results"
+}
+
 command="${1:-help}"
 [ $# -eq 0 ] || shift
 
@@ -94,6 +166,8 @@ case "$command" in
   check) in_container none pnpm check ;;
   dev) in_container bridge pnpm dev --host 0.0.0.0 ;;
   test) in_container none pnpm test "$@" ;;
+  image) docker build -t "${PROJECT}:local" . ;;
+  e2e) e2e "$@" ;;
   run)
     if [ $# -eq 0 ]; then
       echo "devctl: 'run' needs a command" >&2

@@ -1,5 +1,6 @@
 @import 'tailwindcss';
-@source '../../node_modules/@sckyzo/cosmos-react/dist/index.js';
+@source '../../node_modules/@sckyzo/cosmos-react/dist/**/*.js';
+@source '../../node_modules/@sckyzo/cosmos-charts/dist/**/*.js';
 @import '@sckyzo/cosmos-theme/tailwind';
 @import '@sckyzo/cosmos-theme/vars';
 @import '@sckyzo/cosmos-theme/fonts';

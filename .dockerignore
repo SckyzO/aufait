@@ -2,3 +2,11 @@
 # private notes, other working copies and local data.
 *
 !config/docker
+
+# Dockerfile
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!index.html
+!vite.config.ts
+!src

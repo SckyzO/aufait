@@ -6,7 +6,8 @@
 
 node_modules/
 dist/
-data/
+# Not `data/`: Tailwind follows this file even in node_modules, where cosmos has a folder of that name.
+/data/
 .cache/
 .pnpm-store/
 test-results/
