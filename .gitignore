@@ -1,0 +1,16 @@
+# Local notes, never published
+/prive/
+/mockups/
+/docs/superpowers/
+/.worktrees/
+
+node_modules/
+dist/
+data/
+.cache/
+.pnpm-store/
+test-results/
+playwright-report/
+*.log
+.env
+.env.*
