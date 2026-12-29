@@ -18,6 +18,8 @@ const SOURCE: SourceStatus = {
   lastSuccessAt: NOW,
   unreadableRepos: 0,
   problem: null,
+  progress: null,
+  token: { expiresAt: null, expiry: 'unknown', replacement: null },
 };
 const PERSONAL = { id: 's1', name: 'Personal' };
 const WORK = { id: 's2', name: 'Work' };

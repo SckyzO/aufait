@@ -19,6 +19,9 @@ export type HumanAct = {
   byMe: boolean;
   kind: 'open' | 'message' | 'review' | 'request' | 'commit' | 'close';
 };
+export type Account = { login: string; bot: boolean };
+export type ForgeAct = { at: number; by: Account; kind: HumanAct['kind'] }; // as a forge tells it
+export type StoredAct = ForgeAct & { knownAt: number };
 export type PullState = {
   ci: { state: CiState; at: number | null };
   conflictSince: number | null;
@@ -51,6 +54,7 @@ export type Item = {
   pr: PullState | null; // null for an issue
 };
 export type Space = { id: string; name: string };
+export type Expiry = 'ok' | 'soon' | 'expired' | 'unknown';
 export type SourceStatus = {
   id: string;
   name: string;
@@ -58,7 +62,20 @@ export type SourceStatus = {
   paused: boolean;
   lastSuccessAt: number | null;
   unreadableRepos: number;
-  problem: 'unreachable' | 'unauthorized' | 'rate_limited' | 'forge_error' | null;
+  problem:
+    | 'unreachable'
+    | 'unauthorized'
+    | 'rate_limited'
+    | 'forge_error'
+    | 'no_access' // the token is accepted, and reads no repository
+    | 'token_unreadable' // the key that encrypted it is gone
+    | null;
+  progress: { done: number; total: number } | null; // repositories read, during the first collection
+  token: {
+    expiresAt: number | null;
+    expiry: Expiry;
+    replacement: { missing: number } | null; // a new token that does not read everything yet
+  };
 };
 export type Snapshot = { repos: Repo[]; items: Item[]; spaces: Space[]; sources: SourceStatus[] };
 export type Mark = {

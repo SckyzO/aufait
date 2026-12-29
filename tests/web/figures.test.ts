@@ -126,6 +126,8 @@ describe('sources', () => {
     lastSuccessAt: 1000,
     unreadableRepos: 0,
     problem: null,
+    progress: null,
+    token: { expiresAt: null, expiry: 'unknown', replacement: null },
     late: false,
     ...more,
   });

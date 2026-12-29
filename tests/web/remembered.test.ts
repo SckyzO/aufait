@@ -35,6 +35,25 @@ test('recalls what was remembered', () => {
   expect(recallSettings()).toEqual(withTheme('sand'));
 });
 
+// The copy stays after signing out, and the address of the heartbeat is a secret.
+test('writes what the first paint needs, and nothing of the other sections', () => {
+  rememberSettings({
+    ...DEFAULT_SETTINGS,
+    alerts: { lateMinutes: 30, heartbeatUrl: 'https://beat.example.com/ping/secret' },
+  });
+  const written = [...saved.values()].join();
+  expect(written).not.toContain('beat.example.com');
+  expect(Object.keys(JSON.parse(written))).toEqual(['general', 'appearance']);
+});
+
+test('a copy written before there were other sections keeps its language and theme', () => {
+  const general = { language: 'fr', weeks: 4 } as const;
+  const { appearance } = withTheme('sand');
+  saved.set('aufait:settings', JSON.stringify({ general, appearance }));
+  expect(recallSettings()).toEqual({ ...DEFAULT_SETTINGS, general, appearance });
+  expect(firstPaint(true)).toEqual(['sand']);
+});
+
 test('falls back to the defaults when nothing valid was remembered', () => {
   expect(recallSettings()).toEqual(DEFAULT_SETTINGS);
   rememberSettings(withTheme('sand'));

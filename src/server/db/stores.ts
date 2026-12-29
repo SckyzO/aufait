@@ -24,10 +24,12 @@ export function createStores(db: Db) {
 }
 
 // Strict, unlike the schema itself: a misspelt setting must not look saved.
-const { general, appearance } = settingsSchema.shape;
+const { general, appearance, repos, alerts } = settingsSchema.shape;
 const patchSchema = z.strictObject({
   general: z.strictObject(general.shape).exactPartial().exactOptional(),
   appearance: z.strictObject(appearance.shape).exactPartial().exactOptional(),
+  repos: z.strictObject(repos.shape).exactPartial().exactOptional(),
+  alerts: z.strictObject(alerts.shape).exactPartial().exactOptional(),
 });
 
 function settingsStore(db: Db) {

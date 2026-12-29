@@ -163,10 +163,27 @@ describe('settings', () => {
     const { settings } = createStores(db);
     settings.patch({ general: { language: 'fr' }, appearance: { theme: 'dark' } });
     const expected = {
+      ...DEFAULT_SETTINGS,
       general: { ...DEFAULT_SETTINGS.general, language: 'fr', weeks: 4 },
       appearance: { ...DEFAULT_SETTINGS.appearance, theme: 'dark' },
     };
     expect(settings.patch({ general: { weeks: 4 } })).toEqual(expected);
+    db.close();
+    expect(createStores(open(path)).settings.get()).toEqual(expected);
+  });
+
+  test('what is followed and how I am warned are saved too', () => {
+    const db = open(path);
+    const changes = {
+      repos: { forks: true },
+      alerts: { lateMinutes: 30, heartbeatUrl: 'https://beat.example.com/ping/abc' },
+    };
+    const expected = {
+      ...DEFAULT_SETTINGS,
+      repos: { forks: true, archived: false, newRepos: true },
+      alerts: changes.alerts,
+    };
+    expect(createStores(db).settings.patch(changes)).toEqual(expected);
     db.close();
     expect(createStores(open(path)).settings.get()).toEqual(expected);
   });
@@ -202,6 +219,7 @@ describe('settings', () => {
     write(db, 'layout.columns', 3);
     write(db, 'general.weeks', 26);
     expect(createStores(db).settings.get()).toEqual({
+      ...DEFAULT_SETTINGS,
       general: { ...DEFAULT_SETTINGS.general, weeks: 26 },
       appearance: { ...DEFAULT_SETTINGS.appearance, density: 'compact' },
     });

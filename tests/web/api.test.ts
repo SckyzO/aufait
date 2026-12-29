@@ -68,9 +68,21 @@ describe('request', () => {
 
 test('a change keeps the other settings', () =>
   expect(mergeSettings(DEFAULT_SETTINGS, { appearance: { theme: 'sand' } })).toEqual({
-    general: DEFAULT_SETTINGS.general,
+    ...DEFAULT_SETTINGS,
     appearance: { ...DEFAULT_SETTINGS.appearance, theme: 'sand' },
   }));
+
+test('a change to what is followed or to the alerts keeps the other sections', () => {
+  const settings = { ...DEFAULT_SETTINGS, alerts: { lateMinutes: 30, heartbeatUrl: '' } };
+  expect(mergeSettings(settings, { repos: { forks: true } })).toEqual({
+    ...settings,
+    repos: { ...settings.repos, forks: true },
+  });
+  expect(mergeSettings(settings, { alerts: { lateMinutes: 60 } })).toEqual({
+    ...settings,
+    alerts: { lateMinutes: 60, heartbeatUrl: '' },
+  });
+});
 
 describe('writeMarks', () => {
   const ids = Array.from({ length: 1001 }, (_, i) => `r#${i}`);

@@ -1,5 +1,12 @@
 import { z } from 'zod';
 
+/** The address, if `fetch` and a browser can call it: http or https, without credentials. */
+export function webAddress(value: string): URL | null {
+  const url = URL.canParse(value) ? new URL(value) : null;
+  if (url === null || (url.protocol !== 'http:' && url.protocol !== 'https:')) return null;
+  return url.username === '' && url.password === '' ? url : null;
+}
+
 export const settingsSchema = z.object({
   general: z.object({
     language: z.enum(['auto', 'fr', 'en']),
@@ -28,6 +35,16 @@ export const settingsSchema = z.object({
     motion: z.enum(['full', 'reduced']),
     sidebar: z.enum(['open', 'collapsed']),
   }),
+  repos: z.object({
+    forks: z.boolean(),
+    archived: z.boolean(),
+    newRepos: z.boolean(), // follow in full a new one I administer, where only what involves me is
+  }),
+  alerts: z.object({
+    lateMinutes: z.int().min(15).max(10_080),
+    // A query is part of it: that is how some services take the state of a check.
+    heartbeatUrl: z.string().refine((value) => value === '' || webAddress(value) !== null),
+  }),
 });
 
 export type Settings = z.infer<typeof settingsSchema>;
@@ -42,4 +59,6 @@ export const DEFAULT_SETTINGS: Settings = {
     motion: 'full',
     sidebar: 'open',
   },
+  repos: { forks: false, archived: false, newRepos: true },
+  alerts: { lateMinutes: 120, heartbeatUrl: '' },
 };

@@ -161,6 +161,8 @@ export type SettingsChange = { [Section in keyof Settings]?: Partial<Settings[Se
 export const mergeSettings = (settings: Settings, change: SettingsChange): Settings => ({
   general: { ...settings.general, ...change.general },
   appearance: { ...settings.appearance, ...change.appearance },
+  repos: { ...settings.repos, ...change.repos },
+  alerts: { ...settings.alerts, ...change.alerts },
 });
 
 /** Changes the settings of this page only: before the setup, there is nowhere to save them. */

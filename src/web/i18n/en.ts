@@ -93,6 +93,9 @@ export const en: Dictionary = {
   'source.problem.unauthorized': 'The forge rejects the token: it has expired or was revoked.',
   'source.problem.rate_limited': 'The forge is limiting requests for now.',
   'source.problem.forge_error': 'The forge returns an error.',
+  'source.problem.no_access':
+    'The token is accepted but reads no repository: an administrator has not approved it yet, or no repository is ticked.',
+  'source.problem.token_unreadable': 'The saved token can no longer be decrypted: paste it again.',
 
   'subset.todo': 'Needs you',
   'subset.nudge': 'To nudge',

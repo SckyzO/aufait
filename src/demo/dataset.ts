@@ -334,6 +334,8 @@ function sources(now: number, variant: Variant): SourceStatus[] {
     lastSuccessAt: now - age,
     unreadableRepos: 0,
     problem: null,
+    progress: null,
+    token: { expiresAt: now + 300 * DAY, expiry: 'ok', replacement: null },
   });
   const forge = source('forge', 'Forgejo at home', 'forgejo', 4 * MINUTE);
   return [

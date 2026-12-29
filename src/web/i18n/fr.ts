@@ -92,6 +92,10 @@ export const fr = {
   'source.problem.unauthorized': 'La forge refuse le jeton\u00a0: il a expiré ou a été révoqué.',
   'source.problem.rate_limited': 'La forge limite les requêtes pour le moment.',
   'source.problem.forge_error': 'La forge renvoie une erreur.',
+  'source.problem.no_access':
+    'Le jeton est accepté mais ne lit aucun dépôt\u00a0: accord d’un administrateur en attente, ou dépôts non cochés.',
+  'source.problem.token_unreadable':
+    'Le jeton enregistré ne peut plus être déchiffré\u00a0: il faut le recoller.',
 
   'subset.todo': 'À toi',
   'subset.nudge': 'À relancer',
