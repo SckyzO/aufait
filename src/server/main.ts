@@ -54,7 +54,7 @@ function start(): void {
     if (setupCode) createLogger('info').info('setup_code', { code: setupCode });
   });
 
-  process.on('SIGTERM', () => {
+  const stop = () => {
     // Fails for a second signal: the first one closes the database.
     server.close((error) => {
       if (!error) db.close();
@@ -63,7 +63,10 @@ function start(): void {
     setTimeout(() => {
       if ('closeAllConnections' in server) server.closeAllConnections();
     }, STOP_TIMEOUT_MS).unref();
-  });
+  };
+  process.on('SIGTERM', stop);
+  // Ctrl+C. As process 1 of a container, nothing stops it by default.
+  process.on('SIGINT', stop);
 }
 
 try {

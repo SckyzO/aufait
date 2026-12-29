@@ -1,0 +1,98 @@
+# Contributing
+
+## Tools
+
+Everything runs in containers: the host needs Docker, git and bash, and never runs `node`, `pnpm` or
+a browser itself.
+
+```bash
+./devctl install   # the dependencies: once, then after each merge that changes them
+./devctl test      # the tests; takes what vitest takes: ./devctl test tests/rules
+./devctl check     # formatting, lint, types, tests and build
+./devctl e2e       # builds the image people run, and tries it in a browser
+./devctl run pnpm format
+```
+
+`./devctl help` lists the rest. `./devctl dev` serves the interface alone: its `/api` answers 502, for
+want of a server. To see a change with data, build the image and start the demonstration, as the
+[README](README.md#try-it) shows.
+
+`./devctl check` and `./devctl e2e` have to pass before a merge. Both run without Internet access.
+
+`e2e` takes what Playwright takes, which helps while working on one page:
+
+```bash
+./devctl e2e --project=desktop-en-light inbox.spec.ts
+```
+
+There are four projects: `desktop-fr-dark`, `desktop-en-light`, `phone-fr-light` and
+`phone-en-dark`. Every test also fails on a message in the console, on a request that leaves the
+instance, or on a dialog of the browser.
+
+### Dependencies
+
+Add one with `./devctl install -D -E <package>`, and say in the pull request why it is needed.
+`pnpm-workspace.yaml` refuses versions that are less than a day old, those published with less proof
+of origin than before, and install scripts. If it refuses a package, choose another version. Do not
+loosen these settings, and do not run `pnpm approve-builds`.
+
+## Layers
+
+| Folder          | Holds                                          | May import                        |
+| --------------- | ---------------------------------------------- | --------------------------------- |
+| `src/shared`    | The types of the domain, the API, the settings | Itself and `zod`                  |
+| `src/rules`     | What is waiting for whom, and why              | `src/shared`                      |
+| `src/demo`      | The made-up data                               | `src/shared`, `src/rules`         |
+| `src/server`    | HTTP, sign-in, storage                         | All of the above, and Node        |
+| `src/server/db` | The only place that knows about SQLite         | The same, and `node:sqlite`       |
+| `src/web`       | The interface                                  | `src/shared` and browser packages |
+
+ESLint checks most of this. Two more rules:
+
+- `src/rules` and `src/demo` never read the clock: `now` is a parameter. The same input always gives
+  the same answer, which is what makes the rules easy to test.
+- The API answers with codes and numbers, never with sentences. The words are in `src/web/i18n`.
+
+The content security policy allows no inline style and no inline script. Keep it that way: a library
+that needs either has to be used differently, or not at all.
+
+## Tests first
+
+Write the test, see it fail for the right reason, then write the code. A bug fix comes with a test
+that fails without it.
+
+- `tests/` mirrors `src/` and runs in Vitest, in files named `*.test.ts`. The rules are tested with
+  tables, one line per case, at a fixed time.
+- `tests/e2e/` runs in Playwright, in files named `*.spec.ts`. A test that writes uses the instance of
+  its worker (`inbox0`, `inbox1`…) and leaves it as it was.
+- `tests/e2e/quality.spec.ts` checks each screen with axe. A new page, menu or dialog gets a line there.
+
+Use made-up names everywhere: no real person, company, repository or host, in the code, the tests or
+the screenshots.
+
+## Add a language
+
+1. Add its code to `language` in `src/shared/settings.ts`.
+2. Copy `src/web/i18n/en.ts` to a file named after the code, and translate it. Its type is
+   `Dictionary`: a missing text stops `./devctl check`.
+3. Add its line to `LANGUAGES` in `src/web/i18n/index.ts`: its name, its locale, its dictionary, and
+   the texts of the cosmos components if cosmos has that language. What is left out shows in English.
+
+The language then appears in the settings and in the setup, and a browser in that language gets it by
+default. A text that counts something has two forms, `one` and `other`. A language with
+more, such as Polish, needs a change in `createI18n` first.
+
+## Commits
+
+[Conventional commits](https://www.conventionalcommits.org), in English. The subject says what
+changes for someone who uses aufait; the body says why, if the subject is not enough.
+
+```text
+fix(server): check a session without writing anything
+
+Checking a session also erased the expired ones. With a full disk or a file held
+by another process, a single expired session was enough to refuse everyone. They
+are now refused by their date, and erased at the next sign-in.
+```
+
+One change per commit, and no code that nothing uses yet.

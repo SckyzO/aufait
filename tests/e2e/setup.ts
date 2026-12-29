@@ -1,18 +1,18 @@
 import { expect, request } from '@playwright/test';
 
-/** The session of the real instance, the only one with a password. */
+/** The session of the real instance, the only one that has a password from the start. */
 export const SIGNED_IN = '/results/signed-in.json';
+export const PASSWORD = 'only for the end-to-end tests';
 
-export default async function setup(): Promise<void> {
+// Run by ./devctl e2e, which then replaces the container: the tests find what this left in /data.
+if (import.meta.main) {
   const context = await request.newContext({ baseURL: 'http://real:8080' });
-  const answer = await context.post('/api/setup', {
-    data: {
-      code: process.env['SETUP_CODE'],
-      password: 'only for the end-to-end tests',
-      language: 'auto',
-    },
+  const setup = await context.post('/api/setup', {
+    data: { code: process.env['SETUP_CODE'], password: PASSWORD, language: 'auto' },
   });
-  expect(answer.status()).toBe(204);
+  expect(setup.status()).toBe(204);
+  const saved = await context.patch('/api/settings', { data: { general: { weeks: 26 } } });
+  expect(saved.status()).toBe(200);
   await context.storageState({ path: SIGNED_IN });
   await context.dispose();
 }

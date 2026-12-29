@@ -1,0 +1,176 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import type axe from 'axe-core';
+import { type Page, expect } from '@playwright/test';
+import { drawer, open, test } from './fixtures.ts';
+
+// The console, the requests that leave and the dialogs are checked by the fixtures, on every test.
+
+const AXE = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+
+// cosmos 0.21.0 draws tooltips and menus at the end of <body>, outside every landmark. Its next
+// version draws them in the landmark of their button: this exception then has to go.
+const OUTSIDE_LANDMARKS = ':is([role="tooltip"], [role="menu"])';
+
+async function check(page: Page) {
+  await page.evaluate(AXE);
+  const problems = await page.evaluate(async (outside) => {
+    const isKnown = (rule: string, target: string) =>
+      rule === 'region' &&
+      document.querySelector(target)!.matches(`${outside}, :has(> ${outside})`);
+    const { violations } = await (window as unknown as { axe: typeof axe }).axe.run(document);
+    return violations.flatMap(({ id, nodes }) =>
+      nodes
+        .filter(({ target }) => !isKnown(id, target.join(' ')))
+        .map(({ target, failureSummary }) => `${id}: ${target.join(' ')}\n${failureSummary}`)
+    );
+  }, OUTSIDE_LANDMARKS);
+  expect(problems).toEqual([]);
+
+  const tooWide = await page.evaluate(() =>
+    [document.documentElement, ...document.querySelectorAll('[role="dialog"]')]
+      .filter((element) => element.scrollWidth > element.clientWidth)
+      .map((element) => element.outerHTML.slice(0, 120))
+  );
+  expect(tooWide).toEqual([]);
+}
+
+type Say = (fr: string, en: string) => string;
+type Screen = { at: string; act?: (page: Page, say: Say) => Promise<unknown> };
+
+const openNumber = (key: string) => async (page: Page) => {
+  await page.locator(`main [data-subset="${key}"]`).first().click();
+  await expect(drawer(page).getByRole('listitem').first()).toBeVisible();
+};
+const openSnooze = async (page: Page, say: Say) => {
+  await page
+    .locator('main li:has([data-row-main])')
+    .first()
+    .getByRole('button', { name: say('Reporter', 'Snooze') })
+    .click();
+  await expect(page.getByRole('menu')).toBeVisible();
+};
+
+const SCREENS: Record<string, Screen> = {
+  'the overview': { at: 'http://demo:8080/' },
+  'the overview as tables': {
+    at: 'http://demo:8080/',
+    act: async (page, say) => {
+      for (const table of await page.getByRole('radio', { name: say('Tableau', 'Table') }).all()) {
+        await table.click();
+      }
+      await expect(page.locator('main table')).toHaveCount(2);
+    },
+  },
+  'a day with nothing to do': { at: 'http://empty:8080/' },
+  'a late source': { at: 'http://late:8080/' },
+  'no source': { at: 'http://real:8080/' },
+  // Every title is there, the hostile ones included.
+  'the drawer of the tickets': { at: 'http://demo:8080/', act: openNumber('tickets') },
+  'the drawer of the news': { at: 'http://demo:8080/', act: openNumber('new') },
+  'the drawer of the failing repositories': {
+    at: 'http://demo:8080/',
+    act: openNumber('ci_failed'),
+  },
+  'the drawer of a repository': {
+    at: 'http://demo:8080/',
+    act: async (page) => {
+      await page.getByRole('button', { name: /^quillfern, / }).click();
+      await expect(drawer(page).getByRole('heading', { name: 'quillfern' })).toBeVisible();
+    },
+  },
+  'an empty drawer': {
+    at: 'http://empty:8080/',
+    act: async (page, say) => {
+      await page.locator('main [data-subset="todo"]').first().click();
+      await expect(drawer(page).getByText(say('Rien ici', 'Nothing here'))).toBeVisible();
+    },
+  },
+  'what needs me': { at: 'http://demo:8080/inbox?list=todo' },
+  'what I wait for': { at: 'http://demo:8080/inbox?list=waiting' },
+  'the news': { at: 'http://demo:8080/inbox?list=new' },
+  'what I snoozed': { at: 'http://demo:8080/inbox?list=snoozed' },
+  'an empty list': { at: 'http://empty:8080/inbox' },
+  'a selection': {
+    at: 'http://demo:8080/inbox?list=new',
+    act: async (page, say) => {
+      await page.locator('main li:has([data-row-main]) label').first().click();
+      await expect(page.getByText(say('1 sélectionné', '1 selected'))).toBeVisible();
+    },
+  },
+  'the snooze menu': { at: 'http://demo:8080/inbox', act: openSnooze },
+  'the date of a snooze': {
+    at: 'http://demo:8080/inbox',
+    act: async (page, say) => {
+      await openSnooze(page, say);
+      await page.getByRole('menuitem', { name: say('Choisir une date', 'Pick a date') }).click();
+      await drawer(page)
+        .getByRole('button', { name: say('Reporter', 'Snooze') })
+        .click();
+      await expect(drawer(page)).toContainText(say('à partir de demain', 'from tomorrow on'));
+    },
+  },
+  'the settings': { at: 'http://real:8080/settings' },
+  'the appearance menu': {
+    at: 'http://demo:8080/settings',
+    act: async (page, say) => {
+      await page.getByRole('button', { name: say('Apparence', 'Appearance'), exact: true }).click();
+      await expect(page.locator('[role="menu"]:visible, [role="dialog"]:visible')).toBeVisible();
+    },
+  },
+};
+
+for (const [name, { at, act }] of Object.entries(SCREENS)) {
+  test(name, async ({ page, say }) => {
+    await open(page, at);
+    await act?.(page, say);
+    await check(page);
+  });
+}
+
+test('the navigation of a phone', async ({ page, viewport }) => {
+  test.skip(viewport!.width > 1000, 'always there on a desktop');
+  await open(page, 'http://demo:8080/');
+  await page.locator('header button').first().click();
+  await expect(page.getByRole('link', { name: /^Inbox/ })).toBeVisible();
+  await check(page);
+});
+
+test.describe('signed out', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('the sign-in, empty then refused', async ({ page, say }) => {
+    await open(page, 'http://real:8080/');
+    await check(page);
+    await page.locator('button[type="submit"]').click();
+    await expect(
+      page.getByText(say('Saisis ton mot de passe', 'Enter your password')).first()
+    ).toBeVisible();
+    await check(page);
+  });
+
+  // What the interface shows only depends on this answer: no need for an instance of each kind.
+  for (const [name, session] of Object.entries({
+    'the setup': { state: 'setup', demo: false, mode: 'password' },
+    'a proxy that names nobody': { state: 'login', demo: false, mode: 'proxy' },
+  })) {
+    test(name, async ({ page }) => {
+      await page.route(/api\/session/, (route) => route.fulfill({ json: session }));
+      await open(page, 'http://real:8080/');
+      await check(page);
+      if (session.state !== 'setup') return;
+      await page.locator('button[type="submit"]').click();
+      await expect(page.locator('[aria-invalid="true"]')).toBeVisible();
+      await check(page);
+    });
+  }
+
+  test('a server that does not answer', async ({ page, say }) => {
+    await page.route(/api\/session/, (route) => route.fulfill({ body: 'not JSON' }));
+    await page.goto('http://real:8080/');
+    await expect(
+      page.getByText(say('Impossible d’ouvrir aufait', 'aufait could not start'))
+    ).toBeVisible();
+    await check(page);
+  });
+});

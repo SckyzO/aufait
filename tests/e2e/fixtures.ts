@@ -9,9 +9,14 @@ export const test = base.extend<{ said: string[]; say: (fr: string, en: string) 
       page.on('pageerror', (error) => said.push(String(error)));
       page.on('request', (request) => {
         const { host, protocol } = new URL(request.url());
-        if (protocol !== 'blob:' && !/^(demo|empty|late|real|inbox\d+):8080$/.test(host)) {
+        if (protocol !== 'blob:' && !/^(demo|empty|late|real|fresh|inbox\d+):8080$/.test(host)) {
           said.push(`request to ${request.url()}`);
         }
+      });
+      // What a title would open if it ran as code.
+      page.on('dialog', (dialog) => {
+        said.push(`dialog: ${dialog.message()}`);
+        void dialog.dismiss();
       });
       await use(said);
       expect(said).toEqual([]);

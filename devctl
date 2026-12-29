@@ -28,7 +28,7 @@ PLAYWRIGHT_IMAGE="mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-resolute@s
 
 # Tests that run at once. Each has an instance of its own to write to: inbox0, inbox1…
 E2E_WORKERS=4
-E2E_INSTANCES=(demo empty late real)
+E2E_INSTANCES=(demo empty late real fresh)
 for ((i = 0; i < E2E_WORKERS; i++)); do E2E_INSTANCES+=("inbox$i"); done
 
 usage() {
@@ -110,32 +110,31 @@ remove_e2e() {
     # --volumes: their /data.
     docker rm --force --volumes "$run-$name" >/dev/null 2>&1 || true
   done
+  docker volume rm "$run" >/dev/null 2>&1 || true
   docker network rm "$run" >/dev/null 2>&1 || true
   docker image rm "$run" >/dev/null 2>&1 || true
 }
 
-# One instance per data set, named as the tests call them, on a network of their
-# own that leads nowhere. The names carry the process id: two runs never meet.
-e2e() {
-  if ! grep -q "\"@playwright/test\": \"${PLAYWRIGHT_VERSION}\"" package.json; then
-    echo "devctl: @playwright/test must be at ${PLAYWRIGHT_VERSION}, like the browsers" >&2
-    exit 1
-  fi
-  local name code demo memory results
-  run="${PROJECT}-e2e-$$" # global: the trap reads it once this function is over
-  trap remove_e2e EXIT
+# start_e2e <name>: one instance, named as the tests call it.
+start_e2e() {
+  local demo="$1" memory=256m volume=()
+  case "$1" in
+    demo) demo=1 memory=512m ;;
+    empty | late) memory=512m ;;
+    real) demo=off memory=512m volume=(--volume "$run:/data") ;;
+    fresh) demo=off ;;
+    inbox*) demo=1 ;;
+  esac
+  docker run --detach --name "$run-$1" --network "$run" --network-alias "$1" \
+    --read-only --cap-drop ALL --security-opt no-new-privileges --memory "$memory" \
+    ${volume[@]+"${volume[@]}"} --env "DEMO=$demo" "$run" >/dev/null
+}
 
-  docker build -t "$run" .
-  docker network create --internal "$run" >/dev/null
-  for name in "${E2E_INSTANCES[@]}"; do
-    demo="$name" memory=512m
-    case "$name" in demo) demo=1 ;; real) demo=off ;; inbox*) demo=1 memory=256m ;; esac
-    docker run --detach --name "$run-$name" --network "$run" --network-alias "$name" \
-      --read-only --cap-drop ALL --security-opt no-new-privileges --memory "$memory" \
-      --env "DEMO=$demo" "$run" >/dev/null
-  done
+# wait_e2e <name...>
+wait_e2e() {
+  local name
   SECONDS=0 # bash counts from here
-  for name in "${E2E_INSTANCES[@]}"; do
+  for name in "$@"; do
     until [ "$(docker inspect --format '{{.State.Health.Status}}' "$run-$name")" = healthy ]; do
       if [ "$(docker inspect --format '{{.State.Running}}' "$run-$name")" != true ] || [ $SECONDS -gt 60 ]; then
         echo "devctl: the '$name' instance did not start" >&2
@@ -145,17 +144,53 @@ e2e() {
       sleep 0.5
     done
   done
-  code="$(docker logs "$run-real" 2>&1 | sed -n 's/.*"code":"\([A-Z0-9]*\)".*/\1/p')"
+}
 
-  # Outside the repository, where a dependency could have left a link in its place.
-  results="$(mktemp -d)"
+setup_code() {
+  docker logs "$run-$1" 2>&1 | sed -n 's/.*"code":"\([A-Z0-9]*\)".*/\1/p'
+}
+
+# in_browser <results> <cmd...>: runs a command next to the instances.
+in_browser() {
+  local results="$1"
+  shift
   docker run --rm --init --name "$run-browser" --network "$run" \
     --shm-size 2g --cap-drop ALL --security-opt no-new-privileges \
     --memory 4g --cpus 4 --user "${HOST_UID}:${HOST_GID}" --env HOME=/tmp \
-    --env "SETUP_CODE=$code" --env "E2E_WORKERS=$E2E_WORKERS" --workdir /workspace \
+    --env "SETUP_CODE=$SETUP_CODE" --env "E2E_WORKERS=$E2E_WORKERS" --workdir /workspace \
     --mount "type=bind,source=${PWD},target=/workspace,readonly" \
     --mount "type=bind,source=${results},target=/results" \
-    "$PLAYWRIGHT_IMAGE" node_modules/.bin/playwright test "$@" || {
+    "$PLAYWRIGHT_IMAGE" "$@"
+}
+
+# The instances are on a network of their own that leads nowhere. The names carry
+# the process id: two runs never meet.
+e2e() {
+  if ! grep -q "\"@playwright/test\": \"${PLAYWRIGHT_VERSION}\"" package.json; then
+    echo "devctl: @playwright/test must be at ${PLAYWRIGHT_VERSION}, like the browsers" >&2
+    exit 1
+  fi
+  local name results
+  run="${PROJECT}-e2e-$$" # global: the trap reads it once this function is over
+  trap remove_e2e EXIT
+
+  docker build -t "$run" .
+  docker network create --internal "$run" >/dev/null
+  for name in "${E2E_INSTANCES[@]}"; do start_e2e "$name"; done
+  wait_e2e "${E2E_INSTANCES[@]}"
+
+  # Outside the repository, where a dependency could have left a link in its place.
+  results="$(mktemp -d)"
+  SETUP_CODE="$(setup_code real)" in_browser "$results" node tests/e2e/setup.ts
+
+  # As an update does: another container over the same /data. The tests then check
+  # that the password, the session and the settings are still there.
+  docker rm --force "$run-real" >/dev/null
+  start_e2e real
+  wait_e2e real
+
+  SETUP_CODE="$(setup_code fresh)" in_browser "$results" \
+    node_modules/.bin/playwright test "$@" || {
     echo "devctl: the traces of the failures are in ${results}/traces" >&2
     return 1
   }

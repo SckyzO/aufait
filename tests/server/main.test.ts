@@ -137,25 +137,31 @@ test('a client that never finishes its request does not hold up the stop', async
   slow.destroy();
 }, 30_000);
 
-// Whoever finds the first one slow sends another.
-test('a second signal during the stop changes nothing', async () => {
-  const { child, closed, port, output } = await launchReady();
-  const slow = await startSlowRequest(port);
-  child.kill('SIGTERM');
-  // It no longer listens: the first signal has been handled.
-  await expect
-    .poll(() =>
-      fetch(`http://127.0.0.1:${port}/healthz`).then(
-        () => 'open',
-        () => 'closed'
+// Docker sends SIGTERM and Ctrl+C sends SIGINT. Whoever finds the first one slow
+// sends another, of either kind.
+test.each(['SIGTERM', 'SIGINT'] as const)(
+  '%s stops cleanly, whatever signal follows',
+  async (signal) => {
+    const { child, closed, port, output } = await launchReady();
+    const slow = await startSlowRequest(port);
+    child.kill(signal);
+    // It no longer listens: the first signal has been handled.
+    await expect
+      .poll(() =>
+        fetch(`http://127.0.0.1:${port}/healthz`).then(
+          () => 'open',
+          () => 'closed'
+        )
       )
-    )
-    .toBe('closed');
-  child.kill('SIGTERM');
-  expect(await closed).toBe(0);
-  expect(output.stderr).toBe('');
-  slow.destroy();
-}, 30_000);
+      .toBe('closed');
+    child.kill('SIGTERM');
+    child.kill('SIGINT');
+    expect(await closed).toBe(0);
+    expect(output.stderr).toBe('');
+    slow.destroy();
+  },
+  30_000
+);
 
 test('limits by the address of the connection', async () => {
   const { url, output } = await launchReady();
