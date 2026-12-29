@@ -1,4 +1,4 @@
-import type { Overview, RepoRow } from '../../shared/api.ts';
+import type { Overview, RepoRow, RepoState } from '../../shared/api.ts';
 import type { I18n } from '../i18n/index.ts';
 
 const NEXT_REPOS = 5;
@@ -16,6 +16,10 @@ export function nextRepos(repos: RepoRow[]): RepoRow[] {
     .slice(0, NEXT_REPOS);
 }
 
+/** An unreadable repository keeps what was last known of it. Without anything, it is not calm. */
+export const stateOf = ({ state, readable }: RepoRow): RepoState | 'unknown' =>
+  readable || state !== 'calm' ? state : 'unknown';
+
 /** Why the repository is in its state. A CI that could not be read is never left unsaid. */
 export function repoText(repo: RepoRow, { t }: I18n): string {
   const lastKnown = repo.ciUnknown && repo.reasons.some(({ code }) => code === 'ci_failed');
@@ -25,8 +29,9 @@ export function repoText(repo: RepoRow, { t }: I18n): string {
   if (texts.length === 0) {
     if (repo.open > 0) texts.push(t('repo.open', { count: repo.open }));
     else if (repo.bots > 0) texts.push(t('repo.bots', { count: repo.bots }));
-    else texts.push(t('state.calm'));
+    else if (repo.readable) texts.push(t('state.calm'));
   }
+  if (!repo.readable) texts.unshift(t('repo.unreadable'));
   if (repo.ciUnknown && !lastKnown) texts.push(t('repo.ci_unknown'));
   return texts.join(', ');
 }

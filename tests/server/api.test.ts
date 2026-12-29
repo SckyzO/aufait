@@ -6,7 +6,13 @@ import { createStores } from '../../src/server/db/stores.ts';
 import { startDemo } from '../../src/server/demo.ts';
 import { readEnv } from '../../src/server/env.ts';
 import { createLogger } from '../../src/server/log.ts';
-import { IDLE, type Inbox, type Overview, type Subset } from '../../src/shared/api.ts';
+import {
+  IDLE,
+  type Inbox,
+  type InboxResponse,
+  type Overview,
+  type Subset,
+} from '../../src/shared/api.ts';
 import type { Mark, Snapshot } from '../../src/shared/model.ts';
 import { D, type ItemFields, mk } from '../rules/build.ts';
 
@@ -45,7 +51,7 @@ function start({ env = {} as Record<string, string>, data = EMPTY, signedIn = tr
   const get = <T>(path: string, headers = {}) => send<T>('GET', path, undefined, headers);
   const overview = async (query = '', headers = {}) =>
     (await get<Overview>(`/api/overview${query}`, headers)).body;
-  const inbox = async () => (await get<Inbox>('/api/inbox')).body;
+  const inbox = async () => (await get<InboxResponse>('/api/inbox')).body;
   return { db, stores, written, state, send, get, overview, inbox };
 }
 
@@ -109,7 +115,13 @@ describe('views', () => {
       idle: IDLE.map((bucket) => ({ bucket, count: 0 })),
       asleep: 0,
     });
-    expect(await inbox()).toEqual({ todo: [], waiting: [], new: [], snoozed: [] });
+    expect(await inbox()).toEqual({
+      todo: [],
+      waiting: [],
+      new: [],
+      snoozed: [],
+      context: { demo: false, now: NOW, visitRef: null, sources: [], spaces: [] },
+    });
     expect((await get('/api/subset/todo')).body).toEqual({ key: 'todo', items: [], repos: [] });
   });
 
@@ -682,6 +694,61 @@ describe('the demonstration', () => {
     expect(visitRef).toBe(createDemo(NOW, 'normal').visit.reference);
     expect(boxes.new.count).toBeGreaterThan(0);
     expect((await inbox()).snoozed.length).toBeGreaterThan(0);
+  });
+
+  test('the inbox carries its own clock, visit and source health', async () => {
+    const { state, get, overview } = demo('late');
+    await overview();
+    state.now += 31 * MIN;
+    const { body } = await get<InboxResponse>('/api/inbox');
+    expect(body.new).toHaveLength(0);
+    expect(body.context).toMatchObject({ now: state.now, visitRef: NOW, demo: true });
+    expect(body.context.sources).toEqual((await overview()).sources);
+  });
+
+  test('the drawer opens the news counted before a new visit starts', async () => {
+    const { state, get, overview, inbox } = demo();
+    const expected = (await inbox()).new;
+    state.now += 31 * MIN;
+    const shown = await overview('', { 'X-Background': '1' });
+    expect(shown.boxes.new.count).toBeGreaterThan(0);
+    const { body } = await get<Subset>(`/api/subset/new?now=${shown.now}&visit=${shown.visitRef}`);
+    expect(body.items.map((row) => row.id)).toEqual(expected.map((row) => row.id));
+    expect((await overview()).visitRef).toBe(NOW);
+  });
+
+  test('the drawer keeps the rows counted before a snooze ends', async () => {
+    const { state, get, overview } = demo();
+    state.now += 3 * D - MIN;
+    const shown = await overview();
+    state.now += MIN;
+    const { body } = await get<Subset>(`/api/subset/todo?now=${shown.now}&visit=${shown.visitRef}`);
+    expect(body.items).toHaveLength(shown.boxes.todo.count);
+    expect((await overview()).boxes.todo.count).toBe(shown.boxes.todo.count + 1);
+  });
+
+  test('without a visit before this one, the drawer opens only what a snooze gave back', async () => {
+    const { get, overview } = demo();
+    const { now } = await overview();
+    const { body } = await get<Subset>(`/api/subset/new?now=${now}`);
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0]?.returnedAt).not.toBeNull();
+  });
+
+  test.each(['now=', 'now=soon', 'now=-1', 'now=1.5', 'now=1&visit=x', 'now=9999999999999999'])(
+    'the drawer refuses %s',
+    async (query) => expect((await demo().get(`/api/subset/todo?${query}`)).status).toBe(400)
+  );
+
+  test('a failing source keeps the date of its last success across days', async () => {
+    const { state, overview } = demo('late');
+    const before = (await overview()).sources;
+    state.now += 3 * D;
+    const after = (await overview()).sources;
+    expect(after.find((s) => s.late)?.lastSuccessAt).toBe(NOW - 11 * D);
+    expect(after.find((s) => !s.late)?.lastSuccessAt).toBe(
+      before.find((s) => !s.late)!.lastSuccessAt! + 3 * D
+    );
   });
 
   test.each([

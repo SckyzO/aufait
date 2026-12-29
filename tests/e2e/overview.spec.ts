@@ -1,4 +1,5 @@
 import { type Locator, type Page, expect } from '@playwright/test';
+import type { Subset } from '../../src/shared/api.ts';
 import { drawer, open, test } from './fixtures.ts';
 
 const counts = (page: Page) => page.locator('main [data-subset]');
@@ -9,14 +10,42 @@ async function checkEveryNumber(page: Page, say: (fr: string, en: string) => str
   const keys = await counts(page).evaluateAll((all) =>
     all.map((element) => element.getAttribute('data-subset')!)
   );
-  for (const key of new Set(keys)) {
-    const source = page.locator(`[data-subset="${key}"]`).first();
+  for (const [index, key] of keys.entries()) {
+    // A repository can be on the map, in the backlog and in the next list.
+    // Click each control, including the second and third with the same key.
+    const source = counts(page).nth(index);
     const n = Number(await source.getAttribute('data-count'));
-    await source.click();
+    const displayed = await source.evaluate((element) => {
+      const button = element.closest('button');
+      if (button?.hasAttribute('data-row-main')) return null; // name only
+      if (element.getAttribute('data-subset') === 'asleep') {
+        return button?.parentElement?.textContent?.match(/\d+/)?.[0];
+      }
+      return button?.querySelector('.tabular-nums')?.textContent ?? element.textContent;
+    });
+    if (displayed !== null) expect(Number(displayed), key).toBe(n);
+    const answer = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      const path = decodeURIComponent(url.pathname);
+      return path === `/api/subset/${key}` && url.searchParams.has('now');
+    });
+    await source.locator('xpath=ancestor::button[1]').click();
+    const subset: Subset = await (await answer).json();
+    expect(subset.key).toBe(key);
     await expect(drawer(page).getByRole('listitem'), key).toHaveCount(n);
+    const urls = [...subset.items, ...subset.repos].map((row) => row.url);
+    expect(urls).toHaveLength(n);
+    const links = drawer(page).locator('li a[data-row-main]');
+    expect(await links.evaluateAll((all) => all.map((a) => a.getAttribute('href')))).toEqual(urls);
     // Zero rows is also what a list still loading has.
-    if (n === 0)
-      await expect(drawer(page).getByText(say('Rien ici', 'Nothing here'))).toBeVisible();
+    if (n === 0) {
+      const isUnreadable = await drawer(page)
+        .getByText(say('Dépôt illisible', 'Repository unreadable'))
+        .isVisible();
+      const nothing = isUnreadable ? say('Inconnu', 'Unknown') : say('Rien ici', 'Nothing here');
+      await expect(drawer(page).getByRole('paragraph').getByText(nothing)).toBeVisible();
+      await expect(drawer(page).getByText(/^0 tickets?$/)).toHaveCount(isUnreadable ? 0 : 1);
+    }
     await page.keyboard.press('Escape');
     await expect(drawer(page)).toHaveCount(0);
   }
@@ -160,23 +189,82 @@ test('a space that is gone shows every space', async ({ page, say, said }) => {
   expect(said.splice(0)).toEqual([expect.stringContaining('status of 400')]);
 });
 
+test('back closes a repository outside the previous space', async ({ page }) => {
+  await open(page, '/?space=work&weeks=4');
+  await page.getByRole('radio', { name: 'Personal' }).click();
+  await expect(page).toHaveURL(/space=personal/);
+  await page.getByRole('button', { name: /^quillfern, / }).click();
+  await expect(drawer(page)).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\?space=work&weeks=4$/);
+  await expect(drawer(page)).toHaveCount(0);
+});
+
+test('the figures of the other space fade while a slow filter loads', async ({ page }) => {
+  await open(page);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route(/api\/overview.*space=work/, async (route) => {
+    await gate;
+    await route.continue();
+  });
+  await page.getByRole('radio', { name: 'Work' }).click();
+  await expect(page.getByRole('radio', { name: 'Work' })).toBeChecked();
+  const old = page.locator('main [aria-busy="true"][inert]');
+  await expect(old).toHaveCSS('opacity', '0.5');
+  await expect(old.locator('[data-subset]').first()).toBeVisible();
+  release();
+  await expect(old).toHaveCount(0);
+});
+
 test('the figures refresh by themselves, under an open drawer', async ({ page }) => {
   const sent: (string | undefined)[] = [];
+  const clocks: number[] = [];
+  const drawers: (string | undefined)[] = [];
   page.on('request', (request) => {
     if (request.url().includes('/api/overview')) sent.push(request.headers()['x-background']);
+    if (request.url().includes('/api/subset/todo')) {
+      drawers.push(request.headers()['x-background']);
+      clocks.push(Number(new URL(request.url()).searchParams.get('now')));
+    }
   });
   await page.clock.install();
   await open(page);
   await box(page, 'todo').click();
   const rows = drawer(page).getByRole('listitem');
-  await expect(rows.first()).toBeVisible();
+  const reached = rows.first().locator('[data-row-main]');
+  await reached.focus();
   expect(sent).toEqual([undefined]);
 
   const refreshed = page.waitForResponse(/api\/overview/);
   await page.clock.fastForward(61_000);
   await refreshed;
   expect(sent).toEqual([undefined, '1']);
-  await expect(rows.first()).toBeVisible();
+  await expect.poll(() => drawers).toEqual([undefined, '1']);
+  expect(clocks[0]).toBeGreaterThan(0);
+  expect(clocks[1]).toBeGreaterThan(clocks[0]!);
+  // The list is not taken away while the new one loads.
+  await expect(reached).toBeFocused();
+});
+
+test('a failed drawer refresh cannot show old rows as current', async ({ page, say }) => {
+  await page.clock.install();
+  await open(page);
+  await box(page, 'todo').click();
+  await expect(drawer(page).getByRole('listitem').first()).toBeVisible();
+  await page.route(/api\/subset/, (route) => route.fulfill({ body: 'not JSON' }));
+  await page.clock.fastForward(61_000);
+  await expect(drawer(page)).toContainText(say('Liste non chargée', 'List not loaded'));
+});
+
+test('a failed overview refresh is visible inside the drawer', async ({ page, say }) => {
+  await page.clock.install();
+  await open(page);
+  await box(page, 'todo').click();
+  await expect(drawer(page).getByRole('listitem').first()).toBeVisible();
+  await page.route(/api\/overview/, (route) => route.fulfill({ body: 'not JSON' }));
+  await page.clock.fastForward(61_000);
+  await expect(drawer(page)).toContainText(say('Actualisation impossible', 'Could not refresh'));
 });
 
 test('a failed refresh keeps the last figures, and says so', async ({ page, say }) => {
@@ -186,7 +274,8 @@ test('a failed refresh keeps the last figures, and says so', async ({ page, say 
   // Not a status of error: the browser itself would write it in the console.
   await page.route(/api\/overview/, (route) => route.fulfill({ body: 'not JSON' }));
   await page.clock.fastForward(61_000);
-  await expect(page.getByText(say('Actualisation impossible', 'Could not refresh'))).toBeVisible();
+  const warning = say('Actualisation impossible', 'Could not refresh');
+  await expect(page.getByRole('status').filter({ hasText: warning })).toBeVisible();
   await expect(box(page, 'tickets')).toHaveText(tickets!);
 });
 
@@ -216,9 +305,13 @@ test('a hostile title is only text, and opens the forge in a new tab', async ({ 
   await open(page);
   await box(page, 'tickets').click();
   await expect(drawer(page).getByText('<img src=x onerror=alert(1)>')).toBeVisible();
-  const link = drawer(page).getByRole('listitem').getByRole('link').first();
+  const link = drawer(page).getByRole('link', { name: /<img src=x onerror=alert\(1\)>/ });
   await expect(link).toHaveAttribute('target', '_blank');
   await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  await expect(drawer(page).getByText(/org\.example\.logging\.internal/)).toHaveCount(1);
+  const arabic = drawer(page).getByText(/دعم اللغة العربية/);
+  await expect(arabic).toBeVisible();
+  expect(await arabic.evaluate((node) => getComputedStyle(node).direction)).toBe('rtl');
   const overflow = await drawer(page).evaluate((panel) =>
     Math.max(
       ...[panel, ...panel.querySelectorAll('li, ul')].map((e) => e.scrollWidth - e.clientWidth)

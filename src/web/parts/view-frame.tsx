@@ -10,7 +10,7 @@ import {
 import { Unplug } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect } from 'react';
 import { useSearch, useSearchParams } from 'wouter';
-import type { Overview } from '../../shared/api.ts';
+import type { ViewContext } from '../../shared/api.ts';
 import { ApiError } from '../api.ts';
 import { errorText } from '../error-text.ts';
 import { type Filter, filterQuery, readFilter, type Weeks } from '../filter.ts';
@@ -36,7 +36,6 @@ export function useFilter(defaultWeeks: Weeks) {
 type FiguresQuery = {
   data: unknown;
   error: Error | null;
-  dataUpdatedAt: number;
   isPlaceholderData: boolean;
   refetch: () => unknown;
 };
@@ -48,7 +47,7 @@ type ViewFrameProps = {
   problem: string;
   title: string | undefined;
   description: string | undefined;
-  overview: Overview | undefined;
+  overview: ViewContext | undefined;
   /** All that the page shows: it waits for each of them. */
   queries: FiguresQuery[];
   filter: Filter;
@@ -95,6 +94,16 @@ export function ViewFrame(props: ViewFrameProps) {
   const isOutdated = queries.some(({ isPlaceholderData }) => isPlaceholderData);
   return (
     <>
+      {failed?.error && (
+        <AlertBanner
+          role="status"
+          intent="warning"
+          title={t('problem.refresh', { date: date(overview.now) })}
+        >
+          {errorText(failed.error, i18n)}
+        </AlertBanner>
+      )}
+      <LateBanner overview={overview} />
       <PageHeader
         as="h1"
         title={props.title ?? props.name}
@@ -120,29 +129,18 @@ export function ViewFrame(props: ViewFrameProps) {
           )
         }
       />
-      {failed?.error && (
-        <AlertBanner
-          role="status"
-          intent="warning"
-          title={t('problem.refresh', { date: date(failed.dataUpdatedAt) })}
-        >
-          {errorText(failed.error, i18n)}
-        </AlertBanner>
-      )}
       {sources.length === 0 ? (
         <EmptyState icon={Unplug} title={t('source.none')} description={t('source.none.help')} />
       ) : (
-        <>
-          <LateBanner overview={overview} />
-          {/* The figures of the previous filter, for the moment it takes to read the new ones. */}
-          <div
-            aria-busy={isOutdated}
-            inert={isOutdated}
-            className="grid grid-cols-[minmax(0,1fr)] gap-6"
-          >
-            {props.children}
-          </div>
-        </>
+        // The figures of the previous filter, for the moment it takes to read the new ones. They
+        // fade if it lasts.
+        <div
+          aria-busy={isOutdated}
+          inert={isOutdated}
+          className={`grid grid-cols-[minmax(0,1fr)] gap-6 transition-opacity ${isOutdated ? 'opacity-50 delay-200' : ''}`}
+        >
+          {props.children}
+        </div>
       )}
     </>
   );

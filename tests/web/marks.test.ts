@@ -70,6 +70,19 @@ describe('applyWrite', () => {
 
 const mark = (itemId: string) => ({ itemId, snooze: null, seenAt: null });
 
+test('only a confirmed batch leaves undo history, even after a later change', () => {
+  const batch = Array.from({ length: 500 }, (_, i) => mark(String(i)));
+  const undos = [
+    { id: 1, previous: [...batch, mark('remaining')] },
+    { id: 2, previous: [mark('0'), mark('remaining'), mark('another')] },
+  ];
+  expect(withoutItems(undos, 1, []).length).toBe(2);
+  expect(withoutItems(undos, 1, batch)).toEqual([
+    { id: 1, previous: [mark('remaining')] },
+    { id: 2, previous: [mark('remaining'), mark('another')] },
+  ]);
+});
+
 test('undoing a change takes its items out of the later ones only', () => {
   const undos = [
     { id: 1, previous: [mark('a')] },
@@ -78,7 +91,7 @@ test('undoing a change takes its items out of the later ones only', () => {
     { id: 4, previous: [mark('b')] },
   ];
   // Otherwise undoing the others next would put a state back that is no longer the past.
-  expect(withoutItems(undos, 2)).toEqual([
+  expect(withoutItems(undos, 2, undos[1]!.previous)).toEqual([
     { id: 1, previous: [mark('a')] },
     { id: 3, previous: [mark('c')] },
   ]);

@@ -6,6 +6,7 @@ import {
   nextRepos,
   repoDetail,
   repoText,
+  stateOf,
   syncedAt,
   unreadable,
 } from '../../src/web/parts/figures.ts';
@@ -18,12 +19,21 @@ const repo = (name: string, state: RepoState, codes: RepoReason[] = [], more = {
   kind: 'github',
   spaceId: null,
   pinned: false,
+  readable: true,
   state,
   reasons: codes.map((code) => ({ code, count: 2 })),
   ciUnknown: false,
   open: 0,
   bots: 0,
   ...more,
+});
+
+test('an unreadable repository is unknown only when nothing else is known of it', () => {
+  const unreadableRepo = { readable: false, ciUnknown: true };
+  expect(stateOf(repo('a', 'calm'))).toBe('calm');
+  expect(stateOf(repo('a', 'calm', [], unreadableRepo))).toBe('unknown');
+  expect(stateOf(repo('a', 'ci_failed', ['ci_failed'], unreadableRepo))).toBe('ci_failed');
+  expect(stateOf(repo('a', 'todo', ['todo'], unreadableRepo))).toBe('todo');
 });
 
 describe('nextRepos', () => {

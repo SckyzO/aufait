@@ -41,6 +41,7 @@ export type RepoRow = {
   kind: string;
   spaceId: string | null;
   pinned: boolean;
+  readable: boolean;
   state: RepoState;
   reasons: { code: RepoReason; count: number }[];
   ciUnknown: boolean;
@@ -69,6 +70,8 @@ export type Overview = {
   asleep: number;
 };
 export type Inbox = { todo: ItemRow[]; waiting: ItemRow[]; new: ItemRow[]; snoozed: ItemRow[] };
+export type ViewContext = Pick<Overview, 'demo' | 'now' | 'visitRef' | 'sources' | 'spaces'>;
+export type InboxResponse = Inbox & { context: ViewContext };
 
 export type Session = {
   state: 'setup' | 'login' | 'open';

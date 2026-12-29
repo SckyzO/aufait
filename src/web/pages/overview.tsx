@@ -24,13 +24,25 @@ export function OverviewPage({ defaultWeeks }: { defaultWeeks: Weeks }) {
   const { filter, setFilter } = useFilter(defaultWeeks);
   const query = useOverview(filter);
   const { data: overview } = query;
+  // History navigation can remove the repository or week while its drawer is open.
+  if (open && overview && !query.isPlaceholderData) {
+    if (open.startsWith('repo:') && !overview.repos.some(({ id }) => `repo:${id}` === open)) {
+      setOpen(null);
+    }
+    if (/^(opened|closed):/.test(open) && Number(open.split(':')[1]) >= filter.weeks) {
+      setOpen(null);
+    }
+  }
+  const calm = !!overview && !query.error && isCalm(overview);
+  // The figures of the previous filter promise nothing about the space just chosen.
+  const isKnownCalm = calm && !query.isPlaceholderData;
 
   return (
     <ViewFrame
       name={t('overview.title')}
       problem={t('problem.overview')}
-      title={overview && titleOf(overview, filter, i18n)}
-      description={overview && descriptionOf(overview, i18n)}
+      title={overview && !query.error ? titleOf(overview, filter, isKnownCalm, i18n) : undefined}
+      description={overview && !query.error ? descriptionOf(overview, i18n) : undefined}
       overview={overview}
       queries={[query]}
       filter={filter}
@@ -55,10 +67,11 @@ export function OverviewPage({ defaultWeeks }: { defaultWeeks: Weeks }) {
     >
       {overview && (
         <>
-          <Figures overview={overview} onOpen={setOpen} />
+          <Figures overview={overview} onOpen={setOpen} calm={calm} />
           <SubsetDrawer
             subset={open}
             overview={overview}
+            stale={!!query.error}
             filter={filter}
             onClose={() => setOpen(null)}
           />
@@ -68,8 +81,8 @@ export function OverviewPage({ defaultWeeks }: { defaultWeeks: Weeks }) {
   );
 }
 
-function titleOf(overview: Overview, { space }: Filter, { t, today }: I18n): string {
-  if (!isCalm(overview)) return today(overview.now);
+function titleOf(overview: Overview, { space }: Filter, calm: boolean, { t, today }: I18n): string {
+  if (!calm) return today(overview.now);
   const name = overview.spaces.find(({ id }) => id === space)?.name;
   return name === undefined ? t('overview.calm') : t('overview.calm.space', { space: name });
 }
@@ -84,12 +97,14 @@ function descriptionOf({ repos, sources, now }: Overview, { t, ago }: I18n): str
   ].join(' ');
 }
 
-function Figures({ overview, onOpen }: { overview: Overview; onOpen: OpenSubset }) {
+type FiguresProps = { overview: Overview; onOpen: OpenSubset; calm: boolean };
+
+function Figures({ overview, onOpen, calm }: FiguresProps) {
   return (
     <>
-      <Boxes overview={overview} onOpen={onOpen} />
+      <Boxes overview={overview} onOpen={onOpen} calm={calm} />
       <Row columns="lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
-        <Todo overview={overview} />
+        <Todo overview={overview} calm={calm} />
         <FlowChart overview={overview} onOpen={onOpen} />
       </Row>
       <Row columns="lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
@@ -108,7 +123,7 @@ const Row = ({ columns, children }: { columns: string; children: ReactNode }) =>
   <div className={`grid grid-cols-[minmax(0,1fr)] items-stretch gap-6 ${columns}`}>{children}</div>
 );
 
-function Todo({ overview }: { overview: Overview }) {
+function Todo({ overview, calm }: { overview: Overview; calm: boolean }) {
   const { t } = useI18n();
   const search = useSearch();
   const { count } = overview.boxes.todo;
@@ -128,7 +143,7 @@ function Todo({ overview }: { overview: Overview }) {
     >
       {count > 0 ? (
         <ItemList items={overview.todo} now={overview.now} />
-      ) : isCalm(overview) ? (
+      ) : calm ? (
         <EmptyState compact intent="success" icon={Check} title={t('todo.none')} />
       ) : (
         <EmptyState
@@ -136,7 +151,7 @@ function Todo({ overview }: { overview: Overview }) {
           intent="warning"
           icon={CircleHelp}
           title={t('todo.unknown')}
-          description={t('todo.unknown.help')}
+          description={isCalm(overview) ? undefined : t('todo.unknown.help')}
         />
       )}
     </SectionCard>

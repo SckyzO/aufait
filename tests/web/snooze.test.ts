@@ -30,7 +30,7 @@ test.each([
 
 describe('a day of my choice', () => {
   // Still the day before in UTC.
-  const now = new Date(2027, 2, 27, 0, 30);
+  const now = new Date('2027-03-26T23:30:00Z');
 
   test('from tomorrow, for a year', () =>
     expect(snoozeDays(now)).toEqual({ min: '2027-03-28', max: '2028-03-26' }));

@@ -9,8 +9,8 @@ import { type MarksChange, withoutItems } from '../marks.ts';
 
 const SHOWN_FOR = 12_000;
 
-type Undo = { id: number; text: string; previous: Mark[] };
-type Problem = { id: number; title: string; error: Error };
+type Undo = { id: number; change: MarksChange; previous: Mark[]; pending: boolean };
+type Problem = { id: number; title: 'problem.change' | 'problem.undo'; error: Error };
 export type ChangeMarks = (change: MarksChange, ids: string[]) => void;
 
 const ChangeContext = createContext<ChangeMarks | null>(null);
@@ -36,30 +36,48 @@ export function MarksProvider({ children }: { children: ReactNode }) {
   const i18n = useI18n();
   const { t } = i18n;
   const nextId = useRef(0);
-  const [undos, setUndos] = useState<Undo[]>([]);
+  // The next queued write can start before React renders the preceding answer.
+  const history = useRef<Undo[]>([]);
+  const [undos, show] = useState<Undo[]>([]);
+  function update(all: Undo[]) {
+    history.current = all;
+    show(all.filter((one) => !one.pending));
+  }
   const [problems, setProblems] = useState<Problem[]>([]);
   const [held, setHeld] = useState(false);
   const region = useRef<HTMLDivElement>(null);
 
-  const report = (title: string, error: Error) =>
-    setProblems((all) => [...all, { id: nextId.current++, title, error }]);
+  const report = (title: Problem['title'], error: Error) => {
+    const id = nextId.current++;
+    setProblems((all) => [...all, { id, title, error }]);
+  };
   const change = useChangeMarks(({ previous, error }, write) => {
     if (previous.length > 0) {
-      const text = doneText(write.change, previous.length, i18n);
-      setUndos((all) => [...all, { id: nextId.current++, text, previous }]);
+      const id = nextId.current++;
+      update([...history.current, { id, change: write.change, previous, pending: false }]);
     }
-    if (error) report(t('problem.change'), error);
+    if (error) report('problem.change', error);
   });
   const undoing = useUndoMarks();
 
-  function undo(chosen: Undo) {
-    setUndos((all) => withoutItems(all, chosen.id));
-    undoing.mutateAsync(chosen.previous).catch((error: Error) => {
-      report(t('problem.undo'), error);
-      setUndos((all) => [...all, chosen].sort((a, b) => a.id - b.id));
-    });
+  function undo({ id }: Undo) {
+    const find = () => history.current.find((one) => one.id === id);
+    if (find()?.pending !== false) return;
+    const pending = (value: boolean) =>
+      update(history.current.map((one) => (one.id === id ? { ...one, pending: value } : one)));
+    pending(true);
+    undoing
+      .mutateAsync({
+        previous: () => find()?.previous ?? [],
+        confirmed: (marks) => update(withoutItems(history.current, id, marks)),
+      })
+      .catch((error: Error) => {
+        report('problem.undo', error);
+        pending(false);
+      });
   }
-  const close = (id: number) => setUndos((all) => all.filter((one) => one.id !== id));
+  const close = (id: number) =>
+    update(history.current.filter((one) => one.id !== id || one.pending));
 
   // The button that had the focus is gone with its line.
   const keepFocus = () => region.current?.focus({ preventScroll: true });
@@ -95,7 +113,7 @@ export function MarksProvider({ children }: { children: ReactNode }) {
           <AlertBanner
             key={id}
             intent="danger"
-            title={title}
+            title={t(title)}
             className="bg-[var(--color-bg-panel)]! shadow-lg"
             onDismiss={() => setProblems((all) => all.filter((problem) => problem.id !== id))}
           >
@@ -107,7 +125,7 @@ export function MarksProvider({ children }: { children: ReactNode }) {
           {undos.map((one) => (
             <UndoLine
               key={one.id}
-              text={one.text}
+              text={doneText(one.change, one.previous.length, i18n)}
               held={held}
               shortcut={one === last}
               onUndo={() => {

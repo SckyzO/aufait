@@ -19,10 +19,17 @@ import {
 } from '@sckyzo/cosmos-react';
 import { Inbox, Layers, LayoutDashboard, LogOut, Settings as SettingsIcon } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo } from 'react';
-import { Link, Redirect, Route, Switch, useLocation, useSearch } from 'wouter';
+import { Link, Redirect, Route, Switch, useLocation, useRoute, useSearch } from 'wouter';
 import type { Session } from '../shared/api.ts';
 import type { Settings } from '../shared/settings.ts';
-import { useLogout, useOverview, useSaveSettings, useSession, useSettings } from './api.ts';
+import {
+  useInbox,
+  useLogout,
+  useOverview,
+  useSaveSettings,
+  useSession,
+  useSettings,
+} from './api.ts';
 import { errorText } from './error-text.ts';
 import { pageHref, readFilter } from './filter.ts';
 import { createI18n, I18nContext, LANGUAGES, resolveLanguage, useI18n } from './i18n/index.ts';
@@ -57,7 +64,7 @@ export function App() {
     applyAppearance(appearance);
     if (appearance.theme === 'system') return watchSystemTheme(() => applyAppearance(appearance));
   }, [appearance]);
-  useEffect(() => rememberSettings(settings.data), [settings.data]);
+  useEffect(() => rememberSettings(settings.confirmed), [settings.confirmed]);
 
   return (
     <I18nContext value={i18n}>
@@ -108,10 +115,15 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
   const logout = useLogout();
   const { appearance } = settings;
   const search = useSearch();
-  const overview = useOverview(readFilter(search, settings.general.weeks));
-  const todo = overview.data?.boxes.todo.count ?? 0;
-  const onSettings = path === '/settings';
-  const onInbox = path === '/inbox';
+  const [onSettings] = useRoute('/settings');
+  const [onInbox] = useRoute('/inbox');
+  const filter = readFilter(search, settings.general.weeks);
+  const overview = useOverview(filter, !onInbox);
+  const lists = useInbox(filter, onInbox);
+  // Each page reads its own figures. Until they are there, the badge keeps the number of the other.
+  const listed = lists.data?.todo.length;
+  const counted = overview.data?.boxes.todo.count;
+  const todo = (onInbox ? (listed ?? counted) : (counted ?? listed)) ?? 0;
 
   const problems = [
     [t('problem.settings'), loadError],
@@ -196,7 +208,7 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
                 <OverviewPage defaultWeeks={settings.general.weeks} />
               </Route>
               <Route path="/inbox">
-                <InboxPage defaultWeeks={settings.general.weeks} />
+                <InboxPage defaultWeeks={settings.general.weeks} lists={lists} />
               </Route>
               <Route path="/settings">
                 <SettingsPage settings={settings} onChange={save.mutate} />

@@ -17,8 +17,8 @@ source. The demonstration shows the rest, on made-up repositories.
 What works today:
 
 - the overview: what needs me, news, what to nudge, failing CI, pull requests from bots, open
-  tickets, the flow of each week, a map of the repositories and the age of the backlog. Every number
-  opens the tickets it counts;
+  tickets, the flow of each week, a map of the repositories and the age of the backlog. Failing CI
+  opens the repositories it counts. The other five boxes open their tickets or pull requests;
 - the inbox: four lists, with snooze, "mark as seen" and undo;
 - settings, themes, French and English, on a desktop or a phone;
 - sign-in with a password, or through an authenticating reverse proxy.
@@ -34,8 +34,9 @@ Docker, git and bash are enough. From a copy of this repository:
 ./devctl image && docker run --rm -e DEMO=1 -p 127.0.0.1:8080:8080 aufait:local
 ```
 
-Then open <http://localhost:8080>. There is no password, everything stays in memory, and Ctrl+C
-stops it. Whoever can reach a demonstration can use it, and sees the changes of the others.
+Then open <http://localhost:8080>. There is no password. Whoever can reach a demonstration can use
+it and sees the changes of the others. Ctrl+C stops it and clears the server's data. The browser
+keeps a local copy of the settings for the next page load if storage is available.
 
 ## Run it
 
@@ -63,7 +64,7 @@ a message that says what to change.
 | `PORT`              | `8080`  | The port inside the container                                                                                                                                             |
 | `DATA_DIR`          | `/data` | Where the database is                                                                                                                                                     |
 | `LOG_LEVEL`         | `info`  | `debug`, `info`, `warn` or `error`. The setup code is written at every level                                                                                              |
-| `DEMO`              | `off`   | `1`: made-up data, no password, nothing saved. `empty`: a day with nothing to do. `late`: a source that stopped answering. Refused along with the `AUTH_PROXY_` variables |
+| `DEMO`              | `off`   | `1`: made-up data, no password, in-memory database. `empty`: a day with no tasks. `late`: a source that stopped answering. Refused along with the `AUTH_PROXY_` variables |
 | `AUTH_PROXY_HEADER` |         | The header in which a proxy names the user, `Remote-User` for example. Replaces the password. Needs `AUTH_PROXY_FROM`                                                     |
 | `AUTH_PROXY_FROM`   |         | The addresses this header is accepted from: IP addresses or CIDR ranges, separated by commas                                                                              |
 | `TRUSTED_PROXIES`   |         | With a password, the addresses of the proxies that say who the client is, written the same way                                                                            |

@@ -122,6 +122,31 @@ test('a setting that is not saved comes back, and says so', async ({ page, setti
   await expect(radio(page, say('4 semaines', '4 weeks'))).toBeChecked();
 });
 
+test('a second setting saved successfully does not hide a first failure', async ({
+  page,
+  settings,
+  say,
+}) => {
+  const saved = await settings();
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route(/api\/settings/, async (route) => {
+    if (route.request().method() === 'PATCH' && route.request().postDataJSON().general) {
+      await gate;
+      await route.fulfill({ body: 'not JSON' });
+    } else await route.continue();
+  });
+  await radio(page, say('4 semaines', '4 weeks')).click();
+  await expect(radio(page, say('4 semaines', '4 weeks'))).toBeChecked();
+  await radio(page, say('Sable', 'Sand')).click();
+  release();
+  await expect.poll(async () => (await saved()).appearance.theme).toBe('sand');
+  await expect(radio(page, say('12 semaines', '12 weeks'))).toBeChecked();
+  await expect(page.getByRole('alert')).toContainText(
+    say('Changement non enregistré', 'Change not saved')
+  );
+});
+
 test('of several quick changes, the last one wins, without a flicker', async ({
   page,
   settings,

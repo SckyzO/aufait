@@ -16,6 +16,8 @@ export const en: Dictionary = {
   'state.watch': 'Keep an eye on',
   'state.open': 'Open, not urgent',
   'state.calm': 'Nothing open',
+  'state.unknown': 'Unknown',
+  'repo.unreadable': 'Repository unreadable',
 
   'repoReason.todo': { one: '{count} item needs you', other: '{count} items need you' },
   'repoReason.ci_failed': 'CI failing',

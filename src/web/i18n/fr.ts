@@ -17,6 +17,8 @@ export const fr = {
   'state.watch': 'À surveiller',
   'state.open': 'Ouvert, sans urgence',
   'state.calm': 'Rien d’ouvert',
+  'state.unknown': 'Inconnu',
+  'repo.unreadable': 'Dépôt illisible',
 
   'repoReason.todo': { one: '{count} action attendue', other: '{count} actions attendues' },
   'repoReason.ci_failed': 'CI en échec',

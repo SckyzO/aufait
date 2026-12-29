@@ -22,18 +22,24 @@ describe.each(LANGS)('%s', (lang) => {
   test.each(['todo', 'ci_failed', 'pr_blocked', 'bot_failed', 'idle'] as const)(
     'the repository reason %s has a label, with its count',
     (code) => {
-      expect(t(`repoReason.${code}`, { count: 1 }).trim()).not.toBe('');
-      expect(t(`repoReason.${code}`, { count: 1 })).not.toContain('{');
+      for (const count of [1, 3]) {
+        const text = t(`repoReason.${code}`, { count });
+        expect(text.trim()).not.toBe('');
+        expect(text).not.toContain('{');
+        if (code !== 'ci_failed') expect(text).toContain(String(count));
+      }
     }
   );
 });
 
 test('every language has the same keys and the same parameters', () => {
-  const params = (entry: string | { one: string; other: string }) =>
-    [...JSON.stringify(entry).matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
+  const params = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
   const shape = (lang: Lang) =>
     Object.entries(LANGUAGES[lang].dictionary)
-      .map(([key, entry]) => [key, [...new Set(params(entry))]] as const)
+      .map(([key, entry]) => {
+        const forms = typeof entry === 'string' ? [entry] : [entry.one, entry.other];
+        return [key, forms.map(params)] as const;
+      })
       .sort(([a], [b]) => a.localeCompare(b));
   for (const lang of LANGS) expect(shape(lang)).toEqual(shape('fr'));
 });

@@ -4,7 +4,13 @@ import { LATE_MINUTES, RULE_DEFAULTS } from '../../rules/reasons.ts';
 import { endSnoozes } from '../../rules/snooze.ts';
 import { buildView, type View } from '../../rules/view.ts';
 import { nextVisit } from '../../rules/visit.ts';
-import { IDLE, type Inbox, type Overview, type Subset, type SubsetKey } from '../../shared/api.ts';
+import {
+  IDLE,
+  type InboxResponse,
+  type Overview,
+  type Subset,
+  type SubsetKey,
+} from '../../shared/api.ts';
 import type { Mark, Snapshot, Visit } from '../../shared/model.ts';
 import { type Settings, settingsSchema } from '../../shared/settings.ts';
 import type { Stores } from '../db/stores.ts';
@@ -62,7 +68,6 @@ export function viewRoutes(deps: {
   log: Logger;
 }): Hono {
   const { env, stores, log } = deps;
-
   function readWeeks(value: string | undefined): Weeks {
     if (value === undefined) return stores.settings.get().general.weeks;
     const weeks = WEEKS.find((known) => String(known) === value);
@@ -93,7 +98,15 @@ export function viewRoutes(deps: {
     }
   }
 
-  function read(c: Context): View {
+  function readTime(c: Context, name: 'now' | 'visit'): number | null {
+    const value = c.req.query(name);
+    if (value === undefined) return null;
+    if (!/^\d{1,15}$/.test(value)) throw new HTTPException(400);
+    return Number(value);
+  }
+
+  /** `shown`: the clock and the visit of the figures on screen, to repeat what they counted. */
+  function read(c: Context, shown?: { now: number; visitRef: number | null }): View {
     const snapshot = deps.snapshot();
     const now = deps.now();
     const spaceId = c.req.query('space') ?? null;
@@ -105,8 +118,8 @@ export function viewRoutes(deps: {
     return buildView({
       snapshot,
       marks,
-      visitRef: visit.reference,
-      options: { ...RULE_DEFAULTS, now },
+      visitRef: shown ? shown.visitRef : visit.reference,
+      options: { ...RULE_DEFAULTS, now: shown?.now ?? now },
       spaceId,
       weeks,
       lateMinutes: LATE_MINUTES,
@@ -117,12 +130,23 @@ export function viewRoutes(deps: {
   return (
     new Hono()
       .get('/overview', (c) => c.json<Overview>(read(c).overview()))
-      .get('/inbox', (c) => c.json<Inbox>(read(c).inbox()))
+      .get('/inbox', (c) => {
+        const view = read(c);
+        const { demo, now, visitRef, sources, spaces } = view.overview();
+        return c.json<InboxResponse>({
+          ...view.inbox(),
+          context: { demo, now, visitRef, sources, spaces },
+        });
+      })
       // The name of a repository contains a slash, which some proxies decode on the way.
       .get('/subset/:key{.+}', (c) => {
         const key = c.req.param('key');
         if (!isSubsetKey(key)) throw new HTTPException(404);
-        return c.json<Subset>(read(c).select(key));
+        // The click itself can start another visit, or come after a deadline.
+        const now = readTime(c, 'now');
+        const visitRef = readTime(c, 'visit');
+        const view = read(c, now === null ? undefined : { now, visitRef });
+        return c.json<Subset>(view.select(key));
       })
   );
 }

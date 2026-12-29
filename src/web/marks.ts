@@ -41,11 +41,11 @@ export function applyWrite(inbox: Inbox, { change, ids }: MarksWrite, now: numbe
  */
 export function withoutItems<T extends { id: number; previous: Mark[] }>(
   undos: readonly T[],
-  id: number
+  id: number,
+  confirmed: Mark[]
 ): T[] {
-  const undone = new Set(undos.find((undo) => undo.id === id)?.previous.map((m) => m.itemId));
+  const undone = new Set(confirmed.map((m) => m.itemId));
   return undos
-    .filter((undo) => undo.id !== id)
     .map((undo) =>
       undo.id < id
         ? undo

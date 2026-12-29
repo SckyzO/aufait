@@ -1,6 +1,7 @@
 import { type Locator, type Page, expect } from '@playwright/test';
 import type { Inbox, Overview } from '../../src/shared/api.ts';
 import type { Mark } from '../../src/shared/model.ts';
+import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
 import { drawer, open, test as base } from './fixtures.ts';
 
 /** `inbox` opens a list on the instance of this worker, and leaves its marks as they were. */
@@ -9,6 +10,7 @@ const test = base.extend<{ inbox: (list?: string) => Promise<void> }>({
     const origin = `http://inbox${parallelIndex}:8080`;
     const answers: Promise<Mark[]>[] = [];
     page.on('response', (response) => {
+      if (!response.url().endsWith('/api/marks')) return;
       if (response.request().method() !== 'POST' || !response.ok()) return;
       answers.push(
         response.json().then(
@@ -161,6 +163,63 @@ test('two changes are undone one by one, in any order', async ({ page, inbox, sa
   expect(await title(rows(page).nth(1))).toBe(names[1]);
 });
 
+test('undo while the next change is in flight cannot revive the first change', async ({
+  page,
+  inbox,
+  say,
+}) => {
+  await inbox('waiting');
+  const first = rows(page).first();
+  const name = await title(first);
+  await seeRow(first, say).click();
+  await expect(undo(page, say)).toBeVisible();
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route(/api\/marks/, async (route) => {
+    if (route.request().method() === 'POST') await gate;
+    await route.continue();
+  });
+  const row = rows(page).filter({ hasText: name });
+  await snoozeRow(row, say).click();
+  await choice(page, say('Demain', 'Tomorrow')).click();
+  await expect(row).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  release();
+  await expect(row).toContainText(say('À relancer', 'To nudge'));
+  await expect(undo(page, say)).toHaveCount(0);
+});
+
+test('a refused undo keeps both overlapping changes available', async ({ page, inbox, say }) => {
+  await inbox('waiting');
+  await seeRow(rows(page).first(), say).click();
+  await expect(undo(page, say)).toBeVisible();
+  await snoozeRow(rows(page).last(), say).click();
+  await choice(page, say('Demain', 'Tomorrow')).click();
+  await expect(undo(page, say)).toHaveCount(2);
+  await page.route(/api\/marks/, (route) => route.fulfill({ body: 'not JSON' }), { times: 1 });
+  await undo(page, say).first().click();
+  await expect(page.getByRole('alert')).toContainText(
+    say('Annulation impossible', 'Could not undo')
+  );
+  await expect(undo(page, say)).toHaveCount(2);
+});
+
+test('an undo follows the language of the page', async ({ page, inbox, say, viewport }) => {
+  await inbox('new');
+  await seeRow(rows(page).first(), say).click();
+  await expect(undo(page, say)).toBeVisible();
+  if (viewport!.width < 1000) await page.locator('header button').first().click();
+  await page.getByRole('link', { name: say('Réglages', 'Settings') }).click();
+  const general = { weeks: 12, language: say('en', 'fr') };
+  await page.route(/api\/settings/, (route) =>
+    route.fulfill({ json: { ...DEFAULT_SETTINGS, general } })
+  );
+  await page.getByRole('combobox').first().selectOption(say('en', 'fr'));
+  await expect(page.getByRole('status')).toContainText(
+    say('1 ticket marked as seen', '1 ticket marqué vu')
+  );
+});
+
 test('only what is new or waiting can be marked as seen', async ({ page, inbox, say }) => {
   await inbox();
   await expect(snoozeRow(rows(page).first(), say)).toBeVisible();
@@ -254,6 +313,39 @@ test('a date of my choice, never in the past', async ({ page, inbox, say }) => {
   await expect(rows(page).first().locator('[data-row-main]')).toBeFocused();
 });
 
+test.describe('across midnight in Paris', () => {
+  test.use({ timezoneId: 'Europe/Paris' });
+
+  test('tomorrow advances overnight and still means 8 AM after the clocks change', async ({
+    page,
+    inbox,
+    say,
+  }) => {
+    await page.clock.install({ time: new Date('2027-03-26T22:59:30Z') });
+    await inbox();
+    await snoozeRow(rows(page).first(), say).click();
+    const tomorrow = choice(page, say('Demain', 'Tomorrow'));
+    await expect(tomorrow).toContainText('27');
+    await page.clock.fastForward(40_000);
+    await expect(tomorrow).toContainText('28');
+    await page.route(/api\/marks/, (route) => route.fulfill({ json: { previous: [] } }));
+    const request = page.waitForRequest(/api\/marks/);
+    await tomorrow.click();
+    expect((await request).postDataJSON().until).toBe(Date.UTC(2027, 2, 28, 6));
+  });
+
+  test('the open date picker advances its minimum', async ({ page, inbox, say }) => {
+    await page.clock.install({ time: new Date('2027-03-26T22:59:30Z') });
+    await inbox();
+    await snoozeRow(rows(page).first(), say).click();
+    await choice(page, say('Choisir une date…', 'Pick a date…')).click();
+    const field = drawer(page).getByLabel(say('Date de retour', 'Back on'));
+    await expect(field).toHaveAttribute('min', '2027-03-27');
+    await page.clock.fastForward(40_000);
+    await expect(field).toHaveAttribute('min', '2027-03-28');
+  });
+});
+
 test('everything works from the keyboard', async ({ page, inbox, say }) => {
   await inbox();
   const n = await count(page, 'todo');
@@ -297,6 +389,13 @@ test('the focus never leaves what I have reached since', async ({ page, inbox, s
   await undo(page, say).focus();
   await page.waitForTimeout(1_200);
   await expect(undo(page, say)).toBeFocused();
+
+  await seeRow(rows(page).first(), say).click();
+  const reached = rows(page).nth(2).locator('[data-row-main]');
+  await expect(undo(page, say)).toHaveCount(2);
+  await reached.focus();
+  await page.waitForTimeout(1_200);
+  await expect(reached).toBeFocused();
 });
 
 test('undoing stays on offer, for longer while I am on it', async ({ page, inbox, say }) => {
@@ -367,22 +466,44 @@ test('a refresh keeps the selection and the place, without what left', async ({
   expect(Math.abs((await top()) - place)).toBeLessThan(2);
   expect(sent).toEqual(['GET -', 'GET 1']);
 
-  await snoozeRow(rows(page).first(), say).click();
+  const selected = await title(rows(page).nth(1));
+  const lists = await api<Inbox>(page, '/api/inbox');
+  const chosen = lists.todo.find((item) => item.title === selected)!;
+  const post = page.waitForRequest(/api\/marks/);
+  const bar = page.locator('main li').first();
+  await bar.getByRole('button', { name: say('Reporter', 'Snooze') }).click();
   await choice(page, say('Demain', 'Tomorrow')).click();
+  expect((await post).postDataJSON().ids).toEqual([chosen.id]);
   await expect.poll(() => sent[2]).toBe('POST -');
   await expect(undo(page, say)).toBeVisible();
 });
 
 test('every number of the grid opens exactly what it counts', async ({ page, inbox, say }) => {
   await inbox();
+  const lists = await api<Inbox>(page, '/api/inbox');
+  const { now } = await api<Overview>(page, '/api/overview');
+  const bounds = { lt_1d: [0, 1], d1_7: [1, 7], w1_2: [7, 14], gt_2w: [14, Infinity] } as const;
   const cells = page.locator('[data-cell]');
   await expect(cells).toHaveCount(12);
   let total = 0;
   for (const cell of await cells.all()) {
     const n = Number(await cell.getAttribute('data-count'));
+    await expect(cell).toHaveText(String(n));
+    const key = await cell.getAttribute('data-cell');
+    const [list, age] = key!.split(':') as [keyof Inbox, keyof typeof bounds];
+    const [from, to] = bounds[age];
+    const expected = lists[list].filter(({ since }) => {
+      const days = (now - since) / 86_400_000;
+      return from <= days && days < to;
+    });
+    expect(expected, key!).toHaveLength(n);
     total += n;
     await cell.click();
     await expect(drawer(page).getByRole('listitem')).toHaveCount(n);
+    const urls = await drawer(page)
+      .locator('li a[data-row-main]')
+      .evaluateAll((links) => links.map((link) => link.getAttribute('href')));
+    expect(urls, key!).toEqual(expected.map((row) => row.url));
     if (n === 0)
       await expect(drawer(page).getByText(say('Rien ici', 'Nothing here'))).toBeVisible();
     await page.keyboard.press('Escape');
@@ -395,6 +516,7 @@ test('every number of the grid opens exactly what it counts', async ({ page, inb
 
 test('a row opens the forge in a new tab', async ({ page, inbox }) => {
   await inbox('waiting');
+  expect(await rows(page).count()).toBeGreaterThan(0);
   for (const link of await page.locator('main [data-row-main]').all()) {
     await expect(link).toHaveAttribute('target', '_blank');
     await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
@@ -405,9 +527,12 @@ test('an empty list has words of its own', async ({ page, say }) => {
   await open(page, 'http://empty:8080/inbox');
   await expect(page.getByText(say('Tout est traité', 'All done'))).toBeVisible();
   // Not a promise, while a source is late.
-  await page.route(/api\/inbox/, (route) =>
-    route.fulfill({ json: { todo: [], waiting: [], new: [], snoozed: [] } })
-  );
+  await page.route(/api\/inbox/, async (route) => {
+    const response = await route.fetch();
+    const { context } = await response.json();
+    const json = { context, todo: [], waiting: [], new: [], snoozed: [] };
+    await route.fulfill({ response, json });
+  });
   await open(page, 'http://late:8080/inbox');
   await expect(page.getByText(say('Aucune demande connue', 'No known request'))).toBeVisible();
   await open(page, 'http://late:8080/inbox?list=snoozed');
@@ -440,7 +565,7 @@ test('nothing scrolls sideways, and a finger reaches every control', async ({ pa
     const widths = await rows(page).evaluateAll((all) =>
       all.map((row) => row.querySelector('[data-row-main]')!.parentElement!.clientWidth)
     );
-    expect(Math.max(...widths), list).toBeGreaterThan(150);
+    expect(Math.min(...widths), list).toBeGreaterThan(150);
     // Nothing of the selection bar lies over the rest of it, and the grid shows whole.
     await rows(page).first().locator('label').click();
     const cut = await page.evaluate(() =>

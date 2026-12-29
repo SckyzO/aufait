@@ -2,12 +2,12 @@ import { EmptyState, IconButton, Button, SectionCard, Tabs } from '@sckyzo/cosmo
 import { AlarmClockOff, Check, CircleHelp, Eye } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useSearch } from 'wouter';
-import type { Inbox, ItemRow, Overview } from '../../shared/api.ts';
-import { useInbox, useOverview } from '../api.ts';
+import type { Inbox, ItemRow, ViewContext } from '../../shared/api.ts';
+import type { useInbox } from '../api.ts';
 import { type ListName, LISTS, pageHref, readList, type Weeks } from '../filter.ts';
 import { type I18n, useI18n } from '../i18n/index.ts';
 import type { MarksChange } from '../marks.ts';
-import { isComplete } from '../parts/figures.ts';
+import { isComplete, unreadable } from '../parts/figures.ts';
 import { ItemList } from '../parts/item-list.tsx';
 import { SnoozeMenu } from '../parts/snooze-menu.tsx';
 import { useMarksChange } from '../parts/undo-toast.tsx';
@@ -17,17 +17,16 @@ import { WaitingGrid } from '../parts/waiting-grid.tsx';
 const listTitle = (list: ListName, { t }: I18n): string =>
   list === 'todo' || list === 'new' ? t(`subset.${list}`) : t(`inbox.${list}`);
 
-export function InboxPage({ defaultWeeks }: { defaultWeeks: Weeks }) {
+type InboxProps = { defaultWeeks: Weeks; lists: ReturnType<typeof useInbox> };
+
+export function InboxPage({ defaultWeeks, lists }: InboxProps) {
   const i18n = useI18n();
   const { t, ago } = i18n;
   const search = useSearch();
   const list = readList(search);
   const { filter, setFilter } = useFilter(defaultWeeks);
-  const figures = useOverview(filter);
-  const { data: overview } = figures;
-  const lists = useInbox(filter, overview?.now ?? Date.now());
-  const { data: inbox } = lists;
-  const oldest = overview?.boxes.todo.oldest ?? null;
+  const { data: inbox, context: overview } = lists;
+  const oldest = inbox?.todo.reduce((min, row) => Math.min(min, row.since), Infinity);
 
   return (
     <ViewFrame
@@ -35,12 +34,12 @@ export function InboxPage({ defaultWeeks }: { defaultWeeks: Weeks }) {
       problem={t('problem.inbox')}
       title={t('inbox.title')}
       description={
-        overview && oldest !== null
+        overview && oldest !== undefined && oldest !== Infinity
           ? `${t('subset.todo')}, ${t('box.todo.oldest', { ago: ago(oldest, overview.now) })}`
           : undefined
       }
       overview={overview}
-      queries={[figures, lists]}
+      queries={[lists]}
       filter={filter}
       onFilter={setFilter}
     >
@@ -69,6 +68,7 @@ export function InboxPage({ defaultWeeks }: { defaultWeeks: Weeks }) {
               list={list}
               items={inbox[list]}
               overview={overview}
+              stale={!!lists.error}
             />
             <WaitingGrid inbox={inbox} now={overview.now} />
           </div>
@@ -78,9 +78,9 @@ export function InboxPage({ defaultWeeks }: { defaultWeeks: Weeks }) {
   );
 }
 
-type ListCardProps = { list: keyof Inbox; items: ItemRow[]; overview: Overview };
+type ListCardProps = { list: keyof Inbox; items: ItemRow[]; overview: ViewContext; stale: boolean };
 
-function ListCard({ list, items, overview }: ListCardProps) {
+function ListCard({ list, items, overview, stale }: ListCardProps) {
   const i18n = useI18n();
   const { t, date } = i18n;
   const change = useMarksChange();
@@ -93,10 +93,10 @@ function ListCard({ list, items, overview }: ListCardProps) {
   if (kept.length < selected.size) setSelected(new Set(kept.map(({ id }) => id)));
 
   // The control that had the focus leaves with its row: the row that takes its place gets it.
-  const left = useRef<{ id: string; index: number } | null>(null);
+  const left = useRef<{ id: string; index: number; row?: Element | null } | null>(null);
   useEffect(() => {
     if (left.current === null) return;
-    const { id, index } = left.current;
+    const { id, index, row } = left.current;
     left.current = null;
     if (items[index]?.id === id) return;
     const links = rows.current?.querySelectorAll<HTMLElement>('[data-row-main]');
@@ -105,14 +105,15 @@ function ListCard({ list, items, overview }: ListCardProps) {
     requestAnimationFrame(() => {
       const active = document.activeElement;
       const isLost = !active || active === document.body || active.closest('[inert]') !== null;
-      if (isLost || rows.current?.contains(active)) next?.focus({ preventScroll: true });
+      if (isLost || row?.contains(active)) next?.focus({ preventScroll: true });
     });
   }, [items]);
 
   function act(marksChange: MarksChange, chosen: ItemRow[]) {
     const ids = chosen.map(({ id }) => id);
     const index = items.findIndex(({ id }) => ids.includes(id));
-    left.current = { id: items[index]?.id ?? '', index };
+    const row = rows.current?.querySelectorAll('[data-row-main]')[index]?.closest('li');
+    left.current = { id: items[index]?.id ?? '', index, row };
     setSelected((now) => new Set([...now].filter((id) => !ids.includes(id))));
     change(marksChange, ids);
   }
@@ -206,6 +207,8 @@ function ListCard({ list, items, overview }: ListCardProps) {
             actions={rowActions}
             selection={{ selected, onChange: setSelected, actions: bulkActions }}
           />
+        ) : stale ? (
+          <EmptyState compact intent="warning" icon={CircleHelp} title={t('subset.empty')} />
         ) : (
           <NothingHere list={list} overview={overview} />
         )}
@@ -214,8 +217,9 @@ function ListCard({ list, items, overview }: ListCardProps) {
   );
 }
 
-function NothingHere({ list, overview }: { list: ListName; overview: Overview }) {
+function NothingHere({ list, overview }: { list: ListName; overview: ViewContext }) {
   const { t } = useI18n();
+  const missing = unreadable(overview.sources);
   // What I snoozed does not depend on a source.
   if (list !== 'snoozed' && !isComplete(overview.sources)) {
     return (
@@ -234,6 +238,9 @@ function NothingHere({ list, overview }: { list: ListName; overview: Overview })
       intent={list === 'todo' ? 'success' : 'neutral'}
       icon={Check}
       title={t(list === 'todo' ? 'todo.none' : `inbox.${list}.none`)}
+      description={
+        missing > 0 && list !== 'snoozed' ? t('overview.unreadable', { count: missing }) : undefined
+      }
     />
   );
 }

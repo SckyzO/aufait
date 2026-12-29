@@ -13,6 +13,11 @@ const AXE = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.mi
 const OUTSIDE_LANDMARKS = ':is([role="tooltip"], [role="menu"])';
 
 async function check(page: Page) {
+  // A color on its way from one value to another has a contrast that nobody reads.
+  await page.evaluate(async () => {
+    const transitions = document.getAnimations().filter((one) => one instanceof CSSTransition);
+    await Promise.allSettled(transitions.map(({ finished }) => finished));
+  });
   await page.evaluate(AXE);
   const problems = await page.evaluate(async (outside) => {
     const isKnown = (rule: string, target: string) =>
@@ -110,7 +115,13 @@ const SCREENS: Record<string, Screen> = {
       await expect(drawer(page)).toContainText(say('à partir de demain', 'from tomorrow on'));
     },
   },
-  'the settings': { at: 'http://real:8080/settings' },
+  'the settings': {
+    at: 'http://real:8080/settings',
+    // A new browser shows the defaults until the saved settings arrive.
+    act: async (page) => {
+      await expect(page.getByRole('radio', { name: /^26 / })).toBeChecked();
+    },
+  },
   'the appearance menu': {
     at: 'http://demo:8080/settings',
     act: async (page, say) => {

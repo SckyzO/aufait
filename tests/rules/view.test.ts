@@ -273,6 +273,26 @@ describe('every counter equals the rows it opens', () => {
 });
 
 describe('time slices', () => {
+  test('marking a wait seen changes neither stock age nor the opening date', () => {
+    const snapshot = world([
+      {},
+      [{ ...inReview(31), createdAt: NOW - 40 * D, updatedAt: NOW - 31 * D }],
+    ]);
+    const marks = [{ itemId: snapshot.items[0]!.id, snooze: null, seenAt: NOW }];
+    const v = viewOf(snapshot, { marks });
+    expect(v.inbox().waiting[0]?.since).toBe(NOW);
+    expect(v.select('idle:m1_3').items[0]?.since).toBe(NOW - 31 * D);
+    expect(v.select('opened:5').items[0]?.since).toBe(NOW - 40 * D);
+  });
+
+  test('a closed row in the opening chart uses the opening, not the closure', () => {
+    const fields = { createdAt: NOW - 9 * D, ...other(1, 'close') };
+    const snapshot = world([{}, [closed(NOW - D, fields)]]);
+    const v = viewOf(snapshot);
+    expect(v.select('opened:1').items[0]?.since).toBe(NOW - 9 * D);
+    expect(v.select('closed:0').items[0]?.since).toBe(NOW - D);
+  });
+
   const keysOf = (item: ItemFields, keys: SubsetKey[], weeks: Input['weeks'] = 12) => {
     const v = viewOf(world([{}, [item]]), { weeks });
     return keys.filter((key) => size(v, key) === 1);
@@ -550,6 +570,7 @@ describe('repositories', () => {
         kind: 'forgejo',
         spaceId: WORK.id,
         pinned: true,
+        readable: true,
         state: 'todo',
         reasons: [{ code: 'todo', count: 1 }],
         ciUnknown: false,

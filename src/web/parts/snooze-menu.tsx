@@ -1,6 +1,6 @@
 import { Button, Input, Menu, Modal } from '@sckyzo/cosmos-react';
 import { AlarmClock, CalendarDays, Coffee, Sunrise } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { useI18n } from '../i18n/index.ts';
 import { snoozeDays, snoozeUntil, snoozeUntilDay } from '../snooze.ts';
 
@@ -56,10 +56,25 @@ export function SnoozeMenu({ title, disabled, note, onSnooze }: SnoozeMenuProps)
 
 type ChoicesProps = Pick<SnoozeMenuProps, 'note' | 'onSnooze'> & { onPick: () => void };
 
+function useToday() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const refresh = () => setNow(new Date());
+    const timer = setTimeout(refresh, midnight.getTime() - Date.now());
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [now]);
+  return now;
+}
+
 /** Apart, to read the clock when the menu opens: the page may have been there since yesterday. */
 function Choices({ note, onSnooze, onPick }: ChoicesProps) {
   const { t, moment } = useI18n();
-  const [now] = useState(() => new Date());
+  const now = useToday();
   return (
     <Menu.Group label={t('snooze.until')}>
       {note && <p className="px-4 pb-2 text-xs text-[var(--color-text-secondary)]">{note}</p>}
@@ -70,7 +85,7 @@ function Choices({ note, onSnooze, onPick }: ChoicesProps) {
             key={choice}
             icon={choice === 'tomorrow' ? Sunrise : AlarmClock}
             description={moment(until)}
-            onSelect={() => onSnooze(until)}
+            onSelect={() => onSnooze(snoozeUntil(choice, new Date()))}
           >
             {t(`snooze.${choice}`)}
           </Menu.Item>
@@ -100,6 +115,7 @@ function DayForm({
   const { t } = useI18n();
   const [day, setDay] = useState('');
   const [wrong, setWrong] = useState(false);
+  const now = useToday();
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -118,7 +134,7 @@ function DayForm({
           description={t('snooze.day.help')}
           required
           autoFocus
-          {...snoozeDays(new Date())}
+          {...snoozeDays(now)}
           value={day}
           onChange={({ target }) => {
             setDay(target.value);

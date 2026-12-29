@@ -17,7 +17,9 @@ a browser itself.
 want of a server. To see a change with data, build the image and start the demonstration, as the
 [README](README.md#try-it) shows.
 
-`./devctl check` and `./devctl e2e` have to pass before a merge. Both run without Internet access.
+`./devctl check` and `./devctl e2e` have to pass before a merge. The checks and the browser tests
+run without Internet access. The image build can download dependencies, and Docker may need to
+pull the images first.
 
 `e2e` takes what Playwright takes, which helps while working on one page:
 

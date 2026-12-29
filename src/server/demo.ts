@@ -18,9 +18,10 @@ export function startDemo(
   // be late after two hours. An item whose dates moved would look active, and end its own snooze.
   return () => ({
     ...snapshot,
-    sources: snapshot.sources.map((source) => ({
-      ...source,
-      lastSuccessAt: source.lastSuccessAt && source.lastSuccessAt + now() - startedAt,
-    })),
+    sources: snapshot.sources.map((source) =>
+      source.problem || source.lastSuccessAt === null
+        ? source
+        : { ...source, lastSuccessAt: source.lastSuccessAt + now() - startedAt }
+    ),
   });
 }

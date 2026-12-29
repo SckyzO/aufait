@@ -3,9 +3,10 @@ import { Bot, CircleDot, Hourglass, Inbox, Sparkles, TriangleAlert } from 'lucid
 import type { Overview } from '../../shared/api.ts';
 import { useI18n } from '../i18n/index.ts';
 import { Count, type OpenSubset } from './count.tsx';
-import { isCalm } from './figures.ts';
 
-export function Boxes({ overview, onOpen }: { overview: Overview; onOpen: OpenSubset }) {
+type BoxesProps = { overview: Overview; onOpen: OpenSubset; calm: boolean };
+
+export function Boxes({ overview, onOpen, calm }: BoxesProps) {
   const { t, ago, date } = useI18n();
   const { boxes, now, visitRef } = overview;
   const { todo, nudge, ci_failed: red, bots } = boxes;
@@ -20,7 +21,7 @@ export function Boxes({ overview, onOpen }: { overview: Overview; onOpen: OpenSu
     onClick: () => onOpen(subset),
   });
 
-  const nothing = isCalm(overview) ? t('box.todo.none') : t('box.todo.unknown');
+  const nothing = calm ? t('box.todo.none') : t('box.todo.unknown');
   return (
     <KpiGrid minCardWidth="9rem">
       <KpiCard

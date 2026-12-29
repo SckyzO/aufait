@@ -1,9 +1,9 @@
 import { AlertBanner } from '@sckyzo/cosmos-react';
-import type { Overview } from '../../shared/api.ts';
+import type { ViewContext } from '../../shared/api.ts';
 import { useI18n } from '../i18n/index.ts';
 
 /** One banner for each source whose figures are not to be trusted. */
-export function LateBanner({ overview }: { overview: Overview }) {
+export function LateBanner({ overview }: { overview: ViewContext }) {
   const { t, ago, date } = useI18n();
   return overview.sources
     .filter(({ late }) => late)

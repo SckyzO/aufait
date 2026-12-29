@@ -15,18 +15,19 @@ import { useState } from 'react';
 import type { Overview, RepoRow, RepoState } from '../../shared/api.ts';
 import { useI18n } from '../i18n/index.ts';
 import { CountButton, type OpenSubset } from './count.tsx';
-import { repoText } from './figures.ts';
+import { repoText, stateOf } from './figures.ts';
 import { ViewSwitch, type ViewMode } from './view-switch.tsx';
 
 // In the order of the rules, which is the one of the legend. Shape and fill tell them apart too.
-const LOOKS: Record<RepoState, Omit<NodeGridState, 'id' | 'label'>> = {
+const LOOKS: Record<RepoState | 'unknown', Omit<NodeGridState, 'id' | 'label'>> = {
   todo: { intent: 'info', shape: 'circle' },
   ci_failed: { intent: 'danger', shape: 'square' },
   watch: { intent: 'warning', shape: 'diamond' },
   open: { intent: 'neutral', shape: 'circle' },
   calm: { intent: 'neutral', shape: 'circle', fill: 'hollow' },
+  unknown: { intent: 'warning', shape: 'circle', fill: 'hollow' },
 };
-const STATES = Object.keys(LOOKS) as RepoState[];
+const STATES = Object.keys(LOOKS) as (keyof typeof LOOKS)[];
 
 export function RepoMap({ overview, onOpen }: { overview: Overview; onOpen: OpenSubset }) {
   const i18n = useI18n();
@@ -40,7 +41,7 @@ export function RepoMap({ overview, onOpen }: { overview: Overview; onOpen: Open
     label: repo.name,
     // Only read for the counts of the header, which is not shown.
     status: 'UNKNOWN',
-    state: repo.state,
+    state: stateOf(repo),
     detail: repoText(repo, i18n),
     ...(repo.ciUnknown && { marker: 'ci_unknown' }),
   });
@@ -95,7 +96,7 @@ export function RepoMap({ overview, onOpen }: { overview: Overview; onOpen: Open
             {repos.map((repo) => (
               <TableRow key={repo.id}>
                 <TableCell>{repo.name}</TableCell>
-                <TableCell>{t(`state.${repo.state}`)}</TableCell>
+                <TableCell>{t(`state.${stateOf(repo)}`)}</TableCell>
                 <TableCell>{repoText(repo, i18n)}</TableCell>
                 <TableCell>
                   <CountButton subset={`repo:${repo.id}`} n={repo.open} onOpen={onOpen} />

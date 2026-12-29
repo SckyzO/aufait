@@ -139,14 +139,15 @@ export function buildView(input: ViewInput): View {
       const age = now - item.updatedAt;
       add('tickets', row);
       add(`repo:${item.repoId}`, row);
-      add(`idle:${idleBucket(age)}`, row);
-      if (age >= options.asleepDays * DAY) add('asleep', row);
+      const updated = { ...row, since: item.updatedAt };
+      add(`idle:${idleBucket(age)}`, updated);
+      if (age >= options.asleepDays * DAY) add('asleep', updated);
     }
     const opened = weeksAgo(item.createdAt, now);
-    if (opened < weeks) add(`opened:${opened}`, row);
+    if (opened < weeks) add(`opened:${opened}`, { ...row, since: item.createdAt });
     if (item.closedAt !== null) {
       const closed = weeksAgo(item.closedAt, now);
-      if (closed < weeks) add(`closed:${closed}`, row);
+      if (closed < weeks) add(`closed:${closed}`, { ...row, since: item.closedAt });
     }
   }
 
@@ -192,6 +193,7 @@ export function buildView(input: ViewInput): View {
       kind: kinds.get(repo.sourceId) ?? '',
       spaceId: repo.spaceId,
       pinned: repo.pinned,
+      readable: repo.readable,
       ...repoState(repo, tickets, updates, options),
       open: rowsOf(`repo:${repo.id}`).length,
       bots: updates.length,
