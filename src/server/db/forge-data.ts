@@ -26,6 +26,10 @@ export type StoredItem = Omit<ForgeItem, 'repo' | 'acts' | 'pr'> & {
 };
 export type StoredCheck = { id: string; head: string } & Pick<PullState, 'ci' | 'conflictSince'>;
 
+/** What a repository is stored under. A rename or a transfer on its forge leaves it. */
+export const repoIdOf = (baseUrl: string, forgeId: string): string =>
+  `${hostOf(baseUrl)}/${forgeId}`;
+
 type RepoRow = {
   id: string;
   sourceId: string;
@@ -143,8 +147,7 @@ export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { co
   function repoIdsIn(sourceId: string): (repo: ForgeRepo) => string {
     const source = selectBaseUrl.get(sourceId) as { baseUrl: string } | undefined;
     if (!source) throw new Error(`no source ${sourceId}`);
-    const host = hostOf(source.baseUrl);
-    return ({ forgeId }) => `${host}/${forgeId}`;
+    return ({ forgeId }) => repoIdOf(source.baseUrl, forgeId);
   }
 
   return {

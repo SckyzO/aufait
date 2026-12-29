@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, onTestFinished, test } from 'vitest';
 import { type Db, openDatabase } from '../../src/server/db/database.ts';
-import type { StoredItem } from '../../src/server/db/forge-data.ts';
+import { repoIdOf, type StoredItem } from '../../src/server/db/forge-data.ts';
 import { createStores, type Stores } from '../../src/server/db/stores.ts';
 import type { ForgeRepo } from '../../src/server/forges/connector.ts';
 
@@ -109,6 +109,10 @@ describe('repositories', () => {
     addSource('https://Forge.EXAMPLE:8443/sub');
     stores.forge.saveRepos('2', [repo(7)]);
     expect(repoIds()).toContain('forge.example:8443/7');
+  });
+
+  test('that id is the one anyone else can work out', () => {
+    expect(repoIdOf('https://Forge.EXAMPLE:8443/sub', '7')).toBe('forge.example:8443/7');
   });
 
   test('a new list renames, adds, and removes with items and marks', () => {
