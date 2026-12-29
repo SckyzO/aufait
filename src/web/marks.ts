@@ -3,19 +3,27 @@ import type { Mark } from '../shared/model.ts';
 
 export type MarksChange =
   { action: 'snooze'; until: number | null } | { action: 'seen' } | { action: 'wake' };
-export type MarksWrite = { change: MarksChange; ids: readonly string[] };
+/** `items` as they were on screen when I clicked, `shownAt` the clock of the view that showed them. */
+export type MarksWrite = {
+  change: MarksChange;
+  items: readonly Pick<ItemRow, 'id' | 'eventAt'>[];
+  shownAt: number;
+};
 
 const backAt = ({ snoozedUntil }: ItemRow) => snoozedUntil ?? Number.MAX_SAFE_INTEGER;
 
 /** The lists as the server will give them back, to show a change before it answers. */
-export function applyWrite(inbox: Inbox, { change, ids }: MarksWrite, now: number): Inbox {
-  const chosen = new Set(ids);
-  const without = (rows: ItemRow[]) => rows.filter(({ id }) => !chosen.has(id));
+export function applyWrite(inbox: Inbox, { change, items, shownAt }: MarksWrite): Inbox {
+  const chosen = new Map(items.map(({ id, eventAt }) => [id, eventAt]));
+  // A row that has moved on since the click is one the server leaves where it is.
+  const isChosen = ({ id, eventAt }: ItemRow) =>
+    chosen.has(id) && (change.action === 'wake' || eventAt <= chosen.get(id)!);
+  const without = (rows: ItemRow[]) => rows.filter((row) => !isChosen(row));
   switch (change.action) {
     case 'snooze': {
       const moved = Object.values(inbox)
         .flat()
-        .filter(({ id }) => chosen.has(id))
+        .filter(isChosen)
         .map((row) => ({ ...row, snoozedUntil: change.until, nudge: false, returnedAt: null }));
       return {
         todo: without(inbox.todo),
@@ -26,8 +34,8 @@ export function applyWrite(inbox: Inbox, { change, ids }: MarksWrite, now: numbe
     }
     case 'seen': {
       const seen = inbox.waiting
-        .filter(({ id }) => chosen.has(id))
-        .map((row) => ({ ...row, since: now, nudge: false }));
+        .filter(isChosen)
+        .map((row) => ({ ...row, since: shownAt, nudge: false }));
       return { ...inbox, new: without(inbox.new), waiting: [...without(inbox.waiting), ...seen] };
     }
     case 'wake':

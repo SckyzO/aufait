@@ -1,6 +1,7 @@
 import { AlertBanner, Button, IconButton } from '@sckyzo/cosmos-react';
 import { X } from 'lucide-react';
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import type { ItemRow } from '../../shared/api.ts';
 import type { Mark } from '../../shared/model.ts';
 import { useChangeMarks, useUndoMarks } from '../api.ts';
 import { errorText } from '../error-text.ts';
@@ -11,7 +12,7 @@ const SHOWN_FOR = 12_000;
 
 type Undo = { id: number; change: MarksChange; previous: Mark[]; pending: boolean };
 type Problem = { id: number; title: 'problem.change' | 'problem.undo'; error: Error };
-export type ChangeMarks = (change: MarksChange, ids: string[]) => void;
+export type ChangeMarks = (change: MarksChange, items: ItemRow[], shownAt: number) => void;
 
 const ChangeContext = createContext<ChangeMarks | null>(null);
 
@@ -98,7 +99,11 @@ export function MarksProvider({ children }: { children: ReactNode }) {
   });
 
   return (
-    <ChangeContext value={(marksChange, ids) => change.mutate({ change: marksChange, ids })}>
+    <ChangeContext
+      value={(marksChange, items, shownAt) =>
+        change.mutate({ change: marksChange, items, shownAt })
+      }
+    >
       {children}
       <div
         ref={region}

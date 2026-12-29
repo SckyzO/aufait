@@ -115,7 +115,7 @@ function ListCard({ list, items, overview, stale }: ListCardProps) {
     const row = rows.current?.querySelectorAll('[data-row-main]')[index]?.closest('li');
     left.current = { id: items[index]?.id ?? '', index, row };
     setSelected((now) => new Set([...now].filter((id) => !ids.includes(id))));
-    change(marksChange, ids);
+    change(marksChange, chosen, overview.now);
   }
 
   const canBeSeen = list === 'new' || list === 'waiting';

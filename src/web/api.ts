@@ -272,13 +272,16 @@ function* parts<T>(all: readonly T[]): Generator<T[]> {
 /** `previous` undoes what was done, even when an error stopped the rest. */
 export type MarksResult = { previous: Mark[]; error: Error | null };
 
-export async function writeMarks({ change, ids }: MarksWrite): Promise<MarksResult> {
+export async function writeMarks({ change, items, shownAt }: MarksWrite): Promise<MarksResult> {
   const previous: Mark[] = [];
   try {
-    for (const part of parts(ids)) {
+    for (const part of parts(items)) {
       const answer = await request<{ previous: Mark[] }>('POST', '/api/marks', {
         ...change,
-        ids: part,
+        // To wake is to undo my own choice: nothing that has happened since matters.
+        ...(change.action === 'wake'
+          ? { ids: part.map(({ id }) => id) }
+          : { items: part.map(({ id, eventAt }) => ({ id, eventAt })), shownAt }),
       });
       previous.push(...answer.previous);
     }
@@ -329,9 +332,6 @@ export function useInbox(filter: Filter, enabled: boolean) {
   });
   if (!query.data) return { ...query, data: undefined, context: undefined };
   const { context, ...lists } = query.data;
-  const data = pending.reduce<Inbox>(
-    (inbox, write) => applyWrite(inbox, write, context.now),
-    lists
-  );
+  const data = pending.reduce<Inbox>(applyWrite, lists);
   return { ...query, data, context };
 }

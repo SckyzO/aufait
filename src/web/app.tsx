@@ -185,7 +185,7 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
             <Sidebar.Item
               icon={SettingsIcon}
               label={t('settings.title')}
-              href="/settings"
+              href={pageHref('/settings', search)}
               active={onSettings}
             />
           </Sidebar.Section>

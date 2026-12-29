@@ -19,6 +19,7 @@ import type {
 import { place, type Placement } from './lists.ts';
 import { DAY, isBot, type RuleOptions } from './reasons.ts';
 import { ciFailed, type Placed, repoState } from './repos.ts';
+import { lastEventAt } from './snooze.ts';
 
 const WEEK = 7 * DAY;
 const TODO_ON_OVERVIEW = 5;
@@ -58,9 +59,16 @@ function idleBucket(age: number): (typeof IDLE)[number] {
 /** Rolling weeks, so that no time zone matters. The clock of a forge may be ahead of mine. */
 const weeksAgo = (at: number, now: number): number => Math.max(0, Math.floor((now - at) / WEEK));
 
+// Waiting does nothing for these: they need me to act.
+const NEEDS_ME: ReadonlySet<SourceStatus['problem']> = new Set<SourceStatus['problem']>([
+  'unauthorized',
+  'no_access',
+  'token_unreadable',
+]);
+
 function isLate(source: SourceStatus, now: number, lateMinutes: number): boolean {
   if (source.paused) return false;
-  if (source.problem === 'unauthorized' || source.lastSuccessAt === null) return true;
+  if (NEEDS_ME.has(source.problem) || source.lastSuccessAt === null) return true;
   return now - source.lastSuccessAt > lateMinutes * 60_000;
 }
 
@@ -91,7 +99,13 @@ function sortForMap(rows: RepoRow[], spaces: Space[]): RepoRow[] {
   );
 }
 
-function itemRow(item: Item, repo: Repo, placement: Placement, mark: Mark | null): ItemRow {
+function itemRow(
+  item: Item,
+  repo: Repo,
+  placement: Placement,
+  mark: Mark | null,
+  options: RuleOptions
+): ItemRow {
   return {
     id: item.id,
     repoId: item.repoId,
@@ -107,6 +121,7 @@ function itemRow(item: Item, repo: Repo, placement: Placement, mark: Mark | null
     nudge: placement.nudge,
     snoozedUntil: placement.snoozed ? (mark?.snooze?.until ?? null) : null,
     returnedAt: placement.returnedAt,
+    eventAt: lastEventAt(item, repo, options),
   };
 }
 
@@ -119,10 +134,13 @@ export function buildView(input: ViewInput): View {
   const { now } = options;
 
   const marks = new Map(input.marks.map((mark) => [mark.itemId, mark]));
-  const repos = new Map<string, { repo: Repo; tickets: Placed[]; updates: Item[] }>();
+  const repos = new Map<
+    string,
+    { repo: Repo; tickets: Placed[]; updates: Item[]; updateRows: ItemRow[] }
+  >();
   for (const repo of snapshot.repos) {
     if (spaceId === null || repo.spaceId === spaceId) {
-      repos.set(repo.id, { repo, tickets: [], updates: [] });
+      repos.set(repo.id, { repo, tickets: [], updates: [], updateRows: [] });
     }
   }
 
@@ -154,10 +172,10 @@ export function buildView(input: ViewInput): View {
   for (const item of snapshot.items) {
     const entry = repos.get(item.repoId);
     if (!entry) continue;
-    const { repo, tickets, updates } = entry;
+    const { repo, tickets, updates, updateRows } = entry;
     const mark = marks.get(item.id) ?? null;
     const placement = place(item, repo, mark, visitRef, options);
-    const row = itemRow(item, repo, placement, mark);
+    const row = itemRow(item, repo, placement, mark, options);
 
     if (placement.snoozed) add('snoozed', row);
     if (placement.list !== null) add(placement.list, row);
@@ -167,6 +185,7 @@ export function buildView(input: ViewInput): View {
       if (item.state === 'open' && item.type === 'pr' && repo.follow === 'full') {
         add('bots', row);
         updates.push(item);
+        updateRows.push(row);
       }
     } else if (countsInStock(item, repo)) {
       addToStock(item, row);
@@ -175,6 +194,7 @@ export function buildView(input: ViewInput): View {
   }
 
   for (const rows of subsets.values()) rows.sort(oldestFirst);
+  for (const { updateRows } of repos.values()) updateRows.sort(oldestFirst);
   const oldestTodo = rowsOf('todo')[0]?.since ?? null;
   subsets.get('todo')?.sort(requestsFirst);
   subsets.get('new')?.reverse();
@@ -252,6 +272,7 @@ export function buildView(input: ViewInput): View {
       key,
       items: rowsOf(key),
       repos: key === 'ci_failed' ? redRepos : [],
+      bots: key.startsWith('repo:') ? (repos.get(key.slice('repo:'.length))?.updateRows ?? []) : [],
     }),
   };
 }

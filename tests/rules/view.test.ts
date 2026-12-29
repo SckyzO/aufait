@@ -227,7 +227,7 @@ describe('every counter equals the rows it opens', () => {
     expect(sum(o.repos.map((r) => r.bots))).toBe(o.boxes.bots.count);
 
     for (const list of ['todo', 'waiting', 'new', 'snoozed'] as const) {
-      expect(v.select(list)).toEqual({ key: list, items: inbox[list], repos: [] });
+      expect(v.select(list)).toEqual({ key: list, items: inbox[list], repos: [], bots: [] });
     }
     expect(o.todo).toEqual(inbox.todo.slice(0, 5));
 
@@ -402,6 +402,28 @@ describe('what counts as stock', () => {
     expect(boxes.bots).toEqual({ count: 2, failed: 1 });
     expect(boxes.tickets.count).toBe(0);
     expect(repos).toMatchObject([{ state: 'watch', open: 0, bots: 2 }]);
+  });
+
+  test('a repository with only robot updates opens on them', () => {
+    const v = viewOf(world([{}, [bot()]]));
+    expect(v.select('repo:forge.example/0')).toMatchObject({
+      items: [],
+      bots: [{ id: 'forge.example/0#0' }],
+    });
+    expect(v.overview().boxes.tickets.count).toBe(0);
+  });
+
+  test('a repository with both keeps its updates apart from its tickets', () => {
+    const v = viewOf(world([{}, [bot(), {}, bot(closed(NOW - D))]], [{}, [bot()]]));
+    const { items, bots } = v.select('repo:forge.example/0');
+    expect(items.map(({ title }) => title)).toEqual(['0/1']);
+    expect(bots.map(({ title }) => title)).toEqual(['0/0']);
+    expect(v.select('bots').bots).toEqual([]);
+  });
+
+  test('a row says the last event it was drawn with', () => {
+    const v = viewOf(world([{}, [{ involvesMe: true, mentionedAt: NOW - 60_000 }]]));
+    expect(v.inbox().todo).toMatchObject([{ eventAt: NOW - 60_000 }]);
   });
 
   test('an issue opened by a robot is not a pull request to merge', () => {
@@ -600,6 +622,7 @@ test('a row of an item says all there is to show', () => {
       nudge: false,
       snoozedUntil: null,
       returnedAt: null,
+      eventAt: NOW - D,
     },
   ]);
 });
@@ -699,7 +722,11 @@ describe('late sources', () => {
     ['past the limit', { lastSuccessAt: NOW - 120 * MINUTE - 1 }, true],
     ['never synchronised', { lastSuccessAt: null }, true],
     ['token refused a moment ago', { problem: 'unauthorized' }, true],
+    ['no access, a moment ago', { problem: 'no_access' }, true],
+    ['token that cannot be decrypted', { problem: 'token_unreadable' }, true],
     ['unreachable, but not for long', { problem: 'unreachable' }, false],
+    ['out of quota, but not for long', { problem: 'rate_limited' }, false],
+    ['failing forge, but not for long', { problem: 'forge_error' }, false],
     ['paused', { paused: true, lastSuccessAt: null, problem: 'unauthorized' }, false],
   ])('%s', (_name, source, late) => {
     expect(lateOf(source)).toEqual([late]);
@@ -707,7 +734,7 @@ describe('late sources', () => {
 });
 
 describe('nothing to show is not an error', () => {
-  const EMPTY = { items: [], repos: [] };
+  const EMPTY = { items: [], repos: [], bots: [] };
 
   test('no repository, no source', () => {
     const v = viewOf({ repos: [], items: [], spaces: [], sources: [] }, { visitRef: null });

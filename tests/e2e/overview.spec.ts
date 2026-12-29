@@ -32,13 +32,15 @@ async function checkEveryNumber(page: Page, say: (fr: string, en: string) => str
     await source.locator('xpath=ancestor::button[1]').click();
     const subset: Subset = await (await answer).json();
     expect(subset.key).toBe(key);
-    await expect(drawer(page).getByRole('listitem'), key).toHaveCount(n);
-    const urls = [...subset.items, ...subset.repos].map((row) => row.url);
-    expect(urls).toHaveLength(n);
+    // The robot updates of a repository come after its tickets, and are not counted with them.
+    const listed = n + subset.bots.length;
+    await expect(drawer(page).getByRole('listitem'), key).toHaveCount(listed);
+    const urls = [...subset.items, ...subset.repos, ...subset.bots].map((row) => row.url);
+    expect(urls).toHaveLength(listed);
     const links = drawer(page).locator('li a[data-row-main]');
     expect(await links.evaluateAll((all) => all.map((a) => a.getAttribute('href')))).toEqual(urls);
     // Zero rows is also what a list still loading has.
-    if (n === 0) {
+    if (listed === 0) {
       const isUnreadable = await drawer(page)
         .getByText(say('Dépôt illisible', 'Repository unreadable'))
         .isVisible();
@@ -122,6 +124,33 @@ test('a mark of the map opens its repository', async ({ page, say }) => {
   await expect(
     drawer(page).getByRole('link', { name: say('Ouvrir sur la forge', 'Open on the forge') })
   ).toHaveAttribute('rel', 'noopener noreferrer');
+});
+
+test('a repository with only robot updates opens on them', async ({ page, say }) => {
+  await open(page);
+  await page.getByRole('button', { name: /^cobble-ui, / }).click();
+  await expect(
+    drawer(page).getByRole('heading', { name: say('PR de robots', 'Bot PRs') })
+  ).toBeVisible();
+  await expect(drawer(page).getByRole('listitem')).toHaveCount(1);
+  await expect(drawer(page)).toContainText(say('1 PR de robot', '1 bot PR'));
+  await expect(drawer(page)).not.toContainText(say('Rien ici', 'Nothing here'));
+});
+
+test('the space and the period survive a visit to the settings', async ({
+  page,
+  say,
+  viewport,
+}) => {
+  const follow = async (name: string) => {
+    if (viewport!.width < 1000) await page.locator('header button').first().click();
+    await page.getByRole('link', { name }).first().click();
+  };
+  await open(page, '/?space=work&weeks=4');
+  await follow(say('Réglages', 'Settings'));
+  await expect(page).toHaveURL(/\/settings\?space=work&weeks=4$/);
+  await follow(say('Vue d’ensemble', 'Overview'));
+  await expect(page).toHaveURL(/\/\?space=work&weeks=4$/);
 });
 
 test('nothing to do is said, and the charts stay', async ({ page, say }) => {

@@ -7,7 +7,7 @@ import {
   LoadingState,
 } from '@sckyzo/cosmos-react';
 import { ExternalLink, FolderGit2, Inbox } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { Overview, Subset, SubsetKey } from '../../shared/api.ts';
 import { useSubset } from '../api.ts';
 import { errorText } from '../error-text.ts';
@@ -55,7 +55,10 @@ export function SubsetDrawer({ subset, overview, stale, filter, onClose }: Subse
   const query = useSubset(subset, filter, overview);
   // Nothing read is not zero.
   const isUnknown =
-    last !== null && repoOf(last, overview)?.readable === false && query.data?.items.length === 0;
+    last !== null &&
+    repoOf(last, overview)?.readable === false &&
+    query.data?.items.length === 0 &&
+    query.data.bots.length === 0;
 
   return (
     <Drawer open={subset !== null} onClose={onClose} width="w-[40rem]" initialFocus="title">
@@ -77,10 +80,12 @@ export function SubsetDrawer({ subset, overview, stale, filter, onClose }: Subse
   );
 }
 
-const countOf = ({ items, repos }: Subset, { t }: I18n): string =>
-  repos.length > 0
-    ? t('repos', { count: repos.length })
-    : t('subset.count', { count: items.length });
+function countOf({ items, repos, bots }: Subset, { t }: I18n): string {
+  if (repos.length > 0) return t('repos', { count: repos.length });
+  // "0 tickets" above a list of updates would read as a mistake.
+  if (items.length === 0 && bots.length > 0) return t('repo.bots', { count: bots.length });
+  return t('subset.count', { count: items.length });
+}
 
 type ContentProps = {
   subset: SubsetKey;
@@ -94,6 +99,7 @@ function Content({ subset, query, overview }: ContentProps) {
   const { data, error, refetch } = query;
   const repo = repoOf(subset, overview);
   const firstVisit = subset === 'new' && overview.visitRef === null;
+  const botsTitle = useId();
 
   return (
     <>
@@ -114,8 +120,18 @@ function Content({ subset, query, overview }: ContentProps) {
         </div>
       )}
       {data ? (
-        data.items.length > 0 ? (
-          <ItemList items={data.items} now={overview.now} />
+        data.items.length > 0 || data.bots.length > 0 ? (
+          <>
+            {data.items.length > 0 && <ItemList items={data.items} now={overview.now} />}
+            {data.bots.length > 0 && (
+              <section aria-labelledby={botsTitle} className="mt-4">
+                <h3 id={botsTitle} className="px-6 pb-1 text-sm font-semibold">
+                  {t('subset.bots')}
+                </h3>
+                <ItemList items={data.bots} now={overview.now} />
+              </section>
+            )}
+          </>
         ) : data.repos.length > 0 ? (
           <RepoList repos={data.repos} />
         ) : (

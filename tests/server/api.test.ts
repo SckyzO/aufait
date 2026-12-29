@@ -76,13 +76,19 @@ function twoSpaces(): Snapshot {
 }
 const A = 'forge.example/1#1';
 const B = 'forge.example:3000/2#7';
+/** A page drawn after everything that happened: the server keeps its own dates. */
+const LATEST = Number.MAX_SAFE_INTEGER;
+const onScreen = (...ids: string[]) => ({
+  items: ids.map((id) => ({ id, eventAt: LATEST })),
+  shownAt: LATEST,
+});
 
 test('nothing is read or written without a session', async () => {
   const { stores, send } = start({ data: twoSpaces(), signedIn: false });
   const calls: [string, string, unknown?][] = [
     ...VIEWS.map((path): [string, string] => ['GET', path]),
     ['GET', '/api/subset/nonsense'],
-    ['POST', '/api/marks', { ids: [A], action: 'seen' }],
+    ['POST', '/api/marks', { ...onScreen(A), action: 'seen' }],
     ['PUT', '/api/marks', { marks: [{ itemId: A, snooze: null, seenAt: NOW }] }],
   ];
   for (const call of calls) {
@@ -122,7 +128,12 @@ describe('views', () => {
       snoozed: [],
       context: { demo: false, now: NOW, visitRef: null, sources: [], spaces: [] },
     });
-    expect((await get('/api/subset/todo')).body).toEqual({ key: 'todo', items: [], repos: [] });
+    expect((await get('/api/subset/todo')).body).toEqual({
+      key: 'todo',
+      items: [],
+      repos: [],
+      bots: [],
+    });
   });
 
   test('a space keeps its own items, in every view', async () => {
@@ -167,7 +178,7 @@ describe('subsets', () => {
     'opened:99999',
   ])('%s without anything in it is an empty list', async (key) => {
     const res = await start().get(`/api/subset/${encodeURIComponent(key)}`);
-    expect(res).toEqual({ status: 200, body: { key, items: [], repos: [] } });
+    expect(res).toEqual({ status: 200, body: { key, items: [], repos: [], bots: [] } });
   });
 
   test.each([
@@ -246,8 +257,8 @@ describe('the visit', () => {
   });
 
   test.each<[string, unknown]>([
-    ['POST', { ids: ['a'], action: 'seen' }],
-    ['POST', { ids: ['a'], action: 'snooze', until: null }],
+    ['POST', { ...onScreen('a'), action: 'seen' }],
+    ['POST', { ...onScreen('a'), action: 'snooze', until: null }],
     ['PUT', { marks: [] }],
   ])('%s %o counts as an activity', async (method, body) => {
     const { stores, state, send } = start();
@@ -289,8 +300,8 @@ describe('when nothing can be written', () => {
   });
 
   test.each<[string, unknown]>([
-    ['POST', { ids: [A], action: 'seen' }],
-    ['POST', { ids: [A], action: 'snooze', until: null }],
+    ['POST', { ...onScreen(A), action: 'seen' }],
+    ['POST', { ...onScreen(A), action: 'snooze', until: null }],
     ['PUT', { marks: [] }],
   ])('%s %o is an error', async (method, body) => {
     const { send, expectUnchanged } = startReadOnly();
@@ -316,7 +327,7 @@ describe('marks', () => {
     }));
     const app = start({ data });
     const ids = data.items.map(({ id }) => id);
-    const change = { action: 'snooze', ids, until: null };
+    const change = { action: 'snooze', ...onScreen(...ids), until: null };
     const pages = app.db.prepare('PRAGMA page_count').get()!.page_count;
     app.db.exec(`PRAGMA max_page_count = ${pages}`);
     expect((await post(app, change)).status).toBe(500);
@@ -347,8 +358,8 @@ describe('marks', () => {
     item.involvesMe = true;
     const seenAt = NOW - MIN;
     app.stores.marks.seen([A], seenAt);
-    const change = { ids: [A], action: 'snooze', until: NOW + D };
-    await post(app, { ...change, ids: [A, B] });
+    const change = { ...onScreen(A), action: 'snooze', until: NOW + D };
+    await post(app, { ...change, ...onScreen(A, B) });
     const { body } = await post(app, { ...change, until: NOW + 2 * D });
     const at = NOW + MIN;
     app.state.now = at;
@@ -386,7 +397,7 @@ describe('marks', () => {
       const [item, repo] = mk({ createdAt: NOW - D, ...fields });
       const app = start({ data: { ...EMPTY, repos: [repo], items: [item] } });
       app.stores.visit.set({ reference: NOW - 2 * D, lastRequestAt: NOW - MIN });
-      await post(app, { ids: [A], action: 'snooze', until });
+      await post(app, { ...onScreen(A), action: 'snooze', until });
       const lists = async () => {
         const { todo, waiting, new: news, snoozed } = await app.inbox();
         const back = (rows: Inbox['new']) => rows.map(({ returnedAt }) => returnedAt);
@@ -431,7 +442,7 @@ describe('marks', () => {
       const app = await snoozedNews();
       const before = await app.inbox();
       const marks = app.stores.marks.all();
-      const { body } = await post(app, { ids: [A], action, ...more });
+      const { body } = await post(app, { ...onScreen(A), action, ...more });
       expect(await app.lists()).toEqual(expected);
       expect((await app.send('PUT', '/api/marks', { marks: body.previous })).status).toBe(204);
       expect(await app.inbox()).toEqual(before);
@@ -457,7 +468,7 @@ describe('marks', () => {
       const app = start({ data: { ...EMPTY, repos: [repo], items: [item] } });
       app.stores.visit.set({ reference: NOW - D, lastRequestAt: NOW - MIN });
       app.stores.marks.seen([A], SEEN);
-      await post(app, { ids: [A], action: 'snooze', until });
+      await post(app, { ...onScreen(A), action: 'snooze', until });
       const marks = app.stores.marks.all();
       expect(marks).toMatchObject([{ snooze: { until }, seenAt: SEEN }]);
       app.state.now += MIN;
@@ -527,7 +538,7 @@ describe('marks', () => {
     const result =
       action === 'undo'
         ? await app.send('PUT', '/api/marks', { marks: previous })
-        : await post(app, { ids, action, until: null });
+        : await post(app, { ...onScreen(...ids), action, until: null });
     expect(result.status).toBe(500);
     expect(app.stores.marks.all()).toEqual(before);
     expect(app.stores.visit.get()).toEqual(visit);
@@ -540,7 +551,7 @@ describe('marks', () => {
     app.stores.marks.seen([A], NOW - 2 * D);
     const before = await app.inbox();
     const until = NOW + D;
-    const { status, body } = await post(app, { ids: [A, B, A], action: 'snooze', until });
+    const { status, body } = await post(app, { ...onScreen(A, B, A), action: 'snooze', until });
     expect(status).toBe(200);
     expect(body).toEqual({
       previous: [
@@ -573,7 +584,7 @@ describe('marks', () => {
         const [, ...others] = app.state.data.items;
         app.state.data = { ...app.state.data, items: [item, ...others] };
       };
-      await post(app, { ids: [A], action: 'snooze', until });
+      await post(app, { ...onScreen(A), action: 'snooze', until });
       app.state.now += 3 * MIN;
       expect((await app.inbox()).snoozed.map(({ id }) => id)).toEqual([A]);
       const at = NOW - 2 * MIN;
@@ -591,7 +602,7 @@ describe('marks', () => {
     const app = start({ data: { ...EMPTY, repos: [repo], items: [item] } });
     app.stores.visit.set({ reference: NOW - D, lastRequestAt: NOW - MIN });
     expect((await app.inbox()).new.map(({ id }) => id)).toEqual([A]);
-    const { body } = await post(app, { ids: [A], action: 'seen' });
+    const { body } = await post(app, { ...onScreen(A), action: 'seen' });
     expect(body).toEqual({ previous: [{ itemId: A, snooze: null, seenAt: null }] });
     expect((await app.inbox()).new).toEqual([]);
   });
@@ -600,7 +611,7 @@ describe('marks', () => {
     const app = start({ data: twoSpaces() });
     const ids = ['nowhere/1#1', A];
     for (const change of [{ action: 'seen' }, { action: 'snooze', until: null }]) {
-      const { status, body } = await post(app, { ids, ...change });
+      const { status, body } = await post(app, { ...onScreen(...ids), ...change });
       expect(status).toBe(200);
       expect(body.previous.map(({ itemId }) => itemId)).toEqual([A]);
     }
@@ -622,8 +633,8 @@ describe('marks', () => {
   const mark = { itemId: A, snooze: null, seenAt: NOW };
 
   test.each<[string, string, unknown]>([
-    ['the furthest date', 'POST', { ids: [A], action: 'snooze', until: NOW + 366 * D }],
-    ['the longest list', 'POST', { ids: many(500), action: 'seen' }],
+    ['the furthest date', 'POST', { ...onScreen(A), action: 'snooze', until: NOW + 366 * D }],
+    ['the longest list', 'POST', { ...onScreen(...many(500)), action: 'seen' }],
     [
       'undoing the longest list',
       'PUT',
@@ -641,21 +652,27 @@ describe('marks', () => {
   });
 
   test.each<[string, unknown]>([
-    ['POST', { ids: [A], action: 'snooze', until: NOW }],
-    ['POST', { ids: [A], action: 'snooze', until: NOW - D }],
-    ['POST', { ids: [A], action: 'snooze', until: NOW + 366 * D + 1 }],
-    ['POST', { ids: [A], action: 'snooze', until: NOW + 0.5 }],
-    ['POST', { ids: [A], action: 'snooze', until: '2026-02-01' }],
-    ['POST', { ids: [A], action: 'snooze' }],
-    ['POST', { ids: [A], action: 'forget' }],
-    ['POST', { ids: [A] }],
-    ['POST', { ids: [], action: 'seen' }],
+    ['POST', { ...onScreen(A), action: 'snooze', until: NOW }],
+    ['POST', { ...onScreen(A), action: 'snooze', until: NOW - D }],
+    ['POST', { ...onScreen(A), action: 'snooze', until: NOW + 366 * D + 1 }],
+    ['POST', { ...onScreen(A), action: 'snooze', until: NOW + 0.5 }],
+    ['POST', { ...onScreen(A), action: 'snooze', until: '2026-02-01' }],
+    ['POST', { ...onScreen(A), action: 'snooze' }],
+    ['POST', { ...onScreen(A), action: 'forget' }],
+    ['POST', onScreen(A)],
+    ['POST', { ids: [A], action: 'seen' }],
+    ['POST', { ids: [A], action: 'snooze', until: null }],
+    ['POST', { ...onScreen(), action: 'seen' }],
     ['POST', { ids: [], action: 'wake' }],
     ['POST', { ids: Array.from({ length: 501 }, () => A), action: 'wake' }],
-    ['POST', { ids: [1], action: 'seen' }],
-    ['POST', { ids: A, action: 'seen' }],
-    ['POST', { ids: [`${LONG}x`], action: 'seen' }],
-    ['POST', { ids: Array.from({ length: 501 }, () => A), action: 'seen' }],
+    ['POST', { ids: A, action: 'wake' }],
+    ['POST', { ...onScreen(`${LONG}x`), action: 'seen' }],
+    ['POST', { ...onScreen(...Array.from({ length: 501 }, () => A)), action: 'seen' }],
+    ['POST', { items: [{ id: 1, eventAt: 0 }], shownAt: 0, action: 'seen' }],
+    ['POST', { items: [{ id: A }], shownAt: 0, action: 'seen' }],
+    ['POST', { items: [{ id: A, eventAt: -1 }], shownAt: 0, action: 'seen' }],
+    ['POST', { items: [{ id: A, eventAt: 1.5 }], shownAt: 0, action: 'seen' }],
+    ['POST', { items: [{ id: A, eventAt: 0 }], action: 'seen' }],
     ['POST', '{'],
     ['POST', 'null'],
     ['PUT', {}],
@@ -773,7 +790,7 @@ describe('the demonstration', () => {
     const ids = [...before.todo, ...before.waiting, ...open].map(({ id }) => id);
     expect(ids.length).toBeGreaterThan(20);
     const res = await send<{ previous: Mark[] }>('POST', '/api/marks', {
-      ids,
+      ...onScreen(...ids),
       action: 'snooze',
       until: null,
     });
@@ -785,5 +802,69 @@ describe('the demonstration', () => {
     await send('PUT', '/api/marks', { marks: res.body.previous });
     const { todo, waiting } = await inbox();
     expect({ todo, waiting }).toEqual({ todo: before.todo, waiting: before.waiting });
+  });
+});
+
+describe('a page that is out of date', () => {
+  /** Yesterday's issue of a stranger: news since my last visit, and nothing asked of me yet. */
+  async function drawn() {
+    const [item, repo] = mk({ involvesMe: true });
+    const app = start({ data: { ...EMPTY, repos: [repo], items: [item] } });
+    app.stores.visit.set({ reference: NOW - 2 * D, lastRequestAt: NOW - MIN });
+    const { context, new: news } = await app.inbox();
+    const [row] = news;
+    const post = (body: object) =>
+      app.send<{ previous: Mark[] }>('POST', '/api/marks', {
+        items: [{ id: row!.id, eventAt: row!.eventAt }],
+        shownAt: context.now,
+        ...body,
+      });
+    /** What the collection learns once the page is on screen. */
+    function collect(fields: ItemFields) {
+      const at = NOW + 5 * MIN;
+      Object.assign(item, {
+        updatedAt: at,
+        lastHuman: { at, knownAt: at, byMe: false, kind: 'message' },
+        ...fields,
+      });
+      app.state.now = NOW + 10 * MIN;
+    }
+    return { ...app, item, row: row!, context, post, collect };
+  }
+
+  test('a mention collected after the page was drawn wakes the snooze made from that page', async () => {
+    const app = await drawn();
+    app.collect({ mentionedAt: NOW + 5 * MIN });
+    expect((await app.post({ action: 'snooze', until: null })).status).toBe(200);
+    expect((await app.inbox()).todo.map(({ id }) => id)).toContain(A);
+  });
+
+  test('what arrived after the page was drawn stays new', async () => {
+    const app = await drawn();
+    app.collect({});
+    expect((await app.post({ action: 'seen' })).status).toBe(200);
+    expect((await app.inbox()).new.map(({ id }) => id)).toEqual([A]);
+    expect(app.stores.marks.all()).toMatchObject([{ seenAt: app.context.now }]);
+  });
+
+  test('the client cannot date an event later than the server knows', async () => {
+    const app = await drawn();
+    const items = [{ id: A, eventAt: 9e15 }];
+    await app.post({ action: 'snooze', until: null, items, shownAt: 9e15 });
+    expect(app.stores.marks.all()).toMatchObject([{ snooze: { at: app.row.eventAt } }]);
+  });
+
+  test('nor see what has not happened yet', async () => {
+    const app = await drawn();
+    await app.post({ action: 'seen', shownAt: 9e15 });
+    expect(app.stores.marks.all()).toMatchObject([{ seenAt: NOW }]);
+  });
+
+  test('an older page does not bring back what a newer one has seen', async () => {
+    const app = await drawn();
+    app.collect({});
+    await app.post({ action: 'seen', shownAt: app.state.now });
+    await app.post({ action: 'seen' });
+    expect((await app.inbox()).new).toEqual([]);
   });
 });

@@ -30,7 +30,11 @@ test('a first read started before a mark cannot undo it on arrival', async () =>
   const previous = [{ itemId: 'a', seenAt: null, snooze: null }];
   vi.stubGlobal('fetch', async () => Response.json({ previous }));
   const invalidate = vi.spyOn(client, 'invalidateQueries');
-  const done = mark.mutateAsync({ change: { action: 'seen' }, ids: ['a'] });
+  const done = mark.mutateAsync({
+    change: { action: 'seen' },
+    items: [{ id: 'a', eventAt: 1 }],
+    shownAt: 2,
+  });
   await vi.waitFor(() => expect(invalidate).toHaveBeenCalled());
   slow.resolve(['a']);
   await done;

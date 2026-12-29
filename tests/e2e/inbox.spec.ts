@@ -1,5 +1,5 @@
 import { type Locator, type Page, expect } from '@playwright/test';
-import type { Inbox, Overview } from '../../src/shared/api.ts';
+import type { Inbox, InboxResponse, Overview } from '../../src/shared/api.ts';
 import type { Mark } from '../../src/shared/model.ts';
 import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
 import { drawer, open, test as base } from './fixtures.ts';
@@ -218,6 +218,41 @@ test('an undo follows the language of the page', async ({ page, inbox, say, view
   await expect(page.getByRole('status')).toContainText(
     say('1 ticket marked as seen', '1 ticket marqué vu')
   );
+});
+
+test('a snooze says what was on screen when I clicked, not when its menu opened', async ({
+  page,
+  inbox,
+  say,
+}) => {
+  await page.clock.install();
+  await inbox();
+  let shown: Inbox['todo'][number] | undefined;
+  let clock = 0;
+  await page.route(/api\/inbox/, async (route) => {
+    const response = await route.fetch();
+    const body: InboxResponse = await response.json();
+    const first = body.todo[0]!;
+    first.eventAt += 1;
+    // The read that follows the click is not the one I clicked on.
+    if (!shown) [shown, clock] = [first, body.context.now];
+    await route.fulfill({ response, json: body });
+  });
+  await snoozeRow(rows(page).first(), say).click();
+  await expect(choice(page, say('Demain', 'Tomorrow'))).toBeVisible();
+  const refreshed = page.waitForResponse(/api\/inbox/);
+  await page.clock.fastForward(61_000);
+  await refreshed;
+  // Nothing on screen shows these dates: give the answer the time to be rendered.
+  await page.clock.runFor(1_000);
+  const sent = page.waitForRequest(/api\/marks/);
+  await choice(page, say('Demain', 'Tomorrow')).click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    items: [{ id: shown!.id, eventAt: shown!.eventAt }],
+    shownAt: clock,
+  });
+  // Only an answered change is one the fixture can undo: the other tests share this instance.
+  await expect(undo(page, say)).toBeVisible();
 });
 
 test('only what is new or waiting can be marked as seen', async ({ page, inbox, say }) => {
@@ -473,7 +508,7 @@ test('a refresh keeps the selection and the place, without what left', async ({
   const bar = page.locator('main li').first();
   await bar.getByRole('button', { name: say('Reporter', 'Snooze') }).click();
   await choice(page, say('Demain', 'Tomorrow')).click();
-  expect((await post).postDataJSON().ids).toEqual([chosen.id]);
+  expect((await post).postDataJSON().items).toEqual([{ id: chosen.id, eventAt: chosen.eventAt }]);
   await expect.poll(() => sent[2]).toBe('POST -');
   await expect(undo(page, say)).toBeVisible();
 });

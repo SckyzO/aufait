@@ -32,6 +32,7 @@ export type ItemRow = {
   nudge: boolean;
   snoozedUntil: number | null;
   returnedAt: number | null; // in the news because its snooze ended then, not for its last event
+  eventAt: number; // the last event known when the row was drawn, to send back when acting on it
 };
 export type RepoRow = {
   id: string;
@@ -48,7 +49,12 @@ export type RepoRow = {
   open: number;
   bots: number;
 };
-export type Subset = { key: SubsetKey; items: ItemRow[]; repos: RepoRow[] }; // one of the two is always empty
+export type Subset = {
+  key: SubsetKey;
+  items: ItemRow[];
+  repos: RepoRow[]; // one of these two is always empty
+  bots: ItemRow[]; // the robot updates of a repository, apart from its tickets
+};
 export type Overview = {
   demo: boolean;
   now: number;

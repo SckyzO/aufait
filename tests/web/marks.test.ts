@@ -19,6 +19,7 @@ const row = (id: string, more: Partial<ItemRow> = {}): ItemRow => ({
   nudge: false,
   snoozedUntil: null,
   returnedAt: null,
+  eventAt: NOW - DAY,
   ...more,
 });
 const inbox: Inbox = {
@@ -27,13 +28,18 @@ const inbox: Inbox = {
   new: [row('n1'), row('n2', { returnedAt: NOW - DAY })],
   snoozed: [row('s1', { snoozedUntil: NOW + 3 * DAY }), row('s2')],
 };
+/** The rows as the page showed them when I clicked. */
+const onScreen = (...ids: string[]) => ({
+  items: ids.map((id) => ({ id, eventAt: NOW - DAY })),
+  shownAt: NOW,
+});
 const ids = (lists: Inbox) =>
   Object.fromEntries(Object.entries(lists).map(([name, rows]) => [name, rows.map(({ id }) => id)]));
 
 describe('applyWrite', () => {
   test('a snooze moves the rows to the snoozed ones, the first to come back on top', () => {
     const change = { action: 'snooze', until: NOW + DAY } as const;
-    const after = applyWrite(inbox, { change, ids: ['t1', 'n2'] }, NOW);
+    const after = applyWrite(inbox, { change, ...onScreen('t1', 'n2') });
     expect(ids(after)).toEqual({
       todo: ['t2'],
       waiting: ['w1', 'w2'],
@@ -42,12 +48,12 @@ describe('applyWrite', () => {
     });
     expect(after.snoozed[1]).toMatchObject({ snoozedUntil: NOW + DAY, returnedAt: null });
     // The server may already have answered with the same change.
-    expect(applyWrite(after, { change, ids: ['t1', 'n2'] }, NOW)).toEqual(after);
+    expect(applyWrite(after, { change, ...onScreen('t1', 'n2') })).toEqual(after);
   });
 
   test('without a date, they are the last to come back', () => {
     const change = { action: 'snooze', until: null } as const;
-    expect(ids(applyWrite(inbox, { change, ids: ['w1'] }, NOW)).snoozed).toEqual([
+    expect(ids(applyWrite(inbox, { change, ...onScreen('w1') })).snoozed).toEqual([
       's1',
       's2',
       'w1',
@@ -55,18 +61,28 @@ describe('applyWrite', () => {
   });
 
   test('seen takes the news out, and starts the wait again', () => {
-    const write = { change: { action: 'seen' }, ids: ['n1', 'w1'] } as const;
-    const after = applyWrite(inbox, write, NOW);
+    const write = { change: { action: 'seen' }, ...onScreen('n1', 'w1') } as const;
+    const after = applyWrite(inbox, write);
     expect(ids(after)).toEqual({ ...ids(inbox), new: ['n2'], waiting: ['w2', 'w1'] });
     expect(after.waiting[1]).toMatchObject({ since: NOW, nudge: false });
   });
 
   // Which list it goes back to is up to the server.
   test('waking takes the rows out of the snoozed ones', () => {
-    const after = applyWrite(inbox, { change: { action: 'wake' }, ids: ['s1'] }, NOW);
+    const after = applyWrite(inbox, { change: { action: 'wake' }, ...onScreen('s1') });
     expect(ids(after)).toEqual({ ...ids(inbox), snoozed: ['s2'] });
   });
 });
+
+// Read again while the change was being written: the server will leave these where they are.
+test.each(['snooze', 'seen'] as const)(
+  '%s leaves a row that has moved on since the click',
+  (action) => {
+    const change = action === 'snooze' ? { action, until: null } : { action };
+    const moved = { ...inbox, new: [row('n1', { eventAt: NOW }), row('n2')] };
+    expect(ids(applyWrite(moved, { change, ...onScreen('n1', 'n2') })).new).toEqual(['n1']);
+  }
+);
 
 const mark = (itemId: string) => ({ itemId, snooze: null, seenAt: null });
 

@@ -86,6 +86,7 @@ test('a change to what is followed or to the alerts keeps the other sections', (
 
 describe('writeMarks', () => {
   const ids = Array.from({ length: 1001 }, (_, i) => `r#${i}`);
+  const items = ids.map((id) => ({ id, eventAt: 1 }));
   const change = { action: 'seen' } as const;
   /** Gives back a mark for each item, until the call number `failing`. */
   function server(failing = Infinity) {
@@ -94,10 +95,11 @@ describe('writeMarks', () => {
       'fetch',
       async (_: string, { body, headers }: { body: string; headers: object }) => {
         expect(headers).not.toHaveProperty('X-Background');
-        const sent = JSON.parse(body) as { ids: string[] };
-        sizes.push(sent.ids.length);
+        const sent = JSON.parse(body) as { ids?: string[]; items?: { id: string }[] };
+        const asked = sent.ids ?? sent.items!.map(({ id }) => id);
+        sizes.push(asked.length);
         if (sizes.length === failing) return Response.json({ error: 'internal' }, { status: 500 });
-        const previous = sent.ids.map((itemId) => ({ itemId, snooze: null, seenAt: null }));
+        const previous = asked.map((itemId) => ({ itemId, snooze: null, seenAt: null }));
         return Response.json({ previous });
       }
     );
@@ -106,15 +108,30 @@ describe('writeMarks', () => {
 
   test('sends 500 items at a time, and gives every mark back', async () => {
     const sizes = server();
-    const { previous, error } = await writeMarks({ change, ids });
+    const { previous, error } = await writeMarks({ change, items, shownAt: 2 });
     expect(sizes).toEqual([500, 500, 1]);
     expect(previous.map(({ itemId }) => itemId)).toEqual(ids);
     expect(error).toBeNull();
   });
 
+  test('says what was on screen, except to wake', async () => {
+    const sent: unknown[] = [];
+    vi.stubGlobal('fetch', async (_: string, { body }: { body: string }) => {
+      sent.push(JSON.parse(body));
+      return Response.json({ previous: [] });
+    });
+    const shown = { items: [{ id: 'a', eventAt: 1, title: 'not to be sent' }], shownAt: 2 };
+    await writeMarks({ change: { action: 'snooze', until: null }, ...shown });
+    await writeMarks({ change: { action: 'wake' }, ...shown });
+    expect(sent).toEqual([
+      { action: 'snooze', until: null, items: [{ id: 'a', eventAt: 1 }], shownAt: 2 },
+      { action: 'wake', ids: ['a'] },
+    ]);
+  });
+
   test('stops at a failure, and still gives back what can be undone', async () => {
     const sizes = server(2);
-    const { previous, error } = await writeMarks({ change, ids });
+    const { previous, error } = await writeMarks({ change, items, shownAt: 2 });
     expect(sizes).toEqual([500, 500]);
     expect(previous).toHaveLength(500);
     expect(error).toMatchObject({ code: 'internal' });

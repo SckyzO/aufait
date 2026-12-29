@@ -15,9 +15,17 @@ const itemId = z.string().max(300);
 const date = z.int().nonnegative();
 
 const ids = z.array(itemId).min(1).max(MAX_ITEMS);
+// The page may be old: each row says what it showed, and the page when it was drawn.
+const shown = {
+  items: z
+    .array(z.object({ id: itemId, eventAt: date }))
+    .min(1)
+    .max(MAX_ITEMS),
+  shownAt: date,
+};
 const changeSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('snooze'), ids, until: date.nullable() }),
-  z.object({ action: z.literal('seen'), ids }),
+  z.object({ action: z.literal('snooze'), ...shown, until: date.nullable() }),
+  z.object({ action: z.literal('seen'), ...shown }),
   z.object({ action: z.literal('wake'), ids }),
 ]);
 const undoSchema = z.object({
@@ -64,12 +72,22 @@ export function marksRoutes(deps: {
         if (change.until <= now || change.until > now + MAX_SNOOZE) throw new HTTPException(400);
       }
       const snapshot = deps.snapshot();
-      const found = findItems(snapshot, change.ids);
+      const found = findItems(
+        snapshot,
+        change.action === 'wake' ? change.ids : change.items.map(({ id }) => id)
+      );
       const previous = stores.atomic(() => {
         recordVisit(stores, now);
         const marks = currentMarks(stores, snapshot, now);
         const known = found.map(({ item }) => item.id);
-        if (change.action === 'seen') return stores.marks.seen(known, now);
+        if (change.action === 'seen') {
+          const shownAt = Math.min(change.shownAt, now);
+          const before = new Map(marks.map(({ itemId, seenAt }) => [itemId, seenAt]));
+          // An older page must not bring back what a newer one has seen.
+          return known.flatMap((id) =>
+            stores.marks.seen([id], Math.max(shownAt, before.get(id) ?? 0))
+          );
+        }
         if (change.action === 'wake') {
           const asleep = new Set(
             marks
@@ -82,10 +100,15 @@ export function marksRoutes(deps: {
           );
         }
         const options = { ...RULE_DEFAULTS, now };
+        const drawn = new Map(change.items.map(({ id, eventAt }) => [id, eventAt]));
         const events = new Map(
           found
             .filter(({ item }) => item.state === 'open')
-            .map(({ item, repo }) => [item.id, lastEventAt(item, repo, options)])
+            .map(({ item, repo }) => [
+              item.id,
+              // Not beyond what I know: a later date would silence what has not happened yet.
+              Math.min(drawn.get(item.id)!, lastEventAt(item, repo, options)),
+            ])
         );
         return stores.marks.snooze(events, change.until);
       });
