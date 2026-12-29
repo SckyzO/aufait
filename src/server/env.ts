@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 
 const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
+const SECRET_LENGTH = 32;
 const DEMOS = { off: 'off', '1': 'normal', empty: 'empty', late: 'late' } as const;
 
 export type Env = {
@@ -11,6 +13,10 @@ export type Env = {
   proxy: { header: string; from: string[] } | null;
   /** The reverse proxies in front, believed when they say who the client is. */
   trustedProxies: string[];
+  /** Encrypts the tokens. Null: a key kept beside the data does. */
+  appSecret: string | null;
+  /** Null: no metrics. */
+  metricsPort: number | null;
 };
 
 /** Its message is written for the administrator, and shown to them as it is. */
@@ -27,20 +33,27 @@ export function readEnv(vars: Record<string, string | undefined>): Env {
       'DEMO runs without any sign-in, so it does not go with a proxy. Remove DEMO to run the real dashboard, or remove AUTH_PROXY_HEADER and AUTH_PROXY_FROM to run the demonstration'
     );
   }
+  const port = readPort('PORT', vars.PORT || '8080');
+  const metricsPort = vars.METRICS_PORT ? readPort('METRICS_PORT', vars.METRICS_PORT) : null;
+  if (metricsPort === port) {
+    throw new EnvError('METRICS_PORT must differ from PORT: the metrics ask for no sign-in');
+  }
   return {
-    port: readPort(vars.PORT || '8080'),
+    port,
     dataDir: vars.DATA_DIR || '/data',
     logLevel: readLogLevel(vars.LOG_LEVEL || 'info'),
     demo,
     proxy: readProxy(vars.AUTH_PROXY_HEADER || '', vars.AUTH_PROXY_FROM || ''),
     trustedProxies: readAddresses('TRUSTED_PROXIES', vars.TRUSTED_PROXIES || ''),
+    appSecret: readSecret(vars.APP_SECRET || '', vars.APP_SECRET_FILE || ''),
+    metricsPort,
   };
 }
 
-function readPort(value: string): number {
+function readPort(name: string, value: string): number {
   const port = Number(value);
   if (!/^\d+$/.test(value) || port < 1 || port > 65535) {
-    throw new EnvError(`PORT must be a number from 1 to 65535, not "${value}"`);
+    throw new EnvError(`${name} must be a number from 1 to 65535, not "${value}"`);
   }
   return port;
 }
@@ -75,6 +88,32 @@ function readProxy(header: string, value: string): Env['proxy'] {
     );
   }
   return null;
+}
+
+// No message here repeats a value: this one is secret, and so may be the path of
+// the file, if someone gave the secret in its place.
+function readSecret(value: string, path: string): string | null {
+  if (value && path) {
+    throw new EnvError('Set APP_SECRET or APP_SECRET_FILE, not both');
+  }
+  if (!value && !path) return null;
+  const secret = value || readSecretFile(path);
+  if (secret.length < SECRET_LENGTH) {
+    throw new EnvError(
+      `${value ? 'APP_SECRET' : 'The file of APP_SECRET_FILE'} must hold at least ${SECRET_LENGTH} random characters. To create them: openssl rand -base64 32`
+    );
+  }
+  return secret;
+}
+
+function readSecretFile(path: string): string {
+  try {
+    // Most editors and commands end a file with a line break.
+    return readFileSync(path, 'utf8').replace(/\r?\n$/, '');
+  } catch (error) {
+    const code = error instanceof Error && 'code' in error ? error.code : 'unknown error';
+    throw new EnvError(`Cannot read the file of APP_SECRET_FILE (${code})`);
+  }
 }
 
 function readAddresses(name: string, value: string): string[] {

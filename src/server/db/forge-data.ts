@@ -1,0 +1,222 @@
+import type { PullState, Repo, StoredAct } from '../../shared/model.ts';
+import type { RepoChoice } from '../../shared/sources.ts';
+import type { ForgeItem, ForgeRepo } from '../forges/connector.ts';
+import type { Db } from './database.ts';
+import { hostOf } from './sources.ts';
+
+// Both hold facts, never what a rule makes of them: a setting then applies to all
+// that is stored, without reading the forge again.
+export type StoredRepo = ForgeRepo & {
+  id: string; // `${host}/${forgeId}`
+  sourceId: string;
+  /** False: the forge did not list it among mine. It is only here for its items. */
+  listed: boolean;
+  readAt: number | null; // the last complete reading, null before the first
+  readable: boolean;
+  /** With the branch it is about: another one now means asking again. Null: never asked. */
+  defaultCi: (Repo['defaultCi'] & Pick<ForgeRepo, 'branch'>) | null;
+  choice: RepoChoice;
+};
+export type StoredItem = Omit<ForgeItem, 'repo' | 'acts' | 'pr'> & {
+  id: string; // `${repoId}#${number}`
+  repoId: string;
+  mine: boolean; // the forge gave it, the last time, among all that involves me
+  acts: StoredAct[]; // the last one of each author
+  pr: (PullState & { head: string }) | null;
+};
+export type StoredCheck = { id: string; head: string } & Pick<PullState, 'ci' | 'conflictSince'>;
+
+type RepoRow = {
+  id: string;
+  sourceId: string;
+  listed: number;
+  readAt: number | null;
+  readable: number;
+  defaultCi: string | null;
+  data: string;
+  follow: RepoChoice['follow'] | null;
+  pinned: number | null;
+};
+type ItemColumns = 'id' | 'repoId' | 'ref' | 'state' | 'updatedAt' | 'closedAt';
+type ItemRow = Pick<StoredItem, ItemColumns> & { mine: number; data: string };
+
+const toRepo = ({ data, follow, pinned, ...row }: RepoRow): StoredRepo => ({
+  ...(JSON.parse(data) as ForgeRepo),
+  ...row,
+  listed: row.listed === 1,
+  readable: row.readable === 1,
+  defaultCi: row.defaultCi === null ? null : JSON.parse(row.defaultCi),
+  choice: { follow: follow ?? 'auto', pinned: pinned === 1 },
+});
+const toItem = ({ data, ...row }: ItemRow): StoredItem => ({
+  ...(JSON.parse(data) as Omit<StoredItem, ItemColumns | 'mine'>),
+  ...row,
+  mine: row.mine === 1,
+});
+
+// Named one by one: what is given may be a StoredRepo, whose other fields have their own columns.
+function repoData(repo: ForgeRepo): string {
+  const { forgeId, owner, name, archived, fork, createdAt, canAdmin, canMerge, branch } = repo;
+  const data: ForgeRepo = {
+    forgeId,
+    owner,
+    name,
+    archived,
+    fork,
+    createdAt,
+    canAdmin,
+    canMerge,
+    branch,
+  };
+  return JSON.stringify(data);
+}
+
+/** Ids that the database does not have are ignored, except the repository of an item to save. */
+export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { count: number }) {
+  const selectRepos = db.prepare(
+    `SELECT id, CAST(source_id AS TEXT) AS sourceId, listed, read_at AS readAt, readable,
+       default_ci AS defaultCi, data, follow, pinned
+     FROM repos LEFT JOIN repo_choices ON repo_id = id ORDER BY id`
+  );
+  const selectBaseUrl = db.prepare('SELECT base_url AS baseUrl FROM sources WHERE id = ?');
+  const selectListed = db.prepare('SELECT id FROM repos WHERE source_id = ? AND listed = 1');
+  const upsertListed = db.prepare(
+    `INSERT INTO repos (id, source_id, listed, data) VALUES (?, ?, 1, ?)
+     ON CONFLICT DO UPDATE SET source_id = excluded.source_id, listed = 1, data = excluded.data`
+  );
+  const upsertOutside = db.prepare(
+    `INSERT INTO repos (id, source_id, listed, data) VALUES (?, ?, 0, ?)
+     ON CONFLICT DO UPDATE SET data = excluded.data WHERE listed = 0`
+  );
+  const removeRepo = db.prepare('DELETE FROM repos WHERE id = ?');
+  const setReadable = db.prepare('UPDATE repos SET readable = ? WHERE id = ?');
+  const setRead = db.prepare('UPDATE repos SET readable = 1, read_at = ? WHERE id = ?');
+  const removeIfEmpty = db.prepare(
+    `DELETE FROM repos WHERE id = ? AND listed = 0
+     AND NOT EXISTS (SELECT 1 FROM items WHERE repo_id = repos.id)`
+  );
+  const setBranchCi = db.prepare(
+    "UPDATE repos SET default_ci = json_set(?, '$.branch', data -> '$.branch') WHERE id = ?"
+  );
+  const selectChoice = db.prepare('SELECT follow, pinned FROM repo_choices WHERE repo_id = ?');
+  const upsertChoice = db.prepare(
+    `INSERT INTO repo_choices (repo_id, follow, pinned) VALUES (?, ?, ?)
+     ON CONFLICT DO UPDATE SET follow = excluded.follow, pinned = excluded.pinned`
+  );
+
+  const selectItems = db.prepare(
+    `SELECT id, repo_id AS repoId, ref, state, updated_at AS updatedAt, closed_at AS closedAt,
+       mine, data FROM items ORDER BY id`
+  );
+  const selectItemIds = db.prepare('SELECT id FROM items WHERE repo_id = ?');
+  const upsertItem = db.prepare(
+    `INSERT INTO items (id, repo_id, ref, state, updated_at, closed_at, mine, data)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT DO UPDATE SET ref = excluded.ref, state = excluded.state,
+       updated_at = excluded.updated_at, closed_at = excluded.closed_at, data = excluded.data`
+  );
+  const setMine = db.prepare('UPDATE items SET mine = ? WHERE id = ?');
+  // As JSON: a number given as it is would be written as a decimal one.
+  const setCheck = db.prepare(
+    `UPDATE items SET data = json_set(data, '$.pr.head', json(?), '$.pr.ci', json(?),
+       '$.pr.conflictSince', json(?)) WHERE id = ?`
+  );
+  const removeItem = db.prepare('DELETE FROM items WHERE id = ?');
+  // The date of the last change, if the forge did not say when it was closed.
+  const removeClosed = db.prepare(
+    "DELETE FROM items WHERE state <> 'open' AND coalesce(closed_at, updated_at) < ?"
+  );
+
+  const changed = () => void changes.count++;
+  function write(run: () => void): void {
+    atomic(run);
+    changed();
+  }
+
+  /** An item known already keeps its `mine`. */
+  function upsert(item: Omit<StoredItem, 'mine'>, mine: boolean): void {
+    const { id, repoId, ref, state, updatedAt, closedAt, ...rest } = item;
+    const data = JSON.stringify({ ...rest, mine: undefined }); // it has its own column
+    upsertItem.run(id, repoId, ref, state, updatedAt, closedAt, Number(mine), data);
+  }
+
+  function repoIdsIn(sourceId: string): (repo: ForgeRepo) => string {
+    const source = selectBaseUrl.get(sourceId) as { baseUrl: string } | undefined;
+    if (!source) throw new Error(`no source ${sourceId}`);
+    const host = hostOf(source.baseUrl);
+    return ({ forgeId }) => `${host}/${forgeId}`;
+  }
+
+  return {
+    /** Grows with every change of what this store gives. Starts again with the process. */
+    version: (): number => changes.count,
+
+    repos: (): StoredRepo[] => (selectRepos.all() as RepoRow[]).map(toRepo),
+    /**
+     * `repos` is all that the forge lists for this source: a listed repository that is no longer
+     * in it is removed, with its items. Whoever calls answers for the list being complete.
+     */
+    saveRepos: (sourceId: string, repos: ForgeRepo[]): void =>
+      write(() => {
+        const idOf = repoIdsIn(sourceId);
+        for (const repo of repos) upsertListed.run(idOf(repo), sourceId, repoData(repo));
+        const listed = new Set(repos.map(idOf));
+        for (const { id } of selectListed.all(sourceId) as { id: string }[]) {
+          if (!listed.has(id)) removeRepo.run(id);
+        }
+      }),
+    /**
+     * Repositories that the forge does not list, but where something involves me. Each one leaves
+     * with its last item. One already here stays with its source, and a listed one as it is.
+     */
+    saveOutside: (sourceId: string, repos: ForgeRepo[]): void =>
+      write(() => {
+        const idOf = repoIdsIn(sourceId);
+        for (const repo of repos) upsertOutside.run(idOf(repo), sourceId, repoData(repo));
+      }),
+    setReadable: (repoId: string, readable: boolean): void =>
+      write(() => setReadable.run(Number(readable), repoId)),
+    saveBranchCi: (repoId: string, { state, at }: Repo['defaultCi']): void =>
+      write(() => setBranchCi.run(JSON.stringify({ state, at }), repoId)),
+    choose: (repoId: string, choice: Partial<RepoChoice>): void =>
+      write(() => {
+        const row = selectChoice.get(repoId);
+        const { follow, pinned } = { follow: 'auto', pinned: false, ...row, ...choice };
+        upsertChoice.run(repoId, follow, Number(pinned));
+      }),
+
+    items: (): StoredItem[] => (selectItems.all() as ItemRow[]).map(toItem),
+    /**
+     * A complete reading of a repository: what is not in it is removed. It does not tell what
+     * involves me: `mine` stays as it was, false for a new item.
+     */
+    replaceItems: (repoId: string, items: Omit<StoredItem, 'mine'>[], readAt: number): void =>
+      write(() => {
+        for (const item of items) upsert(item, false);
+        const read = new Set(items.map(({ id }) => id));
+        for (const { id } of selectItemIds.all(repoId) as { id: string }[]) {
+          if (!read.has(id)) removeItem.run(id);
+        }
+        setRead.run(readAt, repoId);
+        removeIfEmpty.run(repoId);
+      }),
+    saveItems: (items: StoredItem[]): void =>
+      write(() => {
+        for (const item of items) {
+          upsert(item, item.mine);
+          setMine.run(Number(item.mine), item.id);
+        }
+      }),
+    setMine: (ids: string[], mine: boolean): void =>
+      write(() => ids.forEach((id) => setMine.run(Number(mine), id))),
+    saveChecks: (checks: StoredCheck[]): void =>
+      write(() => {
+        for (const { id, head, ci, conflictSince } of checks) {
+          setCheck.run(JSON.stringify(head), JSON.stringify(ci), JSON.stringify(conflictSince), id);
+        }
+      }),
+    forgetItems: (ids: string[]): void => write(() => ids.forEach((id) => removeItem.run(id))),
+    /** Removes the items closed before this date. */
+    purge: (closedBefore: number): void => write(() => removeClosed.run(closedBefore)),
+  };
+}

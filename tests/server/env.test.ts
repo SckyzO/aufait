@@ -1,4 +1,7 @@
-import { expect, test } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, onTestFinished, test } from 'vitest';
 import { EnvError, readEnv } from '../../src/server/env.ts';
 
 const ok = (v: Record<string, string>) => readEnv(v);
@@ -11,6 +14,8 @@ test('defaults', () =>
     demo: 'off',
     proxy: null,
     trustedProxies: [],
+    appSecret: null,
+    metricsPort: null,
   }));
 
 test('demo variants', () =>
@@ -94,3 +99,84 @@ test.each(['nope', '10.0.0.0/33', '10.0.0.0/', 'fd00::/129', 'proxy.example', '1
 // Whoever fills in one of the two believes the proxy protects the dashboard.
 test('trusted addresses need the proxy header', () =>
   expect(() => ok({ AUTH_PROXY_FROM: '10.0.0.2' })).toThrow(/AUTH_PROXY_HEADER/));
+
+describe('the secret that encrypts the tokens', () => {
+  const SECRET = 'made-up-secret-of-32-characters!';
+
+  function file(content: string): string {
+    const dir = mkdtempSync(join(tmpdir(), 'aufait-'));
+    onTestFinished(() => rmSync(dir, { recursive: true }));
+    const path = join(dir, 'secret');
+    writeFileSync(path, content);
+    return path;
+  }
+
+  function refusal(vars: Record<string, string>): string {
+    try {
+      ok(vars);
+    } catch (error) {
+      if (error instanceof EnvError) return `${error.message} ${String(error.cause)}`;
+    }
+    throw new Error('expected an EnvError');
+  }
+
+  test('as a variable', () => expect(ok({ APP_SECRET: SECRET }).appSecret).toBe(SECRET));
+
+  test.each(['', '\n', '\r\n'])('in a file that ends with %j', (end) =>
+    expect(ok({ APP_SECRET_FILE: file(SECRET + end) }).appSecret).toBe(SECRET)
+  );
+
+  test('only the end of its last line is taken out', () =>
+    expect(ok({ APP_SECRET_FILE: file(` ${SECRET} \n\n`) }).appSecret).toBe(` ${SECRET} \n`));
+
+  test('one too short is refused, with the command that makes one', () => {
+    const short = SECRET.slice(1);
+    for (const [name, value] of [
+      ['APP_SECRET', short],
+      ['APP_SECRET_FILE', file(`${short}\n`)],
+    ] as const) {
+      const message = refusal({ [name]: value });
+      expect(message).toContain(name);
+      expect(message).toContain('openssl rand -base64 32');
+      expect(message).not.toContain(short);
+    }
+  });
+
+  test.each(['', '\n'])('a file that only holds %j is refused', (content) =>
+    expect(refusal({ APP_SECRET_FILE: file(content) })).toContain('APP_SECRET_FILE')
+  );
+
+  // The mistake to expect: the secret itself, where its path belongs.
+  test('a file that is not there is refused, without repeating the value', () => {
+    const message = refusal({ APP_SECRET_FILE: SECRET });
+    expect(message).toContain('APP_SECRET_FILE');
+    expect(message).toContain('ENOENT');
+    expect(message).not.toContain(SECRET);
+  });
+
+  test('both at once are refused', () => {
+    const message = refusal({ APP_SECRET: SECRET, APP_SECRET_FILE: file(SECRET) });
+    expect(message).toMatch(/APP_SECRET .*APP_SECRET_FILE/);
+    expect(message).not.toContain(SECRET);
+  });
+
+  test('empty variables count as absent', () =>
+    expect(ok({ APP_SECRET: '', APP_SECRET_FILE: '' }).appSecret).toBeNull());
+});
+
+describe('the port of the metrics', () => {
+  test('is off, or a port', () => {
+    expect(ok({ METRICS_PORT: '' }).metricsPort).toBeNull();
+    expect(ok({ METRICS_PORT: '9090' }).metricsPort).toBe(9090);
+  });
+
+  test.each(['abc', '0', '70000'])('refuses "%s", and names the variable', (METRICS_PORT) =>
+    expect(() => ok({ METRICS_PORT })).toThrow(/^METRICS_PORT must be a number/)
+  );
+
+  // They are served without any sign-in.
+  test('is never the port of the dashboard', () => {
+    expect(() => ok({ METRICS_PORT: '8080' })).toThrow(EnvError);
+    expect(() => ok({ PORT: '9090', METRICS_PORT: '9090' })).toThrow(EnvError);
+  });
+});

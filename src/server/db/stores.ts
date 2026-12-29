@@ -2,6 +2,8 @@ import { z } from 'zod';
 import type { Mark, Visit } from '../../shared/model.ts';
 import { DEFAULT_SETTINGS, type Settings, settingsSchema } from '../../shared/settings.ts';
 import { type Db, transaction } from './database.ts';
+import { forgeStore } from './forge-data.ts';
+import { sourcesStore } from './sources.ts';
 
 type DeepPartial<T> = T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;
 
@@ -13,6 +15,7 @@ export function createStores(db: Db) {
     return db.isTransaction ? run() : transaction(db, run);
   }
   const sessions = sessionsStore(db);
+  const forgeChanges = { count: 0 };
   return {
     atomic,
     settings: settingsStore(db),
@@ -20,6 +23,8 @@ export function createStores(db: Db) {
     visit: visitStore(db),
     auth: authStore(db, atomic, sessions),
     sessions,
+    sources: sourcesStore(db, atomic, () => forgeChanges.count++),
+    forge: forgeStore(db, atomic, forgeChanges),
   };
 }
 

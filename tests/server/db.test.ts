@@ -76,6 +76,38 @@ describe('migrations', () => {
   });
 });
 
+// As the first release created it, copied here so that a change to the code cannot change it too.
+const LOT_1 = `
+  CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+  CREATE TABLE marks (
+    item_id TEXT PRIMARY KEY, snoozed_at INTEGER, snoozed_until INTEGER, seen_at INTEGER
+  ) STRICT;
+  CREATE TABLE visit (
+    id INTEGER PRIMARY KEY CHECK (id = 1), reference INTEGER, last_request_at INTEGER
+  ) STRICT;
+  CREATE TABLE auth (id INTEGER PRIMARY KEY CHECK (id = 1), password_hash TEXT NOT NULL) STRICT;
+  CREATE TABLE sessions (id_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL) STRICT;
+  INSERT INTO settings VALUES ('general.weeks', '26');
+  INSERT INTO marks VALUES ('a#1', 1, 2, NULL), ('a#2', 3, NULL, 4);
+  INSERT INTO visit VALUES (1, 5, 6);
+  INSERT INTO auth VALUES (1, 'the hash');
+  INSERT INTO sessions VALUES ('session', 1000);`;
+
+test('a database from before the sources opens with all it holds', () => {
+  open(path, [LOT_1]).close();
+  const stores = createStores(open(path));
+  expect(stores.auth.hash()).toBe('the hash');
+  expect(stores.sessions.valid('session', 999)).toBe(true);
+  expect(stores.settings.get().general.weeks).toBe(26);
+  expect(stores.visit.get()).toEqual({ reference: 5, lastRequestAt: 6 });
+  expect(stores.marks.all()).toEqual([
+    { itemId: 'a#1', snooze: { at: 1, until: 2 }, seenAt: null },
+    { itemId: 'a#2', snooze: { at: 3, until: null }, seenAt: 4 },
+  ]);
+  expect(stores.sources.all()).toEqual([]);
+  expect(stores.forge.repos()).toEqual([]);
+});
+
 describe('data directory', () => {
   const uid = String(process.getuid?.());
 

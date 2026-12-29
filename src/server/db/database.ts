@@ -40,6 +40,70 @@ const MIGRATIONS = [
      id_hash TEXT PRIMARY KEY,
      expires_at INTEGER NOT NULL
    ) STRICT;`,
+
+  `CREATE TABLE sources (
+     id INTEGER PRIMARY KEY AUTOINCREMENT, -- never given twice: tokens are sealed for it
+     kind TEXT NOT NULL,
+     base_url TEXT NOT NULL,
+     public_url TEXT NOT NULL,
+     name TEXT NOT NULL,
+     every_minutes INTEGER NOT NULL,
+     warn_days INTEGER NOT NULL,
+     paused INTEGER NOT NULL DEFAULT 0,
+     added_at INTEGER NOT NULL,
+     token BLOB NOT NULL, -- sealed, like the next one
+     next_token BLOB,
+     me TEXT,
+     rights TEXT,
+     expires_at INTEGER,
+     last_try_at INTEGER,
+     last_success_at INTEGER,
+     read_until INTEGER,
+     problem TEXT,
+     resume_at INTEGER,
+     next_missing INTEGER
+   ) STRICT;
+   CREATE TABLE owners (
+     host TEXT NOT NULL,
+     login TEXT NOT NULL COLLATE NOCASE, -- as the forge writes it
+     source_id INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,
+     kind TEXT NOT NULL,
+     mode TEXT NOT NULL,
+     PRIMARY KEY (host, login)
+   ) STRICT;
+   CREATE TABLE repos (
+     id TEXT PRIMARY KEY,
+     source_id INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,
+     listed INTEGER NOT NULL, -- 0: only here for its items
+     read_at INTEGER, -- null: never read
+     readable INTEGER NOT NULL DEFAULT 1,
+     default_ci TEXT, -- JSON, null: never asked
+     data TEXT NOT NULL -- JSON
+   ) STRICT;
+   CREATE INDEX repos_of_source ON repos (source_id);
+   -- No foreign key: a choice outlives the repository.
+   CREATE TABLE repo_choices (
+     repo_id TEXT PRIMARY KEY,
+     follow TEXT NOT NULL,
+     pinned INTEGER NOT NULL
+   ) STRICT;
+   CREATE TABLE items (
+     id TEXT PRIMARY KEY,
+     repo_id TEXT NOT NULL REFERENCES repos ON DELETE CASCADE,
+     ref TEXT NOT NULL,
+     state TEXT NOT NULL,
+     updated_at INTEGER NOT NULL,
+     closed_at INTEGER,
+     mine INTEGER NOT NULL,
+     data TEXT NOT NULL -- JSON, the rest
+   ) STRICT;
+   CREATE INDEX items_of_repo ON items (repo_id);
+   -- Here rather than in each statement that removes items: a cascade goes through it too.
+   CREATE TRIGGER item_removed AFTER DELETE ON items BEGIN
+     DELETE FROM marks WHERE item_id = OLD.id;
+     DELETE FROM repos WHERE id = OLD.repo_id AND listed = 0
+       AND NOT EXISTS (SELECT 1 FROM items WHERE repo_id = OLD.repo_id);
+   END;`,
 ];
 
 // Node does not wait at all by default: any write of another process (a backup,
@@ -116,7 +180,8 @@ function isAccessError(error: unknown): error is Error {
   return kind === 8 || kind === 14;
 }
 
-function accessError(path: string, cause: Error): DataDirError {
+/** For a file of the data directory that cannot be read or written. */
+export function accessError(path: string, cause: Error): DataDirError {
   const dir = dirname(path);
   if (!existsSync(dir)) {
     return new DataDirError(`The data directory ${dir} does not exist: create it`, { cause });
