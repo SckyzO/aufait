@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, onTestFinished, test } from 'vitest';
 import { type Db, openDatabase } from '../../src/server/db/database.ts';
-import { type NewSource, OwnerTakenError } from '../../src/server/db/sources.ts';
+import { type NewSource, OwnerTakenError, tokenContext } from '../../src/server/db/sources.ts';
 import { createStores, type Stores } from '../../src/server/db/stores.ts';
+import { createLogger } from '../../src/server/log.ts';
+import { createVault, VaultError } from '../../src/server/secrets.ts';
 
 const NOW = Date.UTC(2026, 0, 15, 12);
 
@@ -174,6 +176,19 @@ describe('tokens', () => {
     expect(tokens()).toEqual(['next', null, null]);
   });
 
+  test('those of another source do not move', () => {
+    const { id } = stores.sources.add(source());
+    const other = stores.sources.add(source());
+    expect(text(other.token)).toBe('token of 2');
+    stores.sources.setNextToken(other.id, bytes('next of 2'));
+    stores.sources.setNextToken(id, bytes('next of 1'));
+    stores.sources.promoteNextToken(id);
+    expect(stores.sources.all().map((s) => [text(s.token), text(s.nextToken)])).toEqual([
+      ['next of 1', null],
+      ['token of 2', 'next of 2'],
+    ]);
+  });
+
   test('without a next one, the first stays', () => {
     const { id } = stores.sources.add(source());
     stores.sources.promoteNextToken(id);
@@ -198,6 +213,42 @@ describe('tokens', () => {
     stores.sources.saveRun(id, { nextMissing: 3 });
     stores.sources.setToken(id, bytes('new'));
     expect(tokens()).toEqual(['new', null, null]);
+  });
+});
+
+describe('tokens in a real vault', () => {
+  // With a secret, the vault neither reads nor writes any file.
+  const vault = createVault(
+    'a made-up secret of forty characters, ok',
+    '/none',
+    createLogger('error')
+  );
+  const baseUrl = 'https://forge.example';
+  const add = () =>
+    stores.sources.add(
+      source({ baseUrl, sealToken: (id) => vault.seal('first', tokenContext({ id, baseUrl })) })
+    );
+  const open = () => vault.open(only().token, tokenContext(only()));
+
+  test('open for the source as the database gives it back', () => {
+    add();
+    expect(tokenContext(only())).toBe('source:1:https://forge.example:token');
+    expect(open()).toBe('first');
+  });
+
+  // Whoever can write to the file, without the key, would otherwise have it sent to them.
+  test('no longer open once the address was changed in the file', () => {
+    add();
+    db.exec("UPDATE sources SET base_url = 'https://evil.example'");
+    expect(only().baseUrl).toBe('https://evil.example');
+    expect(open).toThrow(VaultError);
+  });
+
+  test('still open once the next one took the place of the first', () => {
+    const added = add();
+    stores.sources.setNextToken(added.id, vault.seal('next', tokenContext(added)));
+    stores.sources.promoteNextToken(added.id);
+    expect(open()).toBe('next');
   });
 });
 

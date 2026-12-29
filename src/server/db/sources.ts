@@ -40,6 +40,13 @@ export type NewSource = Forge &
     sealToken: (id: string) => Uint8Array;
   };
 
+/**
+ * What a token is sealed for. With the address: changed in the file, it would have the token sent
+ * to another server. The next token takes this same context: `promoteNextToken` copies its bytes.
+ */
+export const tokenContext = ({ id, baseUrl }: Pick<Source, 'id' | 'baseUrl'>): string =>
+  `source:${id}:${baseUrl}:token`;
+
 /** Another source already reads this owner: its repositories would be counted twice. */
 export class OwnerTakenError extends Error {
   override name = 'OwnerTakenError';

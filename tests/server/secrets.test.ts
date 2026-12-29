@@ -41,6 +41,14 @@ const vault = (secret: string | null = SECRET) =>
   );
 
 const events = () => written.map((line) => JSON.parse(line));
+/** All that it says: one more field could be the key. */
+const warning = (event: string) => ({
+  time: expect.any(String),
+  level: 'warn',
+  event,
+  path: keyFile,
+  advice: expect.stringContaining('APP_SECRET'),
+});
 
 function failure(run: () => unknown): Error {
   try {
@@ -55,6 +63,12 @@ describe('sealing', () => {
   test('opens what it sealed, after a restart too', () => {
     const sealed = vault().seal(TOKEN, CONTEXT);
     expect(vault().open(sealed, CONTEXT)).toBe(TOKEN);
+  });
+
+  // Made with WebCrypto. If it no longer opens, neither does any token already stored.
+  test('opens a token sealed outside this code, from the same secret', () => {
+    const sealed = 'AAECAwQFBgcICQoL9K4l8QeSMyV//1qz/6Xnjn0NpXMPVT9OGoVbvzkEw6vgjgF+fx438g==';
+    expect(vault().open(Buffer.from(sealed, 'base64'), CONTEXT)).toBe(TOKEN);
   });
 
   test('keeps any text as it is', () => {
@@ -102,6 +116,8 @@ describe('sealing', () => {
     const other = 'another made-up secret, just as long as it';
     const error = failure(() => vault(other).open(sealed, CONTEXT));
     expect(error).toBeInstanceOf(VaultError);
+    // Word for word: the derived key must not show either, and no test knows it.
+    expect(error.message).toBe('source:3:token was sealed with another key, or changed since');
     const told = `${error.message} ${error.stack} ${String(error.cause)}`;
     for (const hidden of [TOKEN, SECRET, other]) expect(told).not.toContain(hidden);
   });
@@ -112,8 +128,7 @@ describe('without a secret', () => {
     vault(null);
     expect(statSync(keyFile).mode & 0o777).toBe(0o600);
     expect(readFileSync(keyFile)).toHaveLength(32);
-    expect(events()).toMatchObject([{ level: 'warn', event: 'key_in_data_dir', path: keyFile }]);
-    expect(written.join()).toContain('APP_SECRET');
+    expect(events()).toEqual([warning('key_in_data_dir')]);
   });
 
   test('reads the same key at the next start', () => {
@@ -133,7 +148,8 @@ describe('without a secret', () => {
     writeFileSync(keyFile, Buffer.alloc(size, 7));
     const error = failure(() => vault(null));
     expect(error).toBeInstanceOf(DataDirError);
-    expect(error.message).toContain(keyFile);
+    // Nothing of what it holds: a key with a line break after it is still the key.
+    expect(error.message.split('. ')[0]).toBe(`${keyFile} holds ${size} bytes instead of 32`);
     expect(error.message).toMatch(/restore it.*or delete it/i);
     expect(readFileSync(keyFile)).toEqual(Buffer.alloc(size, 7));
   });
@@ -166,6 +182,6 @@ describe('with a secret', () => {
     written = [];
     expect(() => vault().open(sealed, CONTEXT)).toThrow(VaultError);
     expect(readFileSync(keyFile)).toEqual(key);
-    expect(events()).toMatchObject([{ level: 'warn', event: 'key_file_ignored', path: keyFile }]);
+    expect(events()).toEqual([warning('key_file_ignored')]);
   });
 });

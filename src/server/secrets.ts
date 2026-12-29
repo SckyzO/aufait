@@ -11,8 +11,9 @@ const NONCE_BYTES = 12;
 const TAG_BYTES = 16;
 
 /**
- * `context` says what a text is for (`source:3:token`). It is not hidden, but a text only opens in
- * the context it was sealed in: one copied to another row of the database is refused.
+ * `context` says what a text is for (see `tokenContext`: `source:3:https://forge.example:token`).
+ * It is not hidden, but a text only opens in the context it was sealed in: one copied to another
+ * row of the database is refused.
  */
 export type Vault = {
   /** The nonce, the encrypted text, then the tag. */
