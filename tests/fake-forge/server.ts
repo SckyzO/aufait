@@ -316,6 +316,7 @@ function search(reader: Reader, query: URLSearchParams, incomplete: boolean): Pa
     number: item.number,
     title: item.title,
     updated_at: iso(item.updatedAt),
+    repository_url: `http://fake.example/api/v3/repos/${repoOf(reader, item)?.owner}/${repoOf(reader, item)?.name}`,
   }));
   return { body: { total_count: found.length, incomplete_results: incomplete, items }, next };
 }

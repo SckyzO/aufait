@@ -47,11 +47,14 @@ Usage: ./devctl <command> [args...]
   e2e [args]       Build that image and try it in a browser; takes what
                    'playwright test' takes
   test [args]      Run the tests; takes what 'vitest run' takes
+  verify [--details] [--instance-network] [source]
+                   Compare the figures of a running instance with GitHub. Reads the
+                   token from the file that AUFAIT_VERIFY_TOKEN_FILE names
   run <cmd>        Run any command in the container
   shell            Open a shell in the container
   help             Show this help
 
-Only build, install, image and dev reach the network.
+Only build, install, image, dev and verify reach the network.
 USAGE
 }
 
@@ -82,6 +85,10 @@ in_container() {
     # must not be able to change them.
     --mount "type=bind,source=${PWD}/devctl,target=/workspace/devctl,readonly"
   )
+  # 'verify' runs these beside the token, and inside the instance.
+  if [ -d verify ]; then
+    options+=(--mount "type=bind,source=${PWD}/verify,target=/workspace/verify,readonly")
+  fi
   # In a linked worktree, .git is a file: it mounts the same way.
   if [ -e .git ]; then
     options+=(--mount "type=bind,source=${PWD}/.git,target=/workspace/.git,readonly")
@@ -222,6 +229,46 @@ e2e() {
   rm -r "$results"
 }
 
+# The instance may be on another machine, the token never leaves this one: two containers, and
+# only the command that reads the instance is sent to the Docker of that machine.
+verify() {
+  local container="${AUFAIT_CONTAINER:-aufait}" token="${AUFAIT_VERIFY_TOKEN_FILE:-}"
+  local network=bridge arg args=()
+  for arg in "$@"; do
+    case "$arg" in
+      --instance-network) network="container:${container}" ;;
+      *) args+=("$arg") ;;
+    esac
+  done
+  # Neither message repeats the value: a token given in place of its file must not be shown.
+  if [[ "$token" != /* ]] || [ ! -f "$token" ]; then
+    echo "devctl: set AUFAIT_VERIFY_TOKEN_FILE to the full path of the file that holds the token" >&2
+    exit 2
+  fi
+  if [ "$network" != bridge ] && [ -n "${AUFAIT_DOCKER_HOST:-}" ]; then
+    echo "devctl: --instance-network cannot go with AUFAIT_DOCKER_HOST: the token stays here" >&2
+    exit 2
+  fi
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || build_image
+
+  local colour=0
+  [ -t 1 ] && colour=1
+  local there=()
+  [ -z "${AUFAIT_DOCKER_HOST:-}" ] || there=(env "DOCKER_HOST=${AUFAIT_DOCKER_HOST}")
+
+  # From /app/src, where the imports of the script are found.
+  ${there[@]+"${there[@]}"} docker exec --interactive --env VERIFY_READ=1 --workdir /app/src \
+    "$container" node --input-type=module-typescript <verify/read.ts |
+    docker run --rm --init --interactive --network "$network" \
+      --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m \
+      --user "${HOST_UID}:${HOST_GID}" \
+      --mount "type=bind,source=${PWD}/verify,target=/verify,readonly" \
+      --mount "type=bind,source=${token},target=/run/verify-token,readonly" \
+      --env VERIFY_TOKEN_FILE=/run/verify-token --env "VERIFY_COLOUR=${colour}" \
+      --env "VERIFY_FORGE=${AUFAIT_VERIFY_FORGE:-}" \
+      "$IMAGE" node /verify/main.ts ${args[@]+"${args[@]}"}
+}
+
 command="${1:-help}"
 [ $# -eq 0 ] || shift
 
@@ -233,6 +280,7 @@ case "$command" in
   test) in_container none pnpm test "$@" ;;
   image) docker build -t "${PROJECT}:local" . ;;
   e2e) e2e "$@" ;;
+  verify) verify "$@" ;;
   run)
     if [ $# -eq 0 ]; then
       echo "devctl: 'run' needs a command" >&2

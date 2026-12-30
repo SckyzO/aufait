@@ -10,9 +10,8 @@ The name is French: _être au fait_ means knowing where things stand.
 
 ## Where it stands
 
-**aufait does not read any forge yet.** Connecting GitHub and Forgejo is the next version. Until
-then, a real instance starts, asks for a password, keeps its settings, and says that it has no
-source. The demonstration shows the rest, on made-up repositories.
+**aufait reads GitHub. It does not read Forgejo yet.** It only ever reads: it never writes to a
+forge.
 
 What works today:
 
@@ -20,11 +19,16 @@ What works today:
   tickets, the flow of each week, a map of the repositories and the age of the backlog. Failing CI
   opens the repositories it counts. The other five boxes open their tickets or pull requests;
 - the inbox: four lists, with snooze, "mark as seen" and undo;
-- settings, themes, French and English, on a desktop or a phone;
+- sources: add one, replace its token, pause it or remove it. The token is stored encrypted;
+- the repositories to follow, for each owner and one by one;
+- alerts: how late a source may be, and a heartbeat address for an outside service;
+- metrics for Prometheus, on a port of their own;
+- French and English, themes, on a desktop or a phone;
 - sign-in with a password, or through an authenticating reverse proxy.
 
-What does not exist yet: reading GitHub or Forgejo, adding a source, choosing the repositories to
-follow, alerts, and a published image. aufait will only ever read from the forges, never write.
+What does not exist yet: reading Forgejo, the pages for the repositories, the backlog and the bots,
+spaces, search, a settings section for the rules and for the data, and a published image: you build
+it yourself.
 
 ## Try it
 
@@ -40,19 +44,93 @@ keeps a local copy of the settings for the next page load if storage is availabl
 
 ## Run it
 
+Docker with Compose, git, bash and openssl are enough. From a copy of this repository, create the key that
+encrypts the tokens, once, then start:
+
 ```bash
-./devctl image
-docker run -d --name aufait --restart unless-stopped \
-  --read-only --cap-drop ALL --security-opt no-new-privileges \
-  -v aufait-data:/data -p 127.0.0.1:8080:8080 aufait:local
-docker logs aufait
+mkdir -p ~/.config/aufait
+openssl rand -base64 32 > ~/.config/aufait/app_secret
+chmod 400 ~/.config/aufait/app_secret
+sudo chown 1000 ~/.config/aufait/app_secret   # unless your user already has this number: id -u
+docker compose up -d --build
+docker compose logs
 ```
+
+Create the key **before** the first start: without the file, Docker makes a folder of that name, and
+aufait cannot start. To keep it elsewhere, set `AUFAIT_SECRET_FILE` to its path, outside this
+folder. `AUFAIT_PORT` publishes another port than 8080.
 
 The log gives a setup code. The first page asks for it, along with the password to use from then on,
 of 12 characters or more. The code changes at each start, until there is a password.
 
+[compose.yaml](compose.yaml) runs aufait without root, on a read-only file system, without any
+capability, with its data in the volume `aufait-data`, and publishes it on this machine only.
+
+To update: get the new version, then `docker compose up -d --build`. If you ran aufait with
+`docker run` before, remove that container first (`docker rm -f aufait`): the volume stays.
+
 With a folder of the host instead of a volume, give it to the user of the container first:
 `chown -R 1000:1000 <folder>`.
+
+## Add a source
+
+A source is a token and the owners it reads: your account, or an organization. In the settings,
+under **Sources**, choose **Add a source**. The page links to the form of GitHub that creates the
+token, filled in, and tests the token before saving it.
+
+Create a **fine-grained** token, for the repositories you want to see, with these four repository
+permissions, all read-only:
+
+- Issues
+- Pull requests
+- Actions
+- Commit statuses
+
+`Contents` is not asked for, on purpose. It would let whoever holds the token read your code, and
+aufait has no use for it: it shows tickets, pull requests and whether their checks pass.
+
+- For an organization, an administrator may have to approve the token. It reads nothing until then:
+  save the source anyway, it starts once the token is approved.
+- GitHub does not say what a fine-grained token may do, so aufait cannot check these permissions:
+  look at them on GitHub.
+- A token expires. aufait warns before it does, and asks for the next one.
+
+The first collection reads 27 weeks of history: it can take hours on many large repositories.
+
+## Alerts
+
+aufait cannot tell you that it has stopped. Give it, under **Alerts**, the address of a service that
+expects a regular call (Healthchecks, Uptime Kuma): it calls it every five minutes while no source is
+late, and that service warns you when the calls stop.
+
+**Set up the warning once the first collection is over.** A new instance calls the address while it
+has no source, then stops until its first collection has succeeded, which can take hours.
+
+## Check the figures
+
+`./devctl verify` compares a running instance with what the searches of GitHub find: open issues and
+pull requests for each owner, reviews asked of you, and what involves you. It needs the token in a
+file, on the machine where you run it:
+
+```bash
+export AUFAIT_VERIFY_TOKEN_FILE=/path/to/token
+./devctl verify              # numbers only: safe to paste anywhere
+./devctl verify --details    # also the owners and the items that differ, private ones included
+./devctl verify "My source"  # when there are several sources
+```
+
+It exits with 0 if every line agrees, 1 if some differ, 2 if it could not compare. An item changed
+while you measure, or since the last collection, can show as a difference. "Not followed" counts what
+GitHub finds in repositories you hid or did not choose to follow.
+
+| Variable              | What it does                                                                                          |
+| --------------------- | ----------------------------------------------------------------------------------------------------- |
+| `AUFAIT_CONTAINER`    | The container of the instance, `aufait` by default                                                    |
+| `AUFAIT_VERIFY_FORGE` | The address of your forge when it is not github.com. The token goes to no other                       |
+| `AUFAIT_DOCKER_HOST`  | The Docker that runs it, when it is another machine: `ssh://machine`. The token stays on this machine |
+
+`--instance-network` searches from the network of the instance, for a forge that only it can reach.
+It does not go with `AUFAIT_DOCKER_HOST`.
 
 ## Variables
 
@@ -64,6 +142,7 @@ a message that says what to change.
 | `PORT`              | `8080`  | The port inside the container                                                                                                                                                             |
 | `METRICS_PORT`      |         | A second port that serves `/metrics` to Prometheus: for each source, its last success, its unreadable repositories and the expiry of its token. It asks for no sign-in: do not publish it |
 | `DATA_DIR`          | `/data` | Where the database is                                                                                                                                                                     |
+| `APP_SECRET_FILE`   |         | A file of at least 32 random characters that encrypts the tokens. `APP_SECRET` gives them as a value. Without either, a key is created in `/data`                                         |
 | `LOG_LEVEL`         | `info`  | `debug`, `info`, `warn` or `error`. The setup code is written at every level                                                                                                              |
 | `DEMO`              | `off`   | `1`: made-up data, no password, in-memory database. `empty`: a day with no tasks. `late`: a source that stopped answering. Refused along with the `AUTH_PROXY_` variables                 |
 | `AUTH_PROXY_HEADER` |         | The header in which a proxy names the user, `Remote-User` for example. Replaces the password. Needs `AUTH_PROXY_FROM`                                                                     |
@@ -81,9 +160,9 @@ this has no effect on the page.
 Two rules hold in both modes:
 
 - **Do not publish the port of the container.** Put the proxy and aufait on the same Docker network,
-  without `-p`. A connection to a published port can reach aufait with the address of the Docker
-  gateway instead of its own. If that address is among those you declare, anyone who can reach the
-  port passes for the proxy.
+  without `-p`, or without `ports` in `compose.yaml`. A connection to a published port can reach
+  aufait with the address of the Docker gateway instead of its own. If that address is among those
+  you declare, anyone who can reach the port passes for the proxy.
 - **Declare the address of the proxy alone**, never the whole network. Whoever has a declared address
   is believed. Give the proxy a fixed address for this (`docker run --ip`, or `ipv4_address` in a
   compose file).
@@ -147,14 +226,20 @@ never bans the proxy**: set `TRUSTED_PROXIES` first, and add the address of the 
 Everything is in one SQLite database, `aufait.db`, in `/data`. Stop the container before copying it:
 while it runs, part of the data can be in a second file.
 
+The tokens in it are encrypted. With `compose.yaml`, their key is your `app_secret` file, which is
+not in `/data`: back it up too, apart from the data. Without `APP_SECRET`, the key is `aufait.key`,
+in `/data`: **whoever copies `/data` then has your tokens.** Do not mount `aufait.key` on its own:
+when the file does not exist, Docker makes a folder of that name. A backup restored without its key
+keeps everything but the tokens: paste them again.
+
 ```bash
 docker stop aufait
 docker run --rm -v aufait-data:/data:ro aufait:local tar -C /data -cf - . > aufait-backup.tar
 docker start aufait
 ```
 
-The backup holds the hash of the password: keep it as you would the instance itself. To restore it,
-into a new volume:
+The backup holds the hash of the password, and maybe the key of the tokens: keep it as you would
+the instance itself. To restore it, into a new volume:
 
 ```bash
 docker run --rm -i -v aufait-restored:/data aufait:local tar -C /data -xf - < aufait-backup.tar

@@ -1,0 +1,45 @@
+# aufait, for real use. Create the key that encrypts the tokens once, before the first start:
+#
+#   mkdir -p ~/.config/aufait && openssl rand -base64 32 > ~/.config/aufait/app_secret
+#   chmod 400 ~/.config/aufait/app_secret && sudo chown 1000 ~/.config/aufait/app_secret
+#
+# Then: docker compose up -d --build, and docker compose logs for the setup code.
+services:
+  aufait:
+    image: aufait:local
+    build: .
+    container_name: aufait
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges
+    ports:
+      # This machine only. Behind a reverse proxy, remove the port and share a network with it.
+      - '127.0.0.1:${AUFAIT_PORT:-8080}:8080'
+    volumes:
+      - data:/data
+    secrets:
+      - app_secret
+    environment:
+      APP_SECRET_FILE: /run/secrets/app_secret
+      # Behind a reverse proxy, its address, so that each client is told apart:
+      # TRUSTED_PROXIES: 172.30.0.2
+      # A second port for Prometheus. It asks for no sign-in: never publish it.
+      # METRICS_PORT: 9464
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+
+volumes:
+  data:
+    # Without the name of the folder before it: the same volume wherever this file is.
+    name: aufait-data
+
+secrets:
+  app_secret:
+    # The user of the container (1000) has to be able to read it: Compose cannot change its owner.
+    # Outside this folder: what is run from it must not be able to read the key, or to commit it.
+    file: ${AUFAIT_SECRET_FILE:-${HOME}/.config/aufait/app_secret}
