@@ -3,15 +3,27 @@ import { FolderGit2 } from 'lucide-react';
 import type { RepoRow, RepoState } from '../../shared/api.ts';
 import { useI18n } from '../i18n/index.ts';
 import { Count, type OpenSubset } from './count.tsx';
-import { repoDetail } from './figures.ts';
+import { repoDetail, stateOf } from './figures.ts';
 
-export const STATE_INTENT = {
+const STATE_INTENT = {
   todo: 'info',
   ci_failed: 'danger',
   watch: 'warning',
-  open: 'neutral',
-  calm: 'neutral',
-} as const satisfies Record<RepoState, string>;
+  open: 'success',
+  calm: 'success',
+  unknown: 'warning',
+} as const satisfies Record<RepoState | 'unknown', string>;
+
+export function StateBadge({ repo, size }: { repo: RepoRow; size?: 'sm' }) {
+  const { t } = useI18n();
+  // Not the state as it is: an unreadable repository must not pass for one that is fine.
+  const state = stateOf(repo);
+  return (
+    <Badge {...(size && { size })} intent={STATE_INTENT[state]}>
+      {t(`state.${state}`)}
+    </Badge>
+  );
+}
 
 /** Each row opens the tickets of its repository, or the forge when there is no `onOpen`. */
 export function RepoList({ repos, onOpen }: { repos: RepoRow[]; onOpen?: OpenSubset }) {
@@ -36,11 +48,7 @@ export function RepoList({ repos, onOpen }: { repos: RepoRow[]; onOpen?: OpenSub
             )
           }
           details={[repoDetail(repo, i18n)]}
-          badge={
-            <Badge size="sm" intent={STATE_INTENT[repo.state]}>
-              {t(`state.${repo.state}`)}
-            </Badge>
-          }
+          badge={<StateBadge repo={repo} size="sm" />}
           {...(onOpen ? { onClick: () => onOpen(`repo:${repo.id}`) } : { href: repo.url })}
         />
       ))}

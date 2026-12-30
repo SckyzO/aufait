@@ -23,9 +23,9 @@ const LOOKS: Record<RepoState | 'unknown', Omit<NodeGridState, 'id' | 'label'>> 
   todo: { intent: 'info', shape: 'circle' },
   ci_failed: { intent: 'danger', shape: 'square' },
   watch: { intent: 'warning', shape: 'diamond' },
-  open: { intent: 'neutral', shape: 'circle' },
-  calm: { intent: 'neutral', shape: 'circle', fill: 'hollow' },
-  unknown: { intent: 'warning', shape: 'circle', fill: 'hollow' },
+  open: { intent: 'success', shape: 'circle' },
+  calm: { intent: 'success', shape: 'circle', fill: 'hollow' },
+  unknown: { intent: 'warning', shape: 'diamond', fill: 'hollow' },
 };
 const STATES = Object.keys(LOOKS) as (keyof typeof LOOKS)[];
 

@@ -1,11 +1,4 @@
-import {
-  AlertBanner,
-  Badge,
-  Drawer,
-  EmptyState,
-  ErrorState,
-  LoadingState,
-} from '@sckyzo/cosmos-react';
+import { AlertBanner, Drawer, EmptyState, ErrorState, LoadingState } from '@sckyzo/cosmos-react';
 import { ExternalLink, FolderGit2, Inbox } from 'lucide-react';
 import { useId, useState } from 'react';
 import type { Overview, Subset, SubsetKey } from '../../shared/api.ts';
@@ -13,10 +6,10 @@ import { useSubset } from '../api.ts';
 import { errorText } from '../error-text.ts';
 import type { Filter } from '../filter.ts';
 import { type I18n, useI18n } from '../i18n/index.ts';
-import { repoDetail, stateOf } from './figures.ts';
+import { repoDetail } from './figures.ts';
 import { weekStart } from './flow-chart.tsx';
 import { ItemList } from './item-list.tsx';
-import { RepoList, STATE_INTENT } from './repo-list.tsx';
+import { RepoList, StateBadge } from './repo-list.tsx';
 
 type SubsetDrawerProps = {
   /** Null when closed. */
@@ -105,7 +98,7 @@ function Content({ subset, query, overview }: ContentProps) {
     <>
       {repo && (
         <div className="flex flex-wrap items-center gap-3 px-6 pb-4 text-sm">
-          <Badge intent={STATE_INTENT[repo.state]}>{t(`state.${stateOf(repo)}`)}</Badge>
+          <StateBadge repo={repo} />
           <span>{repoDetail(repo, i18n)}</span>
           <a
             href={repo.url}

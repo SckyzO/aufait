@@ -8,8 +8,9 @@ import { buildView } from '../../src/rules/view.ts';
 import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
 import { createClient } from '../../src/web/api.ts';
 import { App } from '../../src/web/app.tsx';
-import { createI18n } from '../../src/web/i18n/index.ts';
+import { createI18n, I18nContext } from '../../src/web/i18n/index.ts';
 import { repoText } from '../../src/web/parts/figures.ts';
+import { RepoList } from '../../src/web/parts/repo-list.tsx';
 import { NOW, OPT } from '../rules/build.ts';
 
 function view(variant: Parameters<typeof createDemo>[1]) {
@@ -208,3 +209,29 @@ test('the badge and oldest date follow the inbox even when its overview arrives 
   expect(sidebar.replace(/<[^>]+>/g, '')).toContain('Inbox1 Needs you');
   expect(html.includes(`oldest: ${createI18n('en').ago(newest.since, NOW)}`)).toBe(true);
 });
+
+test('the map draws in green the repositories that are fine, full or in outline', () => {
+  const html = screen('/', view('normal'));
+  // cosmos draws each entry of the legend as a mark, then its label.
+  const mark = (label: string) =>
+    new RegExp(`<span aria-hidden="true" class="([^"]*)"></span><bdi>${label} `).exec(html)?.[1];
+  expect(mark('Open, not urgent')).toContain('rounded-full bg-green-600');
+  expect(mark('Nothing open')).toContain('rounded-full border-2 border-green-600');
+  // Not by colour alone: unknown is an outline too, but not a round one.
+  expect(mark('Unknown')).toContain('rotate-45 rounded-xs border-2 border-amber-600');
+});
+
+test.each([
+  ['open', true, 'Open, not urgent', 'bg-green-100'],
+  ['calm', true, 'Nothing open', 'bg-green-100'],
+  ['calm', false, 'Unknown', 'bg-amber-100'],
+] as const)(
+  'the badge of a %s repository, readable: %s, reads %s',
+  (state, readable, label, paint) => {
+    const repo = { ...view('normal').overview().repos[0]!, state, readable };
+    const list = h(RepoList, { repos: [repo] });
+    const html = renderToStaticMarkup(h(I18nContext.Provider, { value: createI18n('en') }, list));
+    const badge = new RegExp(`<span class="([^"]*)"><bdi>${label}</bdi></span>`).exec(html)?.[1];
+    expect(badge).toContain(paint);
+  }
+);
