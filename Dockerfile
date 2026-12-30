@@ -1,7 +1,7 @@
 # The image people run. ./devctl uses config/docker/Dockerfile.dev for everything else.
 
 # Pinned by digest: tags move. The same one as the development image.
-FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS build
+FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS build
 # pnpm itself comes from the version package.json pins.
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN npm install -g corepack@0.36.0 && corepack enable
@@ -15,7 +15,7 @@ RUN pnpm build
 FROM build AS dependencies
 RUN rm -rf node_modules && pnpm install --prod --frozen-lockfile
 
-FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
+FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 ENV NODE_ENV=production
 # A new volume takes the owner of the folder it covers.
 RUN install -d -o node -g node -m 700 /data
