@@ -3,7 +3,7 @@ import { type Page, expect, test as base } from '@playwright/test';
 /** Every test also checks that the console stays empty and that nothing leaves the instance. */
 export const test = base.extend<{ said: string[]; say: (fr: string, en: string) => string }>({
   said: [
-    async ({ page }, use) => {
+    async ({ page }, use, testInfo) => {
       const said: string[] = [];
       page.on('console', (message) => said.push(message.text()));
       page.on('pageerror', (error) => said.push(String(error)));
@@ -22,6 +22,11 @@ export const test = base.extend<{ said: string[]; say: (fr: string, en: string) 
         void dialog.dismiss();
       });
       await use(said);
+      // The page reads by itself: a test can end while an answer is being changed on its way. Its
+      // reading ends before the page closes, and still fails the test if it cannot be read. After a
+      // failure, what the test was holding back is never let go: there is nothing to wait for.
+      const behavior = testInfo.errors.length === 0 ? 'wait' : 'ignoreErrors';
+      await page.unrouteAll({ behavior });
       expect(said).toEqual([]);
     },
     { auto: true },

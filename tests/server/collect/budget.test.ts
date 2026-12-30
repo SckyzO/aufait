@@ -70,6 +70,13 @@ test('nothing spent has nothing to wait for', async () => {
   });
 });
 
+test('a call that turns out to be free is given back', async () => {
+  await spend('rest', 1000);
+  budget.giveBack('rest');
+  expect(budget.used().rest.used).toBe(999);
+  await budget.take('rest', 1);
+});
+
 test('twenty-five searches in ten seconds make the next one wait for its minute', async () => {
   await spend('search', 25, 10 * SECOND); // the first one 0.4 s after NOW
   let allowed = false;

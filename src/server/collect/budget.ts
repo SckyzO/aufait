@@ -80,6 +80,9 @@ function createBudget(now: () => number): AccountBudget {
       }
       spent[kind].push({ at: now(), cost });
     },
+    giveBack(kind) {
+      spent[kind].pop();
+    },
     report(kind, remaining, resetAt) {
       if (remaining <= ALLOWED[kind].spared) {
         closedUntil[kind] = Math.max(closedUntil[kind], resetAt);

@@ -12,7 +12,8 @@ import type {
 } from '../../shared/model.ts';
 import type { OwnerKind, TokenRights } from '../../shared/sources.ts';
 
-export type HttpResponse = { body: unknown; headers: Headers }; // the body is parsed JSON
+/** The body is parsed JSON, or undefined: nothing new since what `if-none-match` names. */
+export type HttpResponse = { body: unknown; headers: Headers };
 /** Reading only: there is no way to write to a forge. */
 export type Http = {
   get(url: string, headers: Record<string, string>): Promise<HttpResponse>;
@@ -35,8 +36,16 @@ export type ForgeRepo = {
   createdAt: number;
   canAdmin: boolean;
   canMerge: boolean;
-  branch: { name: string; head: string; ci: CiState } | null; // null: an empty repository
+  /** Null: an empty repository. A head that is null is refused with its state: ask `branchCi`. */
+  branch: { name: string; head: string | null; ci: CiState } | null;
   branchUnavailable?: true;
+};
+/** The head and the tags are only there for a branch whose own head is refused. */
+export type BranchCi = {
+  state: CiState;
+  at: number | null;
+  head?: string; // the commit it is about
+  tags?: string[]; // of the answers it comes from, to know for free that they have not changed
 };
 export type PullCheck = { ref: string; head: string; ci: CiState; conflict: boolean | null }; // null: not computed yet
 export type ForgeItem = {
@@ -73,7 +82,8 @@ export interface Connection {
   items(refs: string[]): Promise<Map<string, ForgeItem | null>>; // null: gone; absent: refused to the token
   everything(repo: ForgeRepo, closedSince: number): Promise<ForgeItem[]>;
   checks(refs: string[]): Promise<PullCheck[]>;
-  branchCi(repo: ForgeRepo): Promise<{ state: CiState; at: number | null }>;
+  /** `before`: what it gave the last time, or null to read all of it again. */
+  branchCi(repo: ForgeRepo, before: BranchCi | null): Promise<BranchCi>;
 }
 
 export type Connector = {

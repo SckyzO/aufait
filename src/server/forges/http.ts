@@ -9,6 +9,7 @@ export type CallKind = 'graphql' | 'rest' | 'search';
 /** What may be asked of a forge. `take` waits until the call is allowed. */
 export type Budget = {
   take(kind: CallKind, cost: number, signal?: AbortSignal): Promise<void>;
+  giveBack(kind: CallKind): void; // the last call, which the forge does not count
   report(kind: CallKind, remaining: number, resetAt: number): void;
 };
 
@@ -46,6 +47,7 @@ export function createHttp(deps: {
       const reset = resetAt(response.headers);
       if (remaining !== null && reset !== null) budget.report(kind, remaining, reset);
 
+      if (response.status === 304) budget.giveBack(kind);
       const location = response.headers.get('location');
       if (response.status < 300 || response.status > 399 || location === null) {
         return read(name, response);
@@ -88,6 +90,7 @@ export function createHttp(deps: {
     if (status === 429 || (status === 403 && isLimit(headers, text))) throw limited(name, headers);
     // The token is accepted, and does not go that far.
     if (status === 403 || status === 404) throw new ForgeError('no_access', null, answered);
+    if (status === 304) return { body: undefined, headers };
     if (status !== 200) throw new ForgeError('forge_error', null, answered);
     try {
       return { body: JSON.parse(text), headers };

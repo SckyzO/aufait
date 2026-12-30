@@ -1,16 +1,22 @@
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { ForgeError, type Connection } from '../../../src/server/forges/connector.ts';
+import {
+  ForgeError,
+  type Connection,
+  type ForgeRepo,
+} from '../../../src/server/forges/connector.ts';
 import { createHttp } from '../../../src/server/forges/http.ts';
 import { connectors } from '../../../src/server/forges/registry.ts';
 import { startFakeForge, type FakeForge } from '../../fake-forge/server.ts';
 import {
   comment,
+  commit,
   DAY,
   item,
   iso,
   NOW,
   repo,
   requested,
+  review,
   run,
   TOKEN,
   token,
@@ -27,11 +33,17 @@ let forge: FakeForge;
 let given: World;
 let connection: Connection;
 
-function connect(as = TOKEN): Connection {
-  const budget = { take: async () => {}, report: () => {} };
+/** `bare`: the end of the calls that are answered without a header. */
+function connect(as = TOKEN, bare?: string): Connection {
+  const budget = { take: async () => {}, giveBack: () => {}, report: () => {} };
   const { signal } = new AbortController();
   const http = createHttp({ fetch, budget, signal, now: () => NOW });
-  return github.connect({ baseUrl: forge.url, token: as }, http);
+  const get: typeof http.get = async (url, headers) => {
+    const response = await http.get(url, headers);
+    const isBare = bare !== undefined && new URL(url).pathname.endsWith(bare);
+    return isBare ? { ...response, headers: new Headers() } : response;
+  };
+  return github.connect({ baseUrl: forge.url, token: as }, { ...http, get });
 }
 const paths = () => forge.requests.map(({ path }) => path.replace('/api/v3', ''));
 const operations = (name: string) => forge.requests.filter((r) => r.operation === name).length;
@@ -156,6 +168,7 @@ describe('repos', () => {
     });
     given.repos[1] = repo(2, { branch: null });
     given.repos.push(repo(900, { private: false, permission: null }));
+    given.tokens[TOKEN] = token({ contents: true });
     const repos = await connection.repos();
     expect(repos).toHaveLength(205);
     expect(repos[0]).toEqual({
@@ -515,9 +528,10 @@ describe('checks', () => {
     expect(await problem(connection.checks(['PR_1_1']))).toBe('forge_error');
   });
   test('of a repository renamed since', async () => {
+    given.tokens[TOKEN] = token({ contents: true });
     change({ runs: [run('abc', 'cancelled')], formerNames: ['acme/old'] });
     const [target] = await connection.repos();
-    expect(await connection.branchCi({ ...target!, name: 'old' })).toEqual({
+    expect(await connection.branchCi({ ...target!, name: 'old' }, null)).toEqual({
       state: 'none',
       at: null,
     });
@@ -525,13 +539,22 @@ describe('checks', () => {
   });
 });
 
-describe('the default branch', () => {
+// Without the right to read the code, GraphQL refuses the branch and REST gives it: the same answers
+// are expected of both.
+describe.each([
+  ['read in GraphQL', true],
+  ['private, so read in REST', false],
+])('the default branch, %s', (_, contents) => {
   const HEAD = 'head-of-1';
+  beforeEach(() => {
+    given.tokens[TOKEN] = token({ contents });
+  });
   const branchCi = async (fields: object) => {
     given.repos = [repo(1, fields)];
     const [target] = await connection.repos();
     forge.requests.length = 0;
-    return connection.branchCi(target!);
+    const { state, at } = await connection.branchCi(target!, null);
+    return { state, at };
   };
 
   test('empty, or without any CI', async () => {
@@ -539,12 +562,12 @@ describe('the default branch', () => {
     expect(forge.requests).toHaveLength(0);
     expect(await branchCi({})).toEqual({ state: 'none', at: null });
   });
-  test('green, for one call', async () => {
+  test('green, for one call or two', async () => {
     expect(await branchCi({ runs: [run(HEAD, 'success')] })).toEqual({
       state: 'success',
       at: null,
     });
-    expect(forge.requests).toHaveLength(1);
+    expect(forge.requests).toHaveLength(contents ? 1 : 2);
   });
   test('the last result of each workflow: red stays red on an older commit', async () => {
     const runs = [
@@ -608,11 +631,85 @@ describe('the default branch', () => {
     const failing = { statuses: [{ sha: HEAD, state: 'failure' }] };
     expect(await branchCi(failing)).toEqual({ state: 'failure', at: null });
     expect(await branchCi({ ...failing, actions: 'refused' })).toMatchObject({ state: 'failure' });
+    const passing = { statuses: [{ sha: HEAD, state: 'success' }] };
+    expect(await branchCi(passing)).toEqual({ state: 'success', at: null });
+    expect(await branchCi({ ...passing, actions: 'refused' })).toMatchObject({ state: 'unknown' });
+  });
+});
+
+describe('the default branch of a private repository', () => {
+  const HEAD = 'head-of-1';
+  let target: ForgeRepo;
+  beforeEach(async () => {
+    given.repos = [repo(1, { branch: { name: 'release/1.0', head: HEAD } })];
+    given.repos[0]!.runs = [run(HEAD, 'success', { branch: 'release/1.0' })];
+    [target] = (await connection.repos()) as [ForgeRepo];
+    forge.requests.length = 0;
+  });
+  const answers = () => forge.requests.map(({ status }) => status);
+
+  test('has the name that the list gives, and says that its commit is not known', () => {
+    expect(target.branch).toEqual({ name: 'release/1.0', head: null, ci: 'unknown' });
+    expect(target.branchUnavailable).toBeUndefined();
+  });
+
+  test('its last commit is told with its state', async () => {
+    expect(await connection.branchCi(target, null)).toMatchObject({ state: 'success', head: HEAD });
+  });
+
+  test('what GitHub still refuses is unknown, and never none', async () => {
+    const project = given.repos[0]!;
+    project.commits = 'refused';
+    expect((await connection.branchCi(target, null)).state).toBe('unknown');
+    project.actions = 'refused';
+    expect((await connection.branchCi(target, null)).state).toBe('unknown');
+    project.commits = 'readable';
+    project.runs = [];
+    expect((await connection.branchCi(target, null)).state).toBe('unknown');
+    // A failure that is read is one, whatever the rest says.
+    Object.assign(project, { actions: 'readable', commits: 'refused' });
+    project.runs = [run(HEAD, 'failure', { branch: 'release/1.0' })];
+    expect((await connection.branchCi(target, null)).state).toBe('failure');
+  });
+
+  test('is read again for nothing as long as it has not changed', async () => {
+    const before = await connection.branchCi(target, null);
+    forge.requests.length = 0;
+    expect(await connection.branchCi(target, before)).toEqual(before);
+    expect(answers()).toEqual([304, 304]);
+  });
+
+  test.each(['/runs', '/status'])('is read whole without a tag for %s', async (end) => {
+    connection = connect(TOKEN, end);
+    const before = await connection.branchCi(target, null);
+    given.repos[0]!.statuses = [{ sha: HEAD, state: 'failure' }];
+    expect((await connection.branchCi(target, before)).state).toBe('failure');
+    given.repos[0]!.statuses = [];
+    given.repos[0]!.runs[0]!.conclusion = 'failure';
+    expect(await connection.branchCi(target, before)).toMatchObject({ at: NOW - DAY });
+  });
+
+  test('a status, a run or a push is a change', async () => {
+    const project = given.repos[0]!;
+    let before = await connection.branchCi(target, null);
+    const next = async () => (before = await connection.branchCi(target, before));
+    project.statuses = [{ sha: HEAD, state: 'pending' }];
+    expect(await next()).toMatchObject({ state: 'pending' });
+    project.statuses = [];
+    project.runs.push(run('old', 'failure', { branch: 'release/1.0', workflow: 2 }));
+    expect(await next()).toMatchObject({ state: 'failure', at: NOW - DAY });
+    forge.requests.length = 0;
+    expect(await next()).toMatchObject({ state: 'failure', at: NOW - DAY });
+    expect(answers()).toEqual([304]); // no status can make it any better
+    project.runs.pop();
+    project.branch!.head = 'next';
+    expect(await next()).toMatchObject({ state: 'success', head: 'next' });
   });
 });
 
 describe('what the token may not read', () => {
   beforeEach(() => {
+    given.tokens[TOKEN] = token({ contents: true });
     given.repos = [repo(1), repo(2)];
     given.items = [item(1, 1, 'pr'), item(1, 2, 'pr'), item(1, 3, 'issue')];
   });
@@ -669,6 +766,88 @@ describe('what the token may not read', () => {
       ['1', undefined],
       ['2', 'main'],
     ]);
+  });
+
+  test('the branch of a private repository: the item stays, and says that it is unknown', async () => {
+    given.tokens[TOKEN] = token();
+    given.repos.push(repo(3, { branch: null }));
+    given.items.push(item(3, 1, 'issue'));
+    const items = await connection.items([...REFS, 'I_3_1']);
+    expect([...items.keys()]).toEqual([...REFS, 'I_3_1']);
+    expect(items.get('I_1_3')?.repo).toMatchObject({ branch: null, branchUnavailable: true });
+    const empty = items.get('I_3_1')?.repo;
+    expect(empty?.branch).toBeNull();
+    expect(empty?.branchUnavailable).toBeUndefined();
+  });
+
+  test('the commits of a private pull request: all the rest of its discussion stays', async () => {
+    given.tokens[TOKEN] = token();
+    const at = NOW - 5 * DAY;
+    const events = Array.from({ length: 120 }, (_, i) =>
+      i % 2 ? comment(at + i * 1000, BOB) : commit(at + i * 1000, 'bob')
+    );
+    given.items[0]!.state = 'MERGED';
+    given.items[0]!.closedAt = NOW;
+    given.items[0]!.events = events;
+    const said = Array.from({ length: 60 }, () => 'message');
+    const kinds = (acts?: { kind: string }[]) => acts?.map(({ kind }) => kind);
+    const read = (await connection.items(REFS)).get('PR_1_1');
+    expect(operations('OlderEvents')).toBe(1);
+    expect(kinds(read?.acts)).toEqual(['open', ...said]);
+    const [target] = await connection.repos();
+    const all = await connection.everything(target!, NOW - DAY);
+    expect(all).toHaveLength(3);
+    expect(kinds(all.find(({ number }) => number === 1)?.acts)).toEqual(['open', ...said]);
+  });
+
+  describe('the commits of a private pull request that is open', () => {
+    const at = NOW - DAY;
+    const commits = () =>
+      paths().filter((path) => path.startsWith('/repos/acme/widget-1/pulls/1/commits'));
+    const said = (acts?: { by: { login: string }; kind: string }[]) =>
+      acts?.map(({ by, kind }) => `${by.login} ${kind}`);
+    beforeEach(() => {
+      given.tokens[TOKEN] = token();
+      Object.assign(given.items[0]!, { author: ANN, updatedAt: NOW });
+      given.items[0]!.events = [
+        commit(at, 'ann'),
+        review(at + 1000, BOB, 'CHANGES_REQUESTED'),
+        commit(at + 2000, 'bob'),
+        commit(at + 3000, null),
+      ];
+    });
+    const ALL = ['ann open', 'ann commit', 'bob review', 'bob commit', 'ann commit'];
+
+    test('are read apart, one of an unknown address being of who opened it', async () => {
+      const read = (await connection.items(REFS)).get('PR_1_1');
+      expect(said(read?.acts)).toEqual(ALL);
+      expect(read?.pr?.changesRequestedAt).toBe(at + 1000);
+      expect(commits()).toHaveLength(1);
+      const [target] = await connection.repos();
+      const all = await connection.everything(target!, NOW);
+      expect(said(all.find(({ number }) => number === 1)?.acts)).toEqual(ALL);
+    });
+
+    test('all their pages', async () => {
+      given.items[0]!.events = Array.from({ length: 120 }, (_, i) => commit(at + i * 1000, 'bob'));
+      expect((await connection.items(REFS)).get('PR_1_1')?.acts).toHaveLength(121);
+      expect(commits()).toHaveLength(2);
+    });
+
+    test('are not worth a call once it is closed, nor when there is none', async () => {
+      given.items[0]!.events = [review(at, BOB, 'APPROVED')];
+      await connection.items(REFS);
+      given.items[0]!.events = [commit(at, 'ann')];
+      given.items[0]!.state = 'CLOSED';
+      await connection.items(REFS);
+      expect(commits()).toEqual([]);
+    });
+
+    test('refused there too, they are the only thing missing', async () => {
+      given.repos[0]!.commits = 'refused';
+      const read = (await connection.items(REFS)).get('PR_1_1');
+      expect(said(read?.acts)).toEqual(['ann open', 'bob review']);
+    });
   });
 
   test('something in a repository that is read in full: the repository', async () => {

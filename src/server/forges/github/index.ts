@@ -2,6 +2,7 @@ import type { z } from 'zod';
 import type { CiState } from '../../../shared/model.ts';
 import {
   ForgeError,
+  type BranchCi,
   type Connection,
   type Connector,
   type ForgeItem,
@@ -49,9 +50,15 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
 
   // Calls
 
-  const get = (path: string, query: Record<string, string> = {}): Promise<HttpResponse> => {
+  /** `tag`: of an answer known already. What has not changed since has no body, and is free. */
+  const get = (
+    path: string,
+    query: Record<string, string> = {},
+    tag?: string
+  ): Promise<HttpResponse> => {
     const search = new URLSearchParams(query).toString();
-    return http.get(`${rest}${path}${search && `?${search}`}`, headers);
+    const asked = tag === undefined ? headers : { ...headers, 'if-none-match': tag };
+    return http.get(`${rest}${path}${search && `?${search}`}`, asked);
   };
 
   async function* pages<T>(path: string, query: Record<string, string>, answer: z.ZodType<T>) {
@@ -60,11 +67,6 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
       yield parse(answer, body, path.slice(path.lastIndexOf('/') + 1));
       if (!headers.get('link')?.includes('rel="next"')) return;
     }
-  }
-
-  async function firstPage<T>(path: string, query: Record<string, string>, answer: z.ZodType<T>) {
-    const { body } = await get(path, { ...query, per_page: '100' });
-    return parse(answer, body, path.slice(path.lastIndexOf('/') + 1));
   }
 
   /**
@@ -196,13 +198,15 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
     }
   }
 
-  /** The workflows of a branch whose last result is a failure, and whether any other succeeded. */
-  async function results(
-    path: string,
-    branch: string
-  ): Promise<{ red: ask.Run[]; green: boolean }> {
+  /**
+   * The workflows of a branch whose last result is a failure, and whether any other succeeded. Null
+   * when no run is newer than those of `tag`.
+   */
+  async function results(path: string, branch: string, tag?: string) {
     const asked = { branch, exclude_pull_requests: 'true' };
-    const recent = await firstPage(`${path}/actions/runs`, asked, ask.runsAnswer);
+    const first = await get(`${path}/actions/runs`, { ...asked, per_page: '100' }, tag);
+    if (first.body === undefined) return null;
+    const recent = parse(ask.runsAnswer, first.body, 'runs');
     const last = translate.lastResults(recent.workflow_runs.filter(ofBranch));
     const more = recent.total_count > recent.workflow_runs.length;
     if (more || [...last.values()].some(translate.failed)) {
@@ -226,10 +230,83 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
     }
     const red = [...last.values()].filter(translate.failed);
     const green = [...last.values()].some((run) => run.conclusion === 'success');
-    return { red, green };
+    return { red, green, recent: recent.workflow_runs, tag: first.headers.get('etag') };
+  }
+
+  const failedAt = (red: ask.Run[]) => Math.max(...red.map((run) => run.updated_at));
+
+  /**
+   * The branch of a private repository, whose commit is refused in GraphQL. Nothing tells that it has
+   * moved: it is asked for each time, for free as long as nothing has changed.
+   */
+  async function privateCi(
+    path: string,
+    branch: string,
+    before: BranchCi | null
+  ): Promise<BranchCi> {
+    const [runsTag, statusTag] = before?.tags ?? [];
+    let actions: Awaited<ReturnType<typeof results>> | 'refused';
+    try {
+      actions = await results(path, branch, runsTag);
+      // No status can make a failed workflow any better.
+      if (before && !actions && statusTag === undefined) return before;
+    } catch (error) {
+      if (!isRefusal(error)) throw error;
+      actions = 'refused';
+    }
+    // With one that is missing, the others cannot tell that nothing has changed.
+    const tags = (...found: (string | null)[]) =>
+      found.includes(null) ? [] : found.filter((tag) => tag !== null);
+    const failure = ({ red, tag }: { red: ask.Run[]; tag: string | null }): BranchCi => ({
+      state: 'failure',
+      at: failedAt(red),
+      tags: tags(tag),
+    });
+    if (actions && actions !== 'refused' && actions.red.length > 0) return failure(actions);
+
+    let read: HttpResponse;
+    try {
+      const status = `${path}/commits/${encodeURIComponent(branch)}/status`;
+      read = await get(status, {}, actions ? undefined : statusTag);
+    } catch (error) {
+      if (!isRefusal(error)) throw error;
+      return { state: 'unknown', at: null };
+    }
+    if (before && read.body === undefined) return before;
+    const { sha: head, ...status } = parse(ask.statusAnswer, read.body, 'status');
+    const statuses = translate.statusCi(status);
+    if (actions === 'refused') {
+      return { state: statuses === 'failure' ? 'failure' : 'unknown', at: null, head };
+    }
+    // Only the statuses have changed: the runs are needed too.
+    actions ??= await results(path, branch);
+    if (!actions) throw new ForgeError('forge_error', null, 'runs: no answer');
+    if (actions.red.length > 0) return failure(actions);
+    const own = actions.recent.filter((run) => run.head_sha === head);
+    const state = translate.ciWithoutCancelled(own, statuses);
+    return {
+      // The last commit may have started no workflow: the result of the one before still holds.
+      state: state === 'none' && actions.green ? 'success' : state,
+      at: null,
+      head,
+      tags: tags(actions.tag, read.headers.get('etag')),
+    };
   }
 
   // Items
+
+  /** Refused here too, they are only missing: the rest of the discussion still counts. */
+  async function commitsOf(path: string, number: number): Promise<ask.Event[]> {
+    const commits: ask.Event[] = [];
+    try {
+      for await (const page of pages(`${path}/pulls/${number}/commits`, {}, ask.commitsAnswer)) {
+        commits.push(...page.map(translate.toCommit));
+      }
+    } catch (error) {
+      if (!isRefusal(error)) throw error;
+    }
+    return commits;
+  }
 
   async function toItem(
     node: ask.ItemNode,
@@ -253,9 +330,15 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
     let ci: CiState = 'none';
     if (node.__typename === 'PullRequest') {
       ci = translate.rollupCi(node.statusCheckRollup);
-      // Nothing is read from the CI of what is closed: it is not worth a call.
-      if (!node.closed)
-        ci = await settle(repoPath(repo.owner.login, repo.name), node.headRefOid, ci);
+      // Neither the CI nor the commits of what is closed tell anything that is worth a call.
+      if (!node.closed) {
+        const path = repoPath(repo.owner.login, repo.name);
+        ci = await settle(path, node.headRefOid, ci);
+        // GraphQL refuses the commits of a private repository. Mine may answer a review.
+        if (timelineItems.nodes.some((event) => event.__typename === ask.refused.value)) {
+          timelineItems.nodes.push(...(await commitsOf(path, node.number)));
+        }
+      }
     }
     return translate.toItem(node, { repo, me, teamReviews: teams, ci });
   }
@@ -321,7 +404,7 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
         ids.forEach((id, index) => {
           const node = data.nodes[index];
           // Deleted since the list was read, which the next one tells, or refused.
-          const repo = translate.fromRest(byNode.get(id)!, node ? translate.toBranch(node) : null);
+          const repo = translate.fromRest(byNode.get(id)!, node);
           if (!node) repo.branchUnavailable = true;
           repos.push(repo);
         });
@@ -419,22 +502,23 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
       return checks;
     },
 
-    async branchCi({ owner, name, branch }) {
+    async branchCi({ owner, name, branch }, before) {
       if (branch === null) return { state: 'none', at: null };
       const path = repoPath(owner.login, name);
-      let actions: Awaited<ReturnType<typeof results>> = { red: [], green: false };
+      if (branch.head === null) return privateCi(path, branch.name, before);
+      let actions: Awaited<ReturnType<typeof results>> = null;
       try {
         actions = await results(path, branch.name);
       } catch (error) {
         if (!isRefusal(error)) throw error;
         if (branch.ci !== 'failure') return { state: 'unknown', at: null };
       }
-      if (actions.red.length > 0) {
-        return { state: 'failure', at: Math.max(...actions.red.map((run) => run.updated_at)) };
+      if (actions && actions.red.length > 0) {
+        return { state: 'failure', at: failedAt(actions.red) };
       }
       // The last commit may have started no workflow: the result of the one before still holds.
       const state = await settle(path, branch.head, branch.ci);
-      return { state: state === 'none' && actions.green ? 'success' : state, at: null };
+      return { state: state === 'none' && actions?.green ? 'success' : state, at: null };
     },
   };
 }
@@ -455,16 +539,24 @@ function isGone({ type, path }: GraphqlError): boolean {
 
 /**
  * Which node a refusal takes away, or null when the rest of it still says enough. A reviewer that is
- * null is a team the token cannot see. A CI that is null would be no CI at all: it is marked.
+ * null is a team the token cannot see. A CI or a branch that is null would be none at all: they are
+ * marked, like the commits of a private pull request among its events.
  */
 function refusedNode(name: string, data: unknown, path: unknown[]): number | null {
   if (path.at(-1) === 'requestedReviewer') return null;
-  const ci = path.indexOf('statusCheckRollup');
-  if (ci >= 0) {
+  const mark = (end: number, value: unknown) => {
     let parent = data as Record<PropertyKey, unknown> | null | undefined;
-    for (const key of path.slice(0, ci)) parent = parent?.[key as string] as typeof parent;
-    if (parent) parent.statusCheckRollup = { state: 'FORBIDDEN' };
+    for (const key of path.slice(0, end)) parent = parent?.[key as string] as typeof parent;
+    if (parent) parent[path[end] as string] = value;
     return null;
+  };
+  const ci = path.indexOf('statusCheckRollup');
+  if (ci >= 0) return mark(ci, { state: ask.refused.value });
+  const branch = path.indexOf('defaultBranchRef');
+  if (branch >= 0) return mark(branch, ask.refused.value);
+  const events = path.indexOf('timelineItems');
+  if (events >= 0 && typeof path[events + 2] === 'number') {
+    return mark(events + 2, { __typename: ask.refused.value });
   }
   if (path[0] === 'nodes' && typeof path[1] === 'number') {
     const { nodes } = (data ?? {}) as { nodes?: unknown[] };

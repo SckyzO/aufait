@@ -3,6 +3,7 @@
  * the real one refuses, with the same codes. The tests start it; it also runs by itself, with a small
  * world of its own: `node tests/fake-forge/server.ts`.
  */
+import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
@@ -50,6 +51,9 @@ const covers = ({ token }: Reader, { owner }: WorldRepo) =>
   token.state === 'valid' && (token.owners?.some((login) => same(login, owner)) ?? true);
 const sees = (reader: Reader, repo: WorldRepo) =>
   !repo.private || (repo.permission !== null && covers(reader, repo));
+
+/** The branches and the commits of what is private come with the right to read its code. */
+const readsCode = ({ token }: Reader, repo: WorldRepo) => !repo.private || token.contents;
 
 /** Without the header that asks for the new format, old objects keep the old one. */
 const nodeId = ({ newIds }: Reader, id: string) => (newIds ? id : `old:${id}`);
@@ -109,14 +113,19 @@ function repositoryNode(reader: Reader, repo: WorldRepo): Resolvers {
     isFork: repo.fork,
     createdAt: iso(repo.createdAt),
     viewerPermission: repo.permission ?? 'READ',
-    defaultBranchRef: branch && {
-      name: branch.name,
-      target: {
-        __typename: 'Commit',
-        oid: branch.head,
-        statusCheckRollup: repo.refused.includes('rollup') ? FORBIDDEN : rollup(repo, branch.head),
-      },
-    },
+    defaultBranchRef:
+      branch && !readsCode(reader, repo)
+        ? FORBIDDEN
+        : branch && {
+            name: branch.name,
+            target: {
+              __typename: 'Commit',
+              oid: branch.head,
+              statusCheckRollup: repo.refused.includes('rollup')
+                ? FORBIDDEN
+                : rollup(repo, branch.head),
+            },
+          },
     issues: list('issue'),
     pullRequests: list('pr'),
   };
@@ -147,11 +156,14 @@ function itemNode(reader: Reader, repo: WorldRepo, item: WorldItem): Resolvers |
       const types = (args.itemTypes as string[]).map(typeName);
       const events = item.events
         .filter((event) => types.includes(event.__typename))
-        .map((event) =>
-          reviewers && 'requestedReviewer' in event
+        .map((event) => {
+          if (event.__typename === 'PullRequestCommit' && !readsCode(reader, repo)) {
+            return FORBIDDEN;
+          }
+          return reviewers && 'requestedReviewer' in event
             ? { ...event, requestedReviewer: FORBIDDEN }
-            : event
-        );
+            : event;
+        });
       return connection(events, args);
     },
   };
@@ -210,6 +222,10 @@ function graphql(reader: Reader, document: string, variables: Record<string, unk
 }
 
 // REST
+
+type CommitEvent = {
+  commit: { committedDate: string; author: { user: { login: string } | null } };
+};
 
 function findRepo(reader: Reader, login: string, name: string) {
   const readable = reader.world.repos.filter((repo) => sees(reader, repo));
@@ -341,6 +357,7 @@ function rest(reader: Reader, url: URL, incomplete: boolean): Page {
       owner: { login: repo.owner, type: repo.ownerType },
       archived: repo.archived,
       fork: repo.fork,
+      default_branch: repo.branch?.name ?? 'main', // an empty repository has the name of one too
       created_at: iso(repo.createdAt),
       permissions: { admin: repo.permission === 'ADMIN', push: repo.permission !== 'READ' },
     }));
@@ -383,18 +400,39 @@ function inRepository(reader: Reader, path: string, query: URLSearchParams): Pag
       query
     );
   }
-  const sha = /^\/commits\/([^/]+)\/status$/.exec(rest)?.[1];
-  if (sha) {
+  if (rest.startsWith('/branches/') && !readsCode(reader, repo)) throw refused();
+  const pull = /^\/pulls\/(\d+)\/commits$/.exec(rest)?.[1];
+  if (pull) {
+    if (repo.commits === 'refused') throw refused();
+    const item = reader.world.items.find((i) => i.repo === repo.id && i.number === Number(pull));
+    if (item?.type !== 'pr') throw notFound();
+    const { slice, next } = paged(
+      item.events.filter((event) => event.__typename === 'PullRequestCommit') as object[],
+      query
+    );
+    const body = (slice as CommitEvent[]).map(({ commit }) => ({
+      commit: { committer: { date: commit.committedDate } },
+      author: commit.author.user,
+    }));
+    return { body, next };
+  }
+  const ref = /^\/commits\/([^/]+)\/status$/.exec(rest)?.[1];
+  if (ref) {
+    if (repo.commits === 'refused') throw refused();
+    const name = decodeURIComponent(ref);
+    const sha = name === repo.branch?.name ? repo.branch.head : name;
     const states = repo.statuses.filter((status) => status.sha === sha).map((s) => s.state);
     let state = 'success';
     if (states.length === 0 || states.includes('pending')) state = 'pending';
     if (states.includes('failure')) state = 'failure';
-    return { body: { state, total_count: states.length }, next: false };
+    return { body: { sha, state, total_count: states.length }, next: false };
   }
   throw notFound();
 }
 
 // HTTP
+
+const BURST = 50; // calls at the same time, which GitHub takes for an abuse
 
 async function textOf(request: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
@@ -413,13 +451,22 @@ export async function startFakeForge(
     search: { used: 0, until: 0 },
   };
 
+  let atOnce = 0;
+
   async function answer(request: IncomingMessage, response: ServerResponse) {
+    atOnce++;
+    response.once('close', () => void atOnce--);
     const url = new URL(request.url ?? '/', 'http://fake.example');
     const isGraphql = url.pathname === '/api/graphql';
     const text = await textOf(request);
     const posted = isGraphql && request.method === 'POST' ? JSON.parse(text) : {};
     const operation = /^\s*query (\w+)/.exec(posted.query ?? '')?.[1] ?? null;
-    const call = { method: request.method ?? '', path: `${url.pathname}${url.search}`, operation };
+    const call: FakeRequest = {
+      method: request.method ?? '',
+      path: `${url.pathname}${url.search}`,
+      operation,
+      status: null,
+    };
     requests.push(call);
 
     const kind = isGraphql ? 'graphql' : url.pathname.includes('/search/') ? 'search' : 'rest';
@@ -428,9 +475,10 @@ export async function startFakeForge(
       allowance.used = 0;
       allowance.until = world.now() + (kind === 'search' ? 60_000 : 3_600_000);
     }
-    const used = ++allowance.used;
     const limit = kind === 'search' ? 30 : 5000;
     const send = (status: number, body: unknown, headers: Record<string, string> = {}) => {
+      // What has not changed since it was read costs nothing.
+      const used = status === 304 ? allowance.used : ++allowance.used;
       response.writeHead(status, {
         date: new Date(world.now()).toUTCString(),
         'content-type': 'application/json',
@@ -440,12 +488,13 @@ export async function startFakeForge(
         'x-ratelimit-reset': Math.ceil(allowance.until / 1000),
         ...headers,
       });
-      response.end(JSON.stringify(body));
+      response.end(status === 304 ? undefined : JSON.stringify(body));
     };
 
     const fault = world.fault(call, posted.variables ?? {});
     if (fault === 'slow') return;
     try {
+      if (atOnce >= BURST) throw new Answer(429, 'You have exceeded a secondary rate limit');
       if (fault === 'down') throw new Answer(502, 'Bad Gateway');
       if (fault === 'rateLimited') {
         throw new Answer(403, 'API rate limit exceeded', { 'x-ratelimit-remaining': '0' });
@@ -477,7 +526,11 @@ export async function startFakeForge(
         following.searchParams.set('page', String(Number(url.searchParams.get('page') ?? 1) + 1));
         headers.link = `<${following.href}>; rel="next"`;
       }
-      send(200, body, headers);
+      const etag = `W/"${createHash('sha256').update(JSON.stringify(body)).digest('hex')}"`;
+      headers.etag = etag;
+      const unchanged = request.headers['if-none-match'] === etag;
+      call.status = unchanged ? 304 : 200;
+      send(call.status, body, headers);
     } catch (error) {
       // GraphQL says what it does not understand with a 200.
       if (error instanceof Refused) send(200, { errors: [{ message: error.message }] });

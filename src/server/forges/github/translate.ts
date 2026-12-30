@@ -1,7 +1,16 @@
 /** From what GitHub says to what aufait knows. Pure: no call is made here. */
 import type { Account, CiState, ForgeAct } from '../../../shared/model.ts';
 import type { ForgeItem, ForgeRepo } from '../connector.ts';
-import type { BranchNode, Event, ItemNode, RepositoryNode, RestRepo, Run } from './queries.ts';
+import {
+  refused,
+  type BranchNode,
+  type Event,
+  type ItemNode,
+  type RepositoryNode,
+  type RestCommit,
+  type RestRepo,
+  type Run,
+} from './queries.ts';
 
 type Actor = { __typename: string; login: string } | null;
 type PullNode = Extract<ItemNode, { __typename: 'PullRequest' }>;
@@ -85,6 +94,15 @@ function toAct(event: Event, node: ItemNode): ForgeAct | null {
       return null;
   }
 }
+
+/** As GraphQL would have given it. */
+export const toCommit = ({ commit, author }: RestCommit): Event => ({
+  __typename: 'PullRequestCommit',
+  commit: {
+    committedDate: commit.committer.date,
+    author: { user: author?.login === undefined ? null : { login: author.login } },
+  },
+});
 
 function lastAssigned(node: ItemNode, me: string): number | null {
   let at: number | null = null;
@@ -195,14 +213,15 @@ export function lastResults(runs: Run[]): Map<number, Run> {
   return last;
 }
 
-export function toBranch({ defaultBranchRef: ref }: BranchNode): ForgeRepo['branch'] {
-  if (ref?.target == null) return null;
+function toBranch({ defaultBranchRef: ref }: BranchNode): ForgeRepo['branch'] {
+  if (ref === refused.value || ref?.target == null) return null;
   return { name: ref.name, head: ref.target.oid, ci: rollupCi(ref.target.statusCheckRollup) };
 }
 
 const ownerKind = (type: string) => (type === 'Organization' ? 'org' : 'user');
 
-export const fromRest = (repo: RestRepo, branch: ForgeRepo['branch']): ForgeRepo => ({
+/** `node`: null when nothing of it could be read. */
+export const fromRest = (repo: RestRepo, node: BranchNode | null | undefined): ForgeRepo => ({
   forgeId: String(repo.id),
   owner: { login: repo.owner.login, kind: ownerKind(repo.owner.type) },
   name: repo.name,
@@ -211,7 +230,13 @@ export const fromRest = (repo: RestRepo, branch: ForgeRepo['branch']): ForgeRepo
   createdAt: repo.created_at,
   canAdmin: repo.permissions.admin,
   canMerge: repo.permissions.push,
-  branch,
+  // The list still names a branch that is refused, but names one for an empty repository too.
+  branch:
+    node?.defaultBranchRef === refused.value
+      ? { name: repo.default_branch, head: null, ci: 'unknown' }
+      : node
+        ? toBranch(node)
+        : null,
 });
 
 export const fromGraphql = (repo: RepositoryNode): ForgeRepo => ({
@@ -224,4 +249,5 @@ export const fromGraphql = (repo: RepositoryNode): ForgeRepo => ({
   canAdmin: repo.viewerPermission === 'ADMIN',
   canMerge: ['ADMIN', 'MAINTAIN', 'WRITE'].includes(repo.viewerPermission ?? ''),
   branch: toBranch(repo),
+  ...(repo.defaultBranchRef === refused.value && { branchUnavailable: true }),
 });

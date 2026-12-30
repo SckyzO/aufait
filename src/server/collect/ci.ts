@@ -34,21 +34,46 @@ export async function readChecks(cycle: Cycle): Promise<void> {
   });
 }
 
-/** Returns the repositories that failed: they are not worth another call in this cycle. */
+const isPrivate = ({ branch }: StoredRepo): boolean => branch?.head === null;
+/** What those private may take of the hour. The rest is for the pull requests and full readings. */
+const PRIVATE_SHARE = 1 / 2;
+/** Beyond, the source would stop instead of being a little late. */
+const KEPT_FREE = 1 / 10;
+
+/**
+ * Returns the repositories that failed: they are not worth another call in this cycle.
+ *
+ * Nothing tells that a private branch has moved. All are asked for, the oldest answer first: it is
+ * free for those that have not changed, and the others are spread over the next cycles when there are
+ * too many of them.
+ */
 export async function readBranches(cycle: Cycle): Promise<Set<string>> {
-  const { deps, connection, full, startedAt } = cycle;
+  const { deps, connection, budget, full, startedAt } = cycle;
   const failed = new Set<string>();
-  const repos = readableRepos(cycle).filter(({ id }) => full.has(id));
+  const followed = readableRepos(cycle).filter(({ id }) => full.has(id));
+  const repos = [
+    ...followed.filter((repo) => !isPrivate(repo)),
+    ...followed
+      .filter(isPrivate)
+      .sort((a, b) => (a.defaultCi?.askedAt ?? 0) - (b.defaultCi?.askedAt ?? 0)),
+  ];
+  const { used, limit } = budget.used().rest;
+  const share = (limit * PRIVATE_SHARE * cycle.source.everyMinutes) / 60;
+  const most = Math.min(used + share, limit * (1 - KEPT_FREE));
   // A rerun of an older commit need not change the rollup of the branch head.
   const due = new Set(dueReadings(repos, cycle.source.everyMinutes, startedAt));
   // A right is missing for all the repositories of an owner: one that is still refused is enough to
   // know it, or each of them would cost a call in each cycle.
   const refused = new Set<string>();
   for (const repo of repos) {
+    if (isPrivate(repo) && budget.used().rest.used >= most) break;
     const daily = repo.readAt !== null && due.has(repo);
     const owner = fold(repo.owner.login);
     if (!repo.branch || (!daily && !isBranchDue(repo, refused.has(owner)))) continue;
-    const read = await orUnreadable(cycle, repo, () => connection.branchCi(repo));
+    const before = repo.defaultCi;
+    const read = await orUnreadable(cycle, repo, () =>
+      connection.branchCi(repo, daily ? null : before)
+    );
     if (!deps.stores.forge.belongsTo(repo.id, cycle.source.id)) continue;
     if (read === null) {
       failed.add(repo.id);
@@ -57,11 +82,13 @@ export async function readBranches(cycle: Cycle): Promise<Set<string>> {
     if (read.state === 'unknown') refused.add(owner);
     let { at } = read;
     if (read.state === 'failure' && at === null) {
-      const before = repo.defaultCi;
-      const same = before?.state === 'failure' && before.branch?.head === repo.branch?.head;
+      const same =
+        before?.state === 'failure' &&
+        before.branch?.head === repo.branch.head &&
+        before.head === read.head;
       at = (same ? before.at : null) ?? startedAt;
     }
-    deps.stores.forge.saveBranchCi(repo.id, { state: read.state, at });
+    deps.stores.forge.saveBranchCi(repo.id, { ...read, at, askedAt: startedAt });
   }
   return failed;
 }
@@ -74,5 +101,5 @@ function isBranchDue({ branch, defaultCi }: StoredRepo, isRefused: boolean): boo
     return true;
   }
   if (state === 'unknown') return !isRefused;
-  return branch.ci === 'pending' || state === 'pending';
+  return branch.head === null || branch.ci === 'pending' || state === 'pending';
 }

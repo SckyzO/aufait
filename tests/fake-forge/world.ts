@@ -16,6 +16,7 @@ export type WorldToken = {
   expiresAt: string | null; // as the header says it
   scopes: string | null; // null: a fine-grained token, whose rights are never told
   owners: string[] | null; // whose private repositories it reads; null: all of them
+  contents: boolean; // reads the code of private repositories, which aufait does not ask for
   login: string | null; // whose token it is; null: mine
 };
 export type WorldRun = {
@@ -40,6 +41,7 @@ export type WorldRepo = {
   permission: 'ADMIN' | 'WRITE' | 'READ' | null; // null: a public repository of somebody else
   branch: { name: string; head: string } | null;
   actions: 'readable' | 'refused';
+  commits: 'readable' | 'refused'; // their statuses and those of a pull request, in REST
   deletedWorkflows: number[];
   runs: WorldRun[];
   statuses: { sha: string; state: 'success' | 'failure' | 'pending' }[];
@@ -66,7 +68,12 @@ export type WorldItem = {
   events: WorldEvent[]; // oldest first
   refused: ('item' | 'reviewers' | 'rollup' | 'older events')[]; // to the token, in GraphQL
 };
-export type FakeRequest = { method: string; path: string; operation: string | null };
+export type FakeRequest = {
+  method: string;
+  path: string;
+  operation: string | null;
+  status: 200 | 304 | null; // null: a query, or a call that failed
+};
 /** `down`: 502; `slow`: no answer; `rateLimited`: 403; `partial`: data with an error next to it;
  * `forbidden`: the same, for a refusal that does not say of what. */
 export type Fault = 'down' | 'slow' | 'rateLimited' | 'partial' | 'forbidden' | 'incomplete';
@@ -97,6 +104,7 @@ export const token = (fields: Partial<WorldToken> = {}): WorldToken => ({
   expiresAt: '2026-12-31 00:00:00 UTC',
   scopes: null,
   owners: null,
+  contents: false,
   login: null,
   ...fields,
 });
@@ -113,6 +121,7 @@ export const repo = (id: number, fields: Partial<WorldRepo> = {}): WorldRepo => 
   permission: 'ADMIN',
   branch: { name: 'main', head: `head-of-${id}` },
   actions: 'readable',
+  commits: 'readable',
   deletedWorkflows: [],
   runs: [],
   statuses: [],

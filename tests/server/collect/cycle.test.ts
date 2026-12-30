@@ -152,8 +152,7 @@ function readings() {
   return names;
 }
 
-/** "New" for someone whose last visit ended then. */
-const news = (visitRef: number) =>
+const inbox = (visitRef: number | null) =>
   buildView({
     snapshot: snapshot(),
     marks: stores.marks.all(),
@@ -163,9 +162,10 @@ const news = (visitRef: number) =>
     weeks: 12,
     lateMinutes: 120,
     demo: false,
-  })
-    .inbox()
-    .new.map((row) => row.id);
+  }).inbox();
+/** "New" for someone whose last visit ended then. */
+const news = (visitRef: number) => inbox(visitRef).new.map((row) => row.id);
+const todo = () => inbox(null).todo.map((row) => row.id);
 
 describe('the first collection', () => {
   beforeEach(() => {
@@ -1164,6 +1164,19 @@ describe('the state of a pull request', () => {
     expect(itemOf(1, 1).acts.at(-1)?.by.login).toBe('eve');
   });
 
+  test('changes requested in private wait for me until I push, which is read once', async () => {
+    inWorld(1, 1).author = ANN;
+    happens(1, 1, commit(clock - HOUR, 'ann'), review(clock, BOB, 'CHANGES_REQUESTED'));
+    await collect();
+    expect(todo()).toEqual([id(1, 1)]);
+    happens(1, 1, commit(clock + MINUTE, 'ann'));
+    await collect();
+    expect(todo()).toEqual([]);
+    expect(calls('/pulls/1/commits')).toBe(1);
+    await collect();
+    expect(calls('/pulls/1/commits')).toBe(0);
+  });
+
   test('the first conflict on a rewritten head gets its own date after UNKNOWN', async () => {
     const pull = inWorld(1, 1);
     pull.mergeable = 'CONFLICTING';
@@ -1273,6 +1286,9 @@ describe('the state of a pull request', () => {
 });
 
 describe('the state of the default branch', () => {
+  beforeEach(() => {
+    given.tokens[TOKEN] = token({ contents: true });
+  });
   const ci = () => {
     const { state, at } = repoOf(1).defaultCi!;
     return { state, at };
@@ -1427,6 +1443,123 @@ describe('the state of the default branch', () => {
     expect(calls('RepositoryIssues')).toBe(0);
     expect(calls('org%3Aacme')).toBe(0);
   });
+});
+
+describe('the default branch of a private repository', () => {
+  const ci = (n: number) => snapshot().repos.find((one) => one.id === id(n))!.defaultCi;
+  const counted = () =>
+    forge.requests.filter((r) => !r.operation && !r.path.includes('/search/') && r.status !== 304)
+      .length;
+
+  test('a failure there is shown, and so is its repair, which no list announces', async () => {
+    given.repos = [repo(1), repo(2, { branch: null }), repo(3)];
+    given.repos[0]!.runs = [run('head-of-1', 'failure')];
+    addSource();
+    await collect();
+    expect(ci(1)).toEqual({ state: 'failure', at: NOW - DAY });
+    expect(ci(2)).toEqual({ state: 'none', at: null });
+    expect(ci(3)).toEqual({ state: 'none', at: null });
+    given.repos[0]!.runs.push(run('head-of-1', 'success', { at: clock }));
+    await collect();
+    expect(ci(1)).toEqual({ state: 'success', at: null });
+  });
+
+  test('costs nothing as long as nothing changes there', async () => {
+    given.repos = [1, 2, 3].map((n) => repo(n, { runs: [run(`head-of-${n}`, 'success')] }));
+    addSource();
+    await collect();
+    await collect();
+    expect(calls('actions/runs')).toBe(3);
+    expect(counted()).toBe(2); // who I am, and the repositories
+    expect(ci(3).state).toBe('success');
+  });
+
+  test('a failure without a date has the one when it was first seen, for a commit', async () => {
+    const statuses = ['head-of-1', 'next'].map((sha) => ({ sha, state: 'failure' as const }));
+    given.repos = [repo(1, { statuses })];
+    addSource();
+    await collect();
+    const seen = clock;
+    await collect();
+    expect(ci(1)).toEqual({ state: 'failure', at: seen });
+    given.repos[0]!.branch!.head = 'next';
+    await collect();
+    expect(ci(1)).toEqual({ state: 'failure', at: clock });
+  });
+
+  test('sixty that all change at each cycle leave room for the rest of the hour', async () => {
+    given.repos = Array.from({ length: 100 }, (_, i) => {
+      const n = i + 1;
+      const busy = Array.from({ length: 101 }, (_, k) =>
+        run(`old-${k}`, 'success', { at: NOW - (k + 1) * HOUR })
+      );
+      const quiet = run('older', 'success', { workflow: 2, at: NOW - 100 * DAY });
+      return repo(n, { private: n <= 60, runs: n <= 60 ? [...busy, quiet] : [] });
+    });
+    addSource();
+    let rest = 0;
+    let oldest = 0;
+    for (let n = 0; n < 12; n++) {
+      for (const one of given.repos.slice(0, 60)) {
+        one.runs.push(run(one.branch!.head, 'success', { at: clock }));
+      }
+      await collect();
+      expect(source().problem).toBeNull();
+      if (n < 6) continue;
+      rest += counted();
+      // Until the next cycle, ten minutes from now.
+      const asked = given.repos.slice(0, 60).map((one) => repoOf(one.id).defaultCi!.askedAt!);
+      oldest = Math.max(oldest, clock + 10 * MINUTE - Math.min(...asked));
+    }
+    expect(rest).toBeLessThan(600);
+    expect(oldest).toBeLessThanOrEqual(30 * MINUTE);
+  });
+});
+
+test('private branches wait rather than spend the end of the hour', async () => {
+  given.repos = [repo(1, { runs: [run('head-of-1', 'success')] })];
+  addSource();
+  const budget = budgets.of(hostOf(forge.url), 'ann');
+  for (let n = 0; n < 950; n++) await budget.take('rest', 1);
+  await collect();
+  expect(source().problem).toBeNull();
+  expect(snapshot().repos[0]?.defaultCi.state).toBe('unknown');
+  clock += HOUR;
+  await collect();
+  expect(snapshot().repos[0]?.defaultCi.state).toBe('success');
+});
+
+test('what the version before could not read of private repositories is read, and is no news', async () => {
+  given.repos = [repo(1), repo(2)];
+  given.items = [
+    item(1, 1, 'issue'),
+    item(1, 2, 'issue', { assignees: ['ann'] }),
+    item(2, 1, 'issue', { assignees: ['ann'] }),
+  ];
+  addSource();
+  await collect();
+  // It took the branch for missing, dropped the items, and never came back to what had changed.
+  happens(1, 1, comment(clock, BOB));
+  clock += 2 * HOUR;
+  stores.forge.forgetItems([id(1, 2), id(2, 1)]);
+  stores.forge.saveRepos(
+    '1',
+    stores.forge.repos().map((one) => ({ ...one, branch: null }))
+  );
+  stores.forge.setReadable(id(2), false);
+  stores.sources.saveRun('1', { readUntil: clock });
+  const visit = clock;
+
+  await collect();
+  expect(storedItems()).toEqual([id(1, 1), id(1, 2), id(2, 1)]);
+  expect(itemOf(1, 1).acts.at(-1)?.kind).toBe('message');
+  expect(itemOf(1, 2).mine).toBe(true);
+  expect(repoOf(2).readable).toBe(true);
+  expect(snapshot().repos.map(({ defaultCi }) => defaultCi.state)).toEqual(['none', 'none']);
+  expect(news(visit)).not.toContain(id(1, 2));
+  expect(news(visit)).not.toContain(id(2, 1));
+  await collect();
+  expect(calls('RepositoryIssues')).toBe(0);
 });
 
 describe('the allowance', () => {
@@ -1706,6 +1839,7 @@ test('a mention wakes a snooze made before it was collected', async () => {
 });
 
 test('a hundred repositories are read within the hour, and an ordinary cycle costs little', async () => {
+  given.tokens[TOKEN] = token({ contents: true });
   given.repos = Array.from({ length: 100 }, (_, n) =>
     repo(n + 1, { runs: [run(`head-of-${n + 1}`, 'success')] })
   );

@@ -109,8 +109,13 @@ const date = z
 const actor = z.object({ __typename: z.string(), login: z.string() }).nullable();
 const rollup = z.object({ state: z.string() }).nullable();
 const target = z.object({ oid: z.string(), statusCheckRollup: rollup.optional() });
+/** Put in the place of what the token may not read: null says that there is nothing. */
+export const refused = z.literal('REFUSED');
 const branch = z.object({
-  defaultBranchRef: z.object({ name: z.string(), target: target.nullable() }).nullable(),
+  defaultBranchRef: z
+    .object({ name: z.string(), target: target.nullable() })
+    .or(refused)
+    .nullable(),
 });
 // GitHub does not name the team when the token cannot see it.
 const person = z.object({ __typename: z.string(), login: z.string().optional() }).nullable();
@@ -118,6 +123,7 @@ const person = z.object({ __typename: z.string(), login: z.string().optional() }
 const dated = <T extends string>(type: T) =>
   z.object({ __typename: z.literal(type), createdAt: date, actor });
 const event = z.discriminatedUnion('__typename', [
+  z.object({ __typename: refused }),
   dated('MentionedEvent'),
   dated('ClosedEvent'),
   dated('MergedEvent'),
@@ -229,6 +235,7 @@ export const reposAnswer = z.array(
     node_id: z.string(),
     name: z.string(),
     owner: z.object({ login: z.string(), type: z.string() }),
+    default_branch: z.string(),
     archived: z.boolean(),
     fork: z.boolean(),
     created_at: date,
@@ -246,6 +253,7 @@ export const runsAnswer = z.object({
   workflow_runs: z.array(
     z.object({
       workflow_id: z.number(),
+      head_sha: z.string(),
       event: z.string(),
       status: z.string().nullable(),
       conclusion: z.string().nullable(),
@@ -254,7 +262,19 @@ export const runsAnswer = z.object({
   ),
 });
 export type Run = z.infer<typeof runsAnswer>['workflow_runs'][number];
+export const commitsAnswer = z.array(
+  z.object({
+    commit: z.object({ committer: z.object({ date }) }),
+    // GitHub gives null, or nothing in it, for an address that is of no account.
+    author: z.object({ login: z.string().optional() }).nullable(),
+  })
+);
+export type RestCommit = z.infer<typeof commitsAnswer>[number];
 export const workflowsAnswer = z.object({
   workflows: z.array(z.object({ id: z.number(), state: z.string() })),
 });
-export const statusAnswer = z.object({ state: z.string(), total_count: z.number() });
+export const statusAnswer = z.object({
+  sha: z.string(),
+  state: z.string(),
+  total_count: z.number(),
+});

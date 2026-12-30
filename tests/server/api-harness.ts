@@ -64,7 +64,7 @@ export async function startApi({ demo = 'off', signedIn = true } = {}) {
   const http = () =>
     createHttp({
       fetch,
-      budget: { take: async () => {}, report: () => {} },
+      budget: { take: async () => {}, giveBack: () => {}, report: () => {} },
       signal: new AbortController().signal,
       now,
     });

@@ -38,7 +38,7 @@ test('nothing but readings reaches the forge', async () => {
   );
   const http = createHttp({
     fetch,
-    budget: { take: async () => {}, report: () => {} },
+    budget: { take: async () => {}, giveBack: () => {}, report: () => {} },
     signal: new AbortController().signal,
     now: () => NOW,
   });
@@ -50,7 +50,7 @@ test('nothing but readings reaches the forge', async () => {
   await connection.items(['I_1_1']);
   await connection.everything(target!, 0);
   await connection.checks(['PR_1_2']);
-  await connection.branchCi(target!);
+  await connection.branchCi(target!, null);
   await forge.close();
 
   const kinds = forge.requests.map(({ method, path }) =>

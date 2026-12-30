@@ -1,6 +1,6 @@
-import type { PullState, Repo, StoredAct } from '../../shared/model.ts';
+import type { PullState, StoredAct } from '../../shared/model.ts';
 import type { RepoChoice } from '../../shared/sources.ts';
-import type { ForgeItem, ForgeRepo } from '../forges/connector.ts';
+import type { BranchCi, ForgeItem, ForgeRepo } from '../forges/connector.ts';
 import type { Db } from './database.ts';
 import { hostOf } from './sources.ts';
 
@@ -15,7 +15,7 @@ export type StoredRepo = ForgeRepo & {
   readAt: number | null; // the last complete reading, null before the first
   readable: boolean;
   /** With the branch it is about: another one now means asking again. Null: never asked. */
-  defaultCi: (Repo['defaultCi'] & Pick<ForgeRepo, 'branch'>) | null;
+  defaultCi: (BranchCi & Pick<ForgeRepo, 'branch'> & { askedAt?: number }) | null;
   choice: RepoChoice;
 };
 export type StoredItem = Omit<ForgeItem, 'repo' | 'acts' | 'pr'> & {
@@ -101,6 +101,7 @@ export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { co
     "UPDATE repos SET readable = 0, data = json_set(data, '$.missing', json('true')) WHERE id = ?"
   );
   const setRead = db.prepare('UPDATE repos SET readable = 1, read_at = ? WHERE id = ?');
+  const forgetRead = db.prepare('UPDATE repos SET read_at = NULL WHERE id = ?');
   const removeIfEmpty = db.prepare(
     `DELETE FROM repos WHERE id = ? AND listed = 0
      AND NOT EXISTS (SELECT 1 FROM items WHERE repo_id = repos.id)`
@@ -188,8 +189,10 @@ export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { co
     setReadable: (repoId: string, readable: boolean): void =>
       write(() => setReadable.run(Number(readable), repoId)),
     setMissing: (repoId: string): void => write(() => missing.run(repoId)),
-    saveBranchCi: (repoId: string, { state, at }: Repo['defaultCi']): void =>
-      write(() => setBranchCi.run(JSON.stringify({ state, at }), repoId)),
+    saveBranchCi: (repoId: string, ci: BranchCi & { askedAt?: number }): void =>
+      write(() => setBranchCi.run(JSON.stringify(ci), repoId)),
+    /** To be read in full again, as if it never had been. */
+    forgetReading: (repoId: string): void => write(() => forgetRead.run(repoId)),
     choose: (repoId: string, choice: Partial<RepoChoice>): void =>
       write(() => {
         const row = selectChoice.get(repoId);

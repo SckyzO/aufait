@@ -19,6 +19,7 @@ function setup(...answers: Answer[]) {
   const controller = new AbortController();
   const budget: Budget = {
     take: async (kind, cost) => void spent.push(`${kind} ${cost}`),
+    giveBack: (kind) => void spent.push(`${kind} back`),
     report: (...args) => void reports.push(args),
   };
   const fakeFetch = async (url: string | URL | Request, init: RequestInit = {}) => {
@@ -51,6 +52,14 @@ async function failure(promise: Promise<unknown>): Promise<ForgeError> {
   expect(error.message).not.toMatch(/forge\.example|acme|widget|private words/);
   return error;
 }
+
+test('what has not changed has no body, and costs nothing', async () => {
+  const { http, spent } = setup(new Response(null, { status: 304, headers: { etag: 'W/"1"' } }));
+  const { body, headers } = await http.get(REPOS, { ...HEADERS, 'if-none-match': 'W/"1"' });
+  expect(body).toBeUndefined();
+  expect(headers.get('etag')).toBe('W/"1"');
+  expect(spent).toEqual(['rest 1', 'rest back']);
+});
 
 test('gives the parsed body and the headers', async () => {
   const { http, calls } = setup(json({ login: 'ann' }, 200, { 'x-test': 'yes' }));

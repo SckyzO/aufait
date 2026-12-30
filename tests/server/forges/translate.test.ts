@@ -263,6 +263,7 @@ describe('CI', () => {
     updated_at,
     status: conclusion === null ? 'queued' : 'completed',
     event: 'push',
+    head_sha: 'abc',
   });
 
   test.each([

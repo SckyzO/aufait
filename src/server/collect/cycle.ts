@@ -162,11 +162,25 @@ function saveListing(source: Source, all: ForgeRepo[], stores: Stores) {
   const lost = new Set(source.owners.map(({ login }) => fold(login)).filter((l) => !kinds.has(l)));
   const previous = stores.forge.repos().filter((repo) => repo.sourceId === source.id);
   const missing = previous.filter((repo) => repo.listed && !listed.has(repo.id));
+  // Before aufait knew that a branch can be refused, it took these for empty and lost their items.
+  // They start again as if they were new: what was there all along is no news.
+  const refused = new Set(
+    repos
+      .filter(({ branch }) => branch?.head === null)
+      .map(({ forgeId }) => repoIdOf(source.baseUrl, forgeId))
+  );
+  const again = new Set(
+    previous
+      .filter(({ branch, branchUnavailable }) => !branch && !branchUnavailable)
+      .map(({ id }) => id)
+      .filter((id) => refused.has(id))
+  );
   stores.atomic(() => {
     const isLost = ({ owner }: StoredRepo) => lost.has(fold(owner.login));
     const kept = missing.filter((repo) => isLost(repo) || !repo.missing);
     stores.forge.saveRepos(source.id, [...repos, ...kept]);
     for (const repo of kept) if (!isLost(repo)) stores.forge.setMissing(repo.id);
+    for (const id of again) stores.forge.forgetReading(id);
 
     // Read again: they can be changed in the settings while the forge answers.
     const owners = sourceOf(stores, source.id)?.owners ?? [];
@@ -178,7 +192,7 @@ function saveListing(source: Source, all: ForgeRepo[], stores: Stores) {
   return {
     listed,
     hasLost: lost.size > 0,
-    previous: new Set(previous.map(({ id }) => id)),
+    previous: new Set(previous.map(({ id }) => id)).difference(again),
     missing: missing.some((repo) => !repo.missing && kinds.has(fold(repo.owner.login))),
   };
 }
