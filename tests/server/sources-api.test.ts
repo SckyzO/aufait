@@ -169,7 +169,7 @@ describe('adding a source', () => {
       unreadableRepos: 0,
       problem: null,
       progress: { done: 0, total: 0 },
-      token: { expiresAt: EXPIRES, expiry: 'ok', replacement: null },
+      token: { expiresAt: EXPIRES, expiry: 'ok', approval: true, replacement: null },
       baseUrl: ADD.baseUrl,
       publicUrl: ADD.publicUrl,
       everyMinutes: 10,
@@ -332,6 +332,11 @@ describe('changing a source', () => {
   test('taking it out of its pause reads it at once', async () => {
     const { send, add, collector } = await startApi();
     await add();
+    await send('PATCH', '/api/sources/1', { paused: true });
+    expect(collector.requested).toEqual([]);
+    await send('PATCH', '/api/sources/1', { paused: false });
+    expect(collector.requested).toEqual(['1']);
+    // Another tab still shows the paused source.
     await send('PATCH', '/api/sources/1', { paused: false });
     expect(collector.requested).toEqual(['1']);
   });
@@ -373,7 +378,7 @@ describe('a new token', () => {
     expect(status).toBe(200);
     expect(body).toMatchObject({
       problem: null,
-      token: { expiresAt: EXPIRES, expiry: 'ok', replacement: null },
+      token: { expiresAt: EXPIRES, expiry: 'ok', approval: true, replacement: null },
     });
     expect(api.stored('1').resumeAt).toBeNull();
     expect(api.tokens('1')).toEqual({ now: NEXT, next: null });

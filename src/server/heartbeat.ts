@@ -45,8 +45,9 @@ export function startHeartbeat(deps: {
   async function beat(): Promise<void> {
     const { heartbeatUrl, lateMinutes } = stores.settings.get().alerts;
     if (heartbeatUrl === '') return;
-    const active = snapshot().sources.filter(({ paused }) => !paused);
-    if (active.length === 0 || active.some((source) => isLate(source, now(), lateMinutes))) return;
+    const { sources } = snapshot();
+    const at = now();
+    if (sources.some((source) => isLate(source, at, lateMinutes))) return;
     const answer = await callHeartbeat(heartbeatUrl, stopping.signal);
     if (answer.ok || stopping.signal.aborted) return;
     log.warn('heartbeat_failed', { reason: answer.reason, status: answer.status ?? null });

@@ -24,6 +24,8 @@ export async function runCycle(sourceId: string, deps: CollectDeps): Promise<voi
   const startedAt = now();
   let source = sourceOf(stores, sourceId);
   if (!source || (source.resumeAt ?? 0) > startedAt) return;
+  // Even an interruption on the first request must be visible to the scheduler at restart.
+  stores.sources.saveRun(sourceId, { lastTryAt: startedAt });
   // First of all: the token in place may be the one that no longer works.
   await tryNextToken(source, deps);
   source = sourceOf(stores, sourceId);
@@ -37,7 +39,7 @@ export async function runCycle(sourceId: string, deps: CollectDeps): Promise<voi
       error instanceof ForgeError
         ? error
         : { problem: 'token_unreadable' as const, resumeAt: null };
-    stores.sources.saveRun(sourceId, { lastTryAt: startedAt, problem, resumeAt });
+    stores.sources.saveRun(sourceId, { problem, resumeAt });
   }
 }
 
@@ -118,7 +120,6 @@ async function collect(source: Source, startedAt: number, deps: CollectDeps): Pr
   await readChecks(cycle);
   const failed = await readBranches(cycle);
   stores.sources.saveRun(source.id, {
-    lastTryAt: startedAt,
     problem: hasLost ? 'no_access' : null,
     resumeAt: null,
     // Include closures that will only be searchable again when access returns.

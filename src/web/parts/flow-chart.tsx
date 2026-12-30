@@ -13,6 +13,7 @@ import { type MouseEvent, useState } from 'react';
 import type { Overview } from '../../shared/api.ts';
 import { type I18n, useI18n } from '../i18n/index.ts';
 import { CountButton, type OpenSubset } from './count.tsx';
+import { syncedAt } from './figures.ts';
 import { ViewSwitch, type ViewMode } from './view-switch.tsx';
 
 // Not the accent: with a teal one, both series would look the same.
@@ -28,11 +29,16 @@ export function FlowChart({ overview, onOpen }: { overview: Overview; onOpen: Op
   const i18n = useI18n();
   const { t, number } = i18n;
   const [mode, setMode] = useState<ViewMode>('chart');
-  const { flow, now } = overview;
+  const { flow, now, sources } = overview;
 
   const net = flow.reduce((total, { opened, closed }) => total + opened - closed, 0);
+  // A late source has its weeks up to its date. One that was never read whole lacks some of them.
   const title =
-    net === 0 ? t('flow.flat') : t(net > 0 ? 'flow.up' : 'flow.down', { count: Math.abs(net) });
+    syncedAt(sources) === null
+      ? t('overview.never_synced')
+      : net === 0
+        ? t('flow.flat')
+        : t(net > 0 ? 'flow.up' : 'flow.down', { count: Math.abs(net) });
 
   // BarChart of cosmos 0.21.0 has no handler for its bars, so the one clicked is found in the markup
   // of Recharts. By color and not by rank: the legend can hide a series. The table does the same for

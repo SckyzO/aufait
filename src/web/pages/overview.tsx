@@ -8,7 +8,7 @@ import { type Filter, pageHref, type Weeks, WEEKS } from '../filter.ts';
 import { type I18n, useI18n } from '../i18n/index.ts';
 import { Boxes } from '../parts/boxes.tsx';
 import type { OpenSubset } from '../parts/count.tsx';
-import { isCalm, syncedAt, unreadable } from '../parts/figures.ts';
+import { isCalm, isComplete, syncedAt, unreadable } from '../parts/figures.ts';
 import { FlowChart } from '../parts/flow-chart.tsx';
 import { ItemList } from '../parts/item-list.tsx';
 import { NextRepos } from '../parts/next-repos.tsx';
@@ -33,9 +33,10 @@ export function OverviewPage({ defaultWeeks }: { defaultWeeks: Weeks }) {
       setOpen(null);
     }
   }
-  const calm = !!overview && !query.error && isCalm(overview);
-  // The figures of the previous filter promise nothing about the space just chosen.
-  const isKnownCalm = calm && !query.isPlaceholderData;
+  const complete = !!overview && !query.error && isComplete(overview.sources);
+  // The figures of the previous filter promise nothing about the space just chosen. They stay as
+  // they were until the next ones come: only the title of the page would be read as an answer.
+  const isKnownCalm = complete && !query.isPlaceholderData && isCalm(overview);
 
   return (
     <ViewFrame
@@ -67,7 +68,7 @@ export function OverviewPage({ defaultWeeks }: { defaultWeeks: Weeks }) {
     >
       {overview && (
         <>
-          <Figures overview={overview} onOpen={setOpen} calm={calm} />
+          <Figures overview={overview} onOpen={setOpen} complete={complete} />
           <SubsetDrawer
             subset={open}
             overview={overview}
@@ -90,29 +91,32 @@ function titleOf(overview: Overview, { space }: Filter, calm: boolean, { t, toda
 function descriptionOf({ repos, sources, now }: Overview, { t, ago }: I18n): string {
   const at = syncedAt(sources);
   const missing = unreadable(sources);
+  const paused = sources.filter((source) => source.paused).length;
   return [
     t('overview.followed', { count: repos.length }),
     at === null ? t('overview.never_synced') : t('overview.synced', { ago: ago(at, now) }),
+    // Its figures are still counted, and the date leaves it out.
+    ...(paused > 0 ? [t('overview.paused', { count: paused })] : []),
     ...(missing > 0 ? [t('overview.unreadable', { count: missing })] : []),
   ].join(' ');
 }
 
-type FiguresProps = { overview: Overview; onOpen: OpenSubset; calm: boolean };
+type FiguresProps = { overview: Overview; onOpen: OpenSubset; complete: boolean };
 
-function Figures({ overview, onOpen, calm }: FiguresProps) {
+function Figures({ overview, onOpen, complete }: FiguresProps) {
   return (
     <>
-      <Boxes overview={overview} onOpen={onOpen} calm={calm} />
+      <Boxes overview={overview} onOpen={onOpen} complete={complete} />
       <Row columns="lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
-        <Todo overview={overview} calm={calm} />
+        <Todo overview={overview} calm={complete && isCalm(overview)} />
         <FlowChart overview={overview} onOpen={onOpen} />
       </Row>
       <Row columns="lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <RepoMap overview={overview} onOpen={onOpen} />
-        <NextRepos repos={overview.repos} onOpen={onOpen} />
+        <RepoMap overview={overview} onOpen={onOpen} complete={complete} />
+        <NextRepos repos={overview.repos} onOpen={onOpen} complete={complete} />
       </Row>
       <Row columns="lg:grid-cols-2">
-        <StockByRepo overview={overview} onOpen={onOpen} />
+        <StockByRepo overview={overview} onOpen={onOpen} complete={complete} />
         <StockByAge overview={overview} onOpen={onOpen} />
       </Row>
     </>
@@ -127,6 +131,7 @@ function Todo({ overview, calm }: { overview: Overview; calm: boolean }) {
   const { t } = useI18n();
   const search = useSearch();
   const { count } = overview.boxes.todo;
+  const missing = unreadable(overview.sources);
   return (
     <SectionCard
       as="h2"
@@ -144,7 +149,13 @@ function Todo({ overview, calm }: { overview: Overview; calm: boolean }) {
       {count > 0 ? (
         <ItemList items={overview.todo} now={overview.now} />
       ) : calm ? (
-        <EmptyState compact intent="success" icon={Check} title={t('todo.none')} />
+        <EmptyState
+          compact
+          intent="success"
+          icon={Check}
+          title={t('todo.none')}
+          description={missing > 0 ? t('overview.unreadable', { count: missing }) : undefined}
+        />
       ) : (
         <EmptyState
           compact

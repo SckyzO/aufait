@@ -44,11 +44,24 @@ export function repoDetail(repo: RepoRow, i18n: I18n): string {
 }
 
 type Sources = Overview['sources'];
+type Source = Sources[number];
 const active = (sources: Sources) => sources.filter(({ paused }) => !paused);
+
+export function progressText(progress: Source['progress'], t: I18n['t']): string | null {
+  return progress && progress.total > 0
+    ? t('sources.state.first', { count: progress.done, total: progress.total })
+    : null;
+}
+
+/** Nothing moves until it is replaced. */
+export const isDeadToken = ({ problem, token }: Source): boolean =>
+  problem === 'unauthorized' || problem === 'token_unreadable' || token.expiry === 'expired';
 
 /** Saying that a list is empty is a promise: it takes sources, all of them up to date. */
 export const isComplete = (sources: Sources): boolean =>
-  active(sources).length > 0 && !sources.some(({ late }) => late);
+  active(sources).length > 0 &&
+  // A token past its date stops the figures before its source is late.
+  !active(sources).some((source) => source.late || isDeadToken(source));
 
 export const isCalm = ({ boxes, sources }: Overview): boolean =>
   boxes.todo.count === 0 && isComplete(sources);
@@ -64,3 +77,41 @@ export function syncedAt(sources: Sources): number | null {
 
 export const unreadable = (sources: Sources): number =>
   sources.reduce((total, { unreadableRepos }) => total + unreadableRepos, 0);
+
+/** The quota stops a first collection of any size: it goes on by itself, so nothing is wrong. */
+const isFirstCollection = ({ lastSuccessAt, problem }: Source): boolean =>
+  lastSuccessAt === null && (problem === null || problem === 'rate_limited');
+
+/** A warning before expiry still matters while a collection is under way or lacks access. */
+export function notices(sources: Sources) {
+  const tokens: Source[] = [];
+  const first: Source[] = [];
+  const noAccess: Source[] = [];
+  const late: Source[] = [];
+  for (const source of active(sources)) {
+    if (isDeadToken(source)) {
+      tokens.push(source);
+      continue;
+    }
+    if (source.token.expiry === 'soon') tokens.push(source);
+    if (isFirstCollection(source)) first.push(source);
+    else if (source.problem === 'no_access') noAccess.push(source);
+    else if (source.late) late.push(source);
+  }
+  // The dead first, then what takes time to replace, then by date.
+  const date = ({ token }: Source) => token.expiresAt ?? Number.MAX_SAFE_INTEGER;
+  tokens.sort(
+    (a, b) =>
+      Number(isDeadToken(b)) - Number(isDeadToken(a)) ||
+      Number(b.token.approval) - Number(a.token.approval) ||
+      date(a) - date(b)
+  );
+  return { tokens, late, noAccess, first };
+}
+
+/** In milliseconds. A first collection fills the page as it goes. */
+export const figuresEvery = (sources: Sources): number =>
+  // Nothing moves while the quota is spent.
+  active(sources).some((source) => isFirstCollection(source) && source.problem === null)
+    ? 5_000
+    : 60_000;

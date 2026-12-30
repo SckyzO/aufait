@@ -576,7 +576,9 @@ test('an empty list has words of its own', async ({ page, say }) => {
 
 test('without a source, no list and no promise', async ({ page, say }) => {
   await open(page, 'http://real:8080/inbox');
-  await expect(page.getByText(say('Aucune source', 'No source'))).toBeVisible();
+  await expect(
+    page.getByText(say('Ajoute ta première source', 'Add your first source'))
+  ).toBeVisible();
   await expect(page.locator('[data-list]')).toHaveCount(0);
 });
 

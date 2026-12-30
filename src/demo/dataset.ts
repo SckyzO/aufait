@@ -358,7 +358,7 @@ function sources(now: number, variant: Variant): SourceStatus[] {
     unreadableRepos: 0,
     problem: null,
     progress: null,
-    token: { expiresAt: now + 300 * DAY, expiry: 'ok', replacement: null },
+    token: { expiresAt: now + 300 * DAY, expiry: 'ok', approval: false, replacement: null },
   });
   // The identifiers that an empty database gives.
   const forge = source('2', 'Forgejo at home', 'forgejo', 4 * MINUTE);

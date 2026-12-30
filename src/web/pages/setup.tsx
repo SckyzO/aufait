@@ -1,6 +1,7 @@
 import { AlertBanner, AuthLayout, Button, Input, PasswordInput } from '@sckyzo/cosmos-react';
 import { Layers } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
+import { useLocation } from 'wouter';
 import type { Settings } from '../../shared/settings.ts';
 import { ApiError, usePreviewSettings, useSetup } from '../api.ts';
 import { errorText } from '../error-text.ts';
@@ -15,6 +16,7 @@ export function SetupPage({ language }: { language: Settings['general']['languag
   const i18n = useI18n();
   const { t } = i18n;
   const setup = useSetup();
+  const [, navigate] = useLocation();
   const preview = usePreviewSettings();
   const codeField = useRef<HTMLInputElement>(null);
   const passwordField = useRef<HTMLInputElement>(null);
@@ -49,13 +51,13 @@ export function SetupPage({ language }: { language: Settings['general']['languag
     setSubmitted(true);
     if (!code.trim()) return codeField.current?.focus();
     if (password.length < MIN_PASSWORD) return passwordField.current?.focus();
-    setup.mutate(
-      { code: code.trim(), password, language },
-      {
-        onError: (error) => {
-          const aboutPassword = error instanceof ApiError && error.code === 'invalid_input';
-          (aboutPassword ? passwordField : codeField).current?.focus();
-        },
+    // Not a callback of `mutate`: this page is gone by the time the session is read again.
+    void setup.mutateAsync({ code: code.trim(), password, language }).then(
+      // A new instance has nothing to show until it has a source.
+      () => navigate('/settings/sources', { replace: true }),
+      (error: unknown) => {
+        const aboutPassword = error instanceof ApiError && error.code === 'invalid_input';
+        (aboutPassword ? passwordField : codeField).current?.focus();
       }
     );
   };

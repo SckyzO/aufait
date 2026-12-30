@@ -2,7 +2,10 @@ import { describe, expect, test } from 'vitest';
 import type { Overview, RepoReason, RepoRow, RepoState } from '../../src/shared/api.ts';
 import { createI18n } from '../../src/web/i18n/index.ts';
 import {
+  figuresEvery,
   isCalm,
+  isDeadToken,
+  notices,
   nextRepos,
   repoDetail,
   repoText,
@@ -127,7 +130,7 @@ describe('sources', () => {
     unreadableRepos: 0,
     problem: null,
     progress: null,
-    token: { expiresAt: null, expiry: 'unknown', replacement: null },
+    token: { expiresAt: null, expiry: 'unknown', approval: false, replacement: null },
     late: false,
     ...more,
   });
@@ -138,6 +141,17 @@ describe('sources', () => {
     expect(calm(0, source())).toBe(true);
     expect(calm(1, source())).toBe(false);
     expect(calm(0, source(), source({ late: true }))).toBe(false);
+  });
+
+  test('a dead token breaks the promise before the source is late, unless it is paused', () => {
+    const token = {
+      expiresAt: 500,
+      expiry: 'expired',
+      approval: false,
+      replacement: null,
+    } as const;
+    expect(calm(0, source({ token }))).toBe(false);
+    expect(calm(0, source(), source({ token, paused: true }))).toBe(true);
   });
 
   test('without an active source, nothing is known', () => {
@@ -154,5 +168,107 @@ describe('sources', () => {
 
   test('unreadable repositories add up', () => {
     expect(unreadable([source({ unreadableRepos: 2 }), source({ unreadableRepos: 1 })])).toBe(3);
+  });
+});
+
+describe('what is said of the collection', () => {
+  type Source = Overview['sources'][number];
+  const NOW = Date.UTC(2026, 0, 15, 12);
+  const DAY = 86_400_000;
+  const source = (id: string, more: Partial<Source> = {}): Source => ({
+    id,
+    name: id,
+    kind: 'github',
+    paused: false,
+    lastSuccessAt: NOW,
+    unreadableRepos: 0,
+    problem: null,
+    progress: null,
+    token: { expiresAt: null, expiry: 'unknown', approval: false, replacement: null },
+    late: false,
+    ...more,
+  });
+  const soon = (days: number, approval = false): Source['token'] => ({
+    expiresAt: NOW + days * DAY,
+    expiry: 'soon',
+    approval,
+    replacement: null,
+  });
+  const expired: Source['token'] = { ...soon(-1), expiry: 'expired' };
+  const never = { lastSuccessAt: null, late: true };
+  const said = (...sources: Source[]) =>
+    Object.fromEntries(
+      Object.entries(notices(sources)).map(([kind, list]) => [kind, list.map(({ id }) => id)])
+    );
+  const nothing = { tokens: [], late: [], noAccess: [], first: [] };
+
+  test.each<[string, Partial<Source>, Partial<ReturnType<typeof said>>]>([
+    ['up to date', {}, {}],
+    ['refused', { problem: 'unauthorized', late: true }, { tokens: ['a'] }],
+    ['unreadable', { problem: 'token_unreadable', late: true }, { tokens: ['a'] }],
+    ['expired', { token: expired }, { tokens: ['a'] }],
+    ['refused before anything was read', { problem: 'unauthorized', ...never }, { tokens: ['a'] }],
+    ['in its first collection', never, { first: ['a'] }],
+    [
+      'in its first collection, expiring',
+      { ...never, token: soon(3) },
+      { first: ['a'], tokens: ['a'] },
+    ],
+    [
+      'missing access and expiring',
+      { problem: 'no_access', late: true, token: soon(3) },
+      { noAccess: ['a'], tokens: ['a'] },
+    ],
+    ['seeing nothing', { problem: 'no_access', late: true }, { noAccess: ['a'] }],
+    ['never having seen anything', { problem: 'no_access', ...never }, { noAccess: ['a'] }],
+    ['late', { late: true }, { late: ['a'] }],
+    ['never read, forge away', { problem: 'unreachable', ...never }, { late: ['a'] }],
+    [
+      'partly read, forge away',
+      { problem: 'forge_error', ...never, progress: { done: 3, total: 9 } },
+      { late: ['a'] },
+    ],
+    [
+      'whose first collection waits for the quota',
+      { problem: 'rate_limited', ...never, progress: { done: 3, total: 9 } },
+      { first: ['a'] },
+    ],
+    ['expiring', { token: soon(3) }, { tokens: ['a'] }],
+    ['late and expiring', { late: true, token: soon(3) }, { late: ['a'], tokens: ['a'] }],
+    ['paused', { paused: true, problem: 'unauthorized', token: expired }, {}],
+  ])('a source %s', (_, more, expected) => {
+    expect(said(source('a', more))).toEqual({ ...nothing, ...expected });
+  });
+
+  test('the dead tokens come first, then those that need an approval, then by date', () => {
+    const list = said(
+      source('mine', { token: soon(2) }),
+      source('later org', { token: soon(12, true) }),
+      source('org', { token: soon(5, true) }),
+      source('refused', { problem: 'unauthorized', late: true }),
+      source('dead org', { token: { ...expired, approval: true } })
+    );
+    expect(list.tokens).toEqual(['dead org', 'refused', 'org', 'later org', 'mine']);
+  });
+
+  test('a token is dead once refused, unreadable or expired', () => {
+    expect(isDeadToken(source('a', { problem: 'unauthorized' }))).toBe(true);
+    expect(isDeadToken(source('a', { problem: 'token_unreadable' }))).toBe(true);
+    expect(isDeadToken(source('a', { token: expired }))).toBe(true);
+    expect(isDeadToken(source('a', { token: soon(1), problem: 'unreachable' }))).toBe(false);
+  });
+
+  test.each<[number, string, Partial<Source>]>([
+    [60_000, 'up to date', {}],
+    [5_000, 'in a first collection', never],
+    [60_000, 'waiting for the quota', { ...never, problem: 'rate_limited' }],
+    [60_000, 'paused before its first collection', { ...never, paused: true }],
+    [
+      60_000,
+      'stopped by a problem before its first collection',
+      { ...never, problem: 'no_access' },
+    ],
+  ])('the figures are read again every %i ms with a source %s', (every, _, more) => {
+    expect(figuresEvery([source('a'), source('b', more)])).toBe(every);
   });
 });

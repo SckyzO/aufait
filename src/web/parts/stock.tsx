@@ -18,7 +18,7 @@ const bar = (subset: SubsetKey, n: number, label: string) => ({
   ),
 });
 
-export function StockByRepo({ overview, onOpen }: StockProps) {
+export function StockByRepo({ overview, onOpen, complete }: StockProps & { complete: boolean }) {
   const { t } = useI18n();
   const total = overview.boxes.tickets.count;
   const largest = overview.repos
@@ -41,7 +41,7 @@ export function StockByRepo({ overview, onOpen }: StockProps) {
       }
       desc={t('stock.desc')}
       empty={largest.length === 0}
-      labels={{ empty: t('stock.none') }}
+      labels={{ empty: t(complete ? 'stock.none' : 'overview.never_synced') }}
     >
       <BarList
         aria-label={t('stock.title')}

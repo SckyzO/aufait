@@ -33,6 +33,7 @@ import type {
 } from '../shared/sources.ts';
 import { type Filter, filterQuery } from './filter.ts';
 import { applyWrite, type MarksWrite } from './marks.ts';
+import { figuresEvery } from './parts/figures.ts';
 import { recallSettings } from './remembered.ts';
 
 export class ApiError extends Error {
@@ -224,7 +225,11 @@ async function refreshFigures(client: QueryClient) {
 }
 
 /** Figures that keep themselves up to date. A failure leaves the last ones in `data`. */
-function useFigures<T>(path: string, { enabled = true, keep = false } = {}) {
+function useFigures<T>(
+  path: string,
+  sourcesOf: (figures: T) => Overview['sources'],
+  { enabled = true, keep = false } = {}
+) {
   const client = useQueryClient();
   const queryKey = [...FIGURES, path];
   const query = useQuery<T>({
@@ -236,6 +241,8 @@ function useFigures<T>(path: string, { enabled = true, keep = false } = {}) {
     refetchOnWindowFocus: 'always',
   });
 
+  const every = query.data ? figuresEvery(sourcesOf(query.data)) : REFRESH_EVERY;
+
   // Not `refetchInterval`: it would send the very same request, and a tab left open would make the
   // visit last for ever, so that "New" never starts again.
   useEffect(() => {
@@ -246,17 +253,20 @@ function useFigures<T>(path: string, { enabled = true, keep = false } = {}) {
         queryKey: [...FIGURES, path],
         queryFn: () => request<T>('GET', path, undefined, { background: true }),
         // The navigation and the page may show the same figures, each with its timer.
-        staleTime: REFRESH_EVERY / 2,
+        staleTime: every / 2,
       });
-    }, REFRESH_EVERY);
+    }, every);
     return () => clearInterval(timer);
-  }, [client, path, enabled]);
+  }, [client, path, enabled, every]);
 
   return query;
 }
 
 export const useOverview = (filter: Filter, enabled = true) =>
-  useFigures<Overview>(`/api/overview?${filterQuery(filter)}`, { keep: true, enabled });
+  useFigures<Overview>(`/api/overview?${filterQuery(filter)}`, ({ sources }) => sources, {
+    keep: true,
+    enabled,
+  });
 
 /** The rows that `overview` counted. It drives the refreshes: only opening the drawer is a visit. */
 export function useSubset(key: SubsetKey | null, filter: Filter, { now, visitRef }: Overview) {
@@ -342,7 +352,10 @@ export function useUndoMarks() {
 /** The lists and their reference date arrive together, including after a change of visit. */
 export function useInbox(filter: Filter, enabled: boolean) {
   const path = `/api/inbox?${filterQuery(filter)}`;
-  const query = useFigures<InboxResponse>(path, { keep: true, enabled });
+  const query = useFigures<InboxResponse>(path, ({ context }) => context.sources, {
+    keep: true,
+    enabled,
+  });
   const pending = useMutationState({
     filters: { mutationKey: MARKS_CHANGE, status: 'pending' },
     select: ({ state }) => state.variables as MarksWrite,
@@ -359,9 +372,10 @@ const SOURCES = ['sources'];
 export const refreshEvery = (sources: SourceView[]): number =>
   sources.some(
     ({ paused, lastSuccessAt, progress, problem, token }) =>
-      (!paused && (lastSuccessAt === null || progress !== null)) ||
-      problem === 'no_access' ||
-      token.replacement !== null
+      !paused &&
+      ((problem === null && (lastSuccessAt === null || progress !== null)) ||
+        problem === 'no_access' ||
+        token.replacement !== null)
   )
     ? 5_000
     : REFRESH_EVERY;
@@ -409,7 +423,9 @@ function useSourceWrite<Input, Result>(write: (input: Input) => Promise<Result>)
   return useMutation({
     gcTime: 0,
     mutationFn: write,
-    onSuccess: async () => {
+    onSettled: async (_, error) => {
+      // A missing source may have been removed in another tab.
+      if (error && !(error instanceof ApiError && error.code === 'not_found')) return;
       // A read that started before the write would undo it on screen.
       await client.cancelQueries({ queryKey: SOURCES });
       await client.invalidateQueries({ queryKey: SOURCES });

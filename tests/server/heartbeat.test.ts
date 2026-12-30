@@ -26,7 +26,7 @@ const status = (fields: Partial<SourceStatus> = {}): SourceStatus => ({
   unreadableRepos: 0,
   problem: null,
   progress: null,
-  token: { expiresAt: null, expiry: 'ok', replacement: null },
+  token: { expiresAt: null, expiry: 'ok', approval: false, replacement: null },
   ...fields,
 });
 
@@ -94,8 +94,6 @@ describe('the beat', () => {
   });
 
   test.each<[string, () => SourceStatus[]]>([
-    ['there is no source', () => []],
-    ['every source is paused', () => [status({ paused: true })]],
     ['one has not succeeded for too long', () => [status({ lastSuccessAt: NOW - 121 * MINUTE })]],
     ['one collects for the first time', () => [status({ lastSuccessAt: null })]],
     ['the token of one is refused', () => [status(), status({ problem: 'unauthorized' })]],
@@ -111,6 +109,43 @@ describe('the beat', () => {
     start();
     await pass(0);
     expect(called).toHaveLength(1);
+  });
+
+  test('a known expiry stops the beat between collections until the token works again', async () => {
+    const expiresAt = NOW + 5 * MINUTE;
+    sources = () => [
+      status(),
+      status({
+        id: '2',
+        lastSuccessAt: NOW,
+        token: {
+          ...status().token,
+          expiresAt,
+          expiry: Date.now() < expiresAt ? 'soon' : 'expired',
+        },
+      }),
+    ];
+    start();
+    await pass(0);
+    expect(called).toHaveLength(1);
+    await pass(5 * MINUTE);
+    expect(called).toHaveLength(1);
+    sources = () => [status(), status({ id: '2' })];
+    await pass(5 * MINUTE);
+    expect(called).toHaveLength(2);
+  });
+
+  test('pausing or removing the last late source clears the external alarm', async () => {
+    sources = () => [status({ problem: 'unauthorized' })];
+    start();
+    await pass(0);
+    expect(called).toHaveLength(0);
+    sources = () => [status({ paused: true, problem: 'unauthorized' })];
+    await pass(5 * MINUTE);
+    expect(called).toHaveLength(1);
+    sources = () => [];
+    await pass(5 * MINUTE);
+    expect(called).toHaveLength(2);
   });
 
   test('again once nothing is late', async () => {

@@ -29,7 +29,9 @@ const LOOKS: Record<RepoState | 'unknown', Omit<NodeGridState, 'id' | 'label'>> 
 };
 const STATES = Object.keys(LOOKS) as (keyof typeof LOOKS)[];
 
-export function RepoMap({ overview, onOpen }: { overview: Overview; onOpen: OpenSubset }) {
+type MapProps = { overview: Overview; onOpen: OpenSubset; complete: boolean };
+
+export function RepoMap({ overview, onOpen, complete }: MapProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const [mode, setMode] = useState<ViewMode>('chart');
@@ -77,7 +79,7 @@ export function RepoMap({ overview, onOpen }: { overview: Overview; onOpen: Open
           markers={[{ id: 'ci_unknown', label: t('repo.ci_unknown'), intent: 'warning' }]}
           groups={groups}
           ariaLabel={t('map.label')}
-          emptyMessage={t('map.none')}
+          emptyMessage={t(complete ? 'map.none' : 'overview.never_synced')}
           labels={{ groupSize: (count) => t('repos', { count }) }}
           onNodeSelect={({ id }) => onOpen(`repo:${id}`)}
         />

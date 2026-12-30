@@ -178,7 +178,9 @@ test('a late source is named before the figures', async ({ page, say }) => {
 
 test('without a source, nothing is promised', async ({ page, say }) => {
   await open(page, 'http://real:8080/');
-  await expect(page.getByText(say('Aucune source', 'No source'))).toBeVisible();
+  await expect(
+    page.getByText(say('Ajoute ta première source', 'Add your first source'))
+  ).toBeVisible();
   await expect(page.getByText(/Rien ne t’attend|Nothing needs you/)).toHaveCount(0);
   await expect(counts(page)).toHaveCount(0);
 });
@@ -365,3 +367,24 @@ for (const instance of ['demo', 'empty', 'late', 'real']) {
     ).toBeLessThanOrEqual(0);
   });
 }
+
+test('another period does not doubt the figures while they load', async ({ page, say }) => {
+  await open(page);
+  await expect(box(page, 'todo')).toBeVisible();
+  const doubts = await page.evaluateHandle(
+    (doubt) => {
+      const seen: string[] = [];
+      const main = document.querySelector('main')!;
+      new MutationObserver(() => {
+        if (main.textContent.includes(doubt)) seen.push(doubt);
+      }).observe(main, { subtree: true, childList: true, characterData: true });
+      return seen;
+    },
+    say('Synchronisation incomplète', 'Not fully synced')
+  );
+  const shown = page.waitForResponse(/\/api\/overview\?.*weeks=4/);
+  await page.getByRole('radio', { name: say('4 sem.', '4 wk') }).click();
+  await (await shown).finished();
+  await expect(page.locator('main .opacity-50')).toHaveCount(0);
+  expect(await doubts.jsonValue()).toEqual([]);
+});

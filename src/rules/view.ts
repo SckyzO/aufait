@@ -69,7 +69,8 @@ const NEEDS_ME: ReadonlySet<SourceStatus['problem']> = new Set<SourceStatus['pro
 /** Said by the banner, and by the heartbeat that then stops. */
 export function isLate(source: SourceStatus, now: number, lateMinutes: number): boolean {
   if (source.paused) return false;
-  if (NEEDS_ME.has(source.problem) || source.lastSuccessAt === null) return true;
+  if (source.token.expiry === 'expired' || NEEDS_ME.has(source.problem)) return true;
+  if (source.lastSuccessAt === null) return true;
   return now - source.lastSuccessAt > lateMinutes * 60_000;
 }
 

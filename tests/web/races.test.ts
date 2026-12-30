@@ -3,7 +3,12 @@ import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, test, vi } from 'vitest';
 import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
-import { createClient, useChangeMarks, useSaveSettings } from '../../src/web/api.ts';
+import {
+  createClient,
+  useChangeMarks,
+  useChangeSource,
+  useSaveSettings,
+} from '../../src/web/api.ts';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -12,14 +17,33 @@ function mutations() {
   const client = createClient();
   let save!: ReturnType<typeof useSaveSettings>;
   let mark!: ReturnType<typeof useChangeMarks>;
+  let source!: ReturnType<typeof useChangeSource>;
   function Capture() {
     save = useSaveSettings();
     mark = useChangeMarks(() => {});
+    source = useChangeSource('1');
     return null;
   }
   renderToStaticMarkup(h(QueryClientProvider, { client }, h(Capture)));
-  return { client, save, mark };
+  return { client, save, mark, source };
 }
+
+test('a source deleted in another tab stays gone despite an older read', async () => {
+  const { client, source } = mutations();
+  const queryKey = ['sources'];
+  client.setQueryData(queryKey, ['1']);
+  const slow = Promise.withResolvers<string[]>();
+  const read = vi.fn(async () => [] as string[]).mockReturnValueOnce(slow.promise);
+  const stop = new QueryObserver(client, { queryKey, queryFn: read }).subscribe(() => {});
+  expect(read).toHaveBeenCalledOnce();
+  vi.stubGlobal('fetch', async () => Response.json({ error: 'not_found' }, { status: 404 }));
+  await expect(source.mutateAsync({ paused: true })).rejects.toMatchObject({ code: 'not_found' });
+  slow.resolve(['1']);
+  await slow.promise;
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(client.getQueryData(queryKey)).toEqual([]);
+  stop();
+});
 
 test('a first read started before a mark cannot undo it on arrival', async () => {
   const { client, mark } = mutations();

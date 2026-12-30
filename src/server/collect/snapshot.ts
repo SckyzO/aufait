@@ -97,6 +97,7 @@ function statusOf(source: Source, repos: Shown[], now: number): SourceStatus {
     token: {
       expiresAt: source.expiresAt,
       expiry: expiryOf(source.expiresAt, source.warnDays, now),
+      approval: source.owners.some(({ kind }) => kind === 'org'),
       replacement: source.nextToken && { missing: source.nextMissing ?? 0 },
     },
   };

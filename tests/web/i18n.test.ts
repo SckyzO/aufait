@@ -75,6 +75,21 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const NOW = Date.UTC(2027, 0, 15, 12);
 
+test('deleting a source keeps the repository choices', () => {
+  expect(fr.t('sources.delete.body')).toContain('réglages des dépôts sont conservés');
+  expect(en.t('sources.delete.body')).toContain('Repository settings are kept');
+});
+
+test.each([
+  [0, '0 dépôt lu sur 3', '0 repositories read out of 3'],
+  [1, '1 dépôt lu sur 3', '1 repository read out of 3'],
+  [2, '2 dépôts lus sur 3', '2 repositories read out of 3'],
+])('first collection progress at %i', (done, french, english) => {
+  const progress = { count: done, total: 3 };
+  expect(fr.t('sources.state.first', progress)).toContain(french);
+  expect(en.t('sources.state.first', progress)).toContain(english);
+});
+
 test.each([
   [30 * SECOND, 'maintenant', 'now'],
   [MINUTE, 'il y a 1 minute', '1 minute ago'],

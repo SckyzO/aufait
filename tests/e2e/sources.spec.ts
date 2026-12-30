@@ -159,13 +159,13 @@ test('a token that waits for an approval can be saved', async ({ page, instance,
   await tokenField(page).fill(PENDING);
   await button(page, say('Tester', 'Test')).click();
   await expect(main(page)).toContainText(
-    say('L’organisation doit approuver', 'The organization has to approve')
+    say('Vérifie l’accès aux dépôts', 'Check access to the repositories')
   );
   await main(page).getByLabel(say('Organisation à lire', 'Organization to read')).fill('acme');
   await button(page, say('Enregistrer la source', 'Save the source')).click();
   // The first collection sees nothing: said as what was expected, not as a failure.
   await expect(card(page, 'acme')).toContainText(
-    say('aufait lira les dépôts dès l’accord', 'as soon as it is approved'),
+    say('aufait réessaiera automatiquement', 'aufait will try again automatically'),
     { timeout: 20_000 }
   );
 });
@@ -188,6 +188,12 @@ test('an owner that another source reads is said so', async ({ page, instance, s
     say('Une autre source lit déjà', 'Another source already reads')
   );
   await wasRefused(said, 409);
+  await main(page).getByLabel(say('Organisation à lire', 'Organization to read')).fill('other');
+  await button(page, say('Enregistrer la source', 'Save the source')).click();
+  await expect(card(page, 'other').getByRole('heading', { level: 2 })).toBeFocused();
+  await expect(main(page)).not.toContainText(
+    say('Une autre source lit déjà', 'Another source already reads')
+  );
 });
 
 test('a source is changed, paused and deleted', async ({ page, instance, say }) => {
@@ -216,7 +222,7 @@ test('a source is changed, paused and deleted', async ({ page, instance, say }) 
   await expect(office).toContainText(say('les chiffres ne bougent plus', 'no longer move'));
   await office.getByRole('button', { name: /^(Reprendre|Resume)/ }).click();
   await office.getByRole('button', { name: /^(Actualiser|Refresh)/ }).click();
-  await expect(office).toContainText(say('Demandé', 'Asked'));
+  await expect(office).toContainText(say('Demande d’actualisation', 'Asked for a refresh'));
 
   const remove = office.getByRole('button', { name: /^(Supprimer|Delete)/ });
   await remove.click();
@@ -227,7 +233,131 @@ test('a source is changed, paused and deleted', async ({ page, instance, say }) 
   await remove.click();
   await dialog.getByRole('button', { name: say('Supprimer', 'Delete'), exact: true }).click();
   await expect(office).toHaveCount(0);
+  await expect(button(page, say('Ajouter une source', 'Add a source'))).toBeFocused();
   expect(await instance.sources()).toEqual([]);
+});
+
+test('two open editors save only the fields each changed', async ({ page, instance, say }) => {
+  await instance.add({ publicUrl: 'https://code.example/team/' });
+  const other = await page.context().newPage();
+  await instance.visit();
+  await open(other, `${instance.url}/settings/sources`);
+  const edit = say('Modifier : Work', 'Edit: Work');
+  const save = say('Enregistrer', 'Save');
+  for (const tab of [page, other]) await button(tab, edit).click();
+  await main(other).getByLabel(say('Lire toutes les', 'Read every')).selectOption('30');
+  await main(other).getByRole('button', { name: save, exact: true }).click();
+  await expect(button(other, edit)).toHaveAttribute('aria-expanded', 'false');
+  await other.close();
+  const links = main(page).getByLabel(say('Adresse publique', 'Public address'));
+  await expect(links).toHaveValue('https://code.example/team');
+  await links.fill('');
+  await main(page).getByRole('button', { name: save, exact: true }).click();
+  await expect(button(page, edit)).toBeFocused();
+  expect((await instance.sources())[0]).toMatchObject({ everyMinutes: 30, publicUrl: FORGE });
+});
+
+test('a slow refresh is requested once and its message clears on pause', async ({
+  page,
+  instance,
+  say,
+}) => {
+  const { id } = await instance.add();
+  const release = Promise.withResolvers<void>();
+  let requests = 0;
+  await page.route(`${instance.url}/api/sources/${id}/collect`, async (route) => {
+    requests++;
+    await release.promise;
+    await route.continue();
+  });
+  await instance.visit();
+  const work = card(page, 'Work');
+  const refresh = work.getByRole('button', { name: /^(Actualiser|Refresh)/ });
+  await refresh.dblclick();
+  await expect(refresh).toBeDisabled();
+  release.resolve();
+  const asked = say('Demande d’actualisation', 'Asked for a refresh');
+  await expect(work.getByRole('status')).toContainText(asked);
+  expect(requests).toBe(1);
+  await work.getByRole('button', { name: /^(Mettre en pause|Pause)/ }).click();
+  await expect(work.getByRole('status')).toContainText(say('En pause', 'Paused'));
+  await expect(work).not.toContainText(asked);
+});
+
+test('a slow addition cannot be changed or sent twice', async ({ page, instance, say }) => {
+  await instance.visit();
+  await main(page).getByLabel(say('Adresse de la forge', 'Address of the forge')).fill(FORGE);
+  await tokenField(page).fill(TOKEN);
+  await button(page, say('Tester', 'Test')).click();
+  const name = main(page).getByLabel(say('Nom de la source', 'Name of the source'));
+  await name.fill('Work');
+  const release = Promise.withResolvers<void>();
+  let requests = 0;
+  await page.route(`${instance.url}/api/sources`, async (route) => {
+    if (route.request().method() === 'POST') {
+      requests++;
+      await release.promise;
+    }
+    await route.continue();
+  });
+  await button(page, say('Enregistrer la source', 'Save the source')).dblclick();
+  await name.focus();
+  await expect(name).not.toBeFocused();
+  await expect(button(page, say('Tester', 'Test'))).toBeDisabled();
+  release.resolve();
+  await expect(card(page, 'Work').getByRole('heading', { level: 2 })).toBeFocused();
+  expect(requests).toBe(1);
+});
+
+test('old answers leave changed or closed forms alone', async ({ page, instance, say }) => {
+  await instance.add();
+  await instance.visit();
+  const add = button(page, say('Ajouter une source', 'Add a source'));
+  const address = main(page).getByLabel(say('Adresse de la forge', 'Address of the forge'));
+  const path = `${instance.url}/api/sources/test`;
+  await add.click();
+  for (const close of [false, true]) {
+    await address.fill(FORGE);
+    await tokenField(page).fill(TOKEN);
+    const release = Promise.withResolvers<void>();
+    await page.route(
+      path,
+      async (route) => {
+        const response = await route.fetch();
+        await release.promise;
+        await route.fulfill({ response });
+      },
+      { times: 1 }
+    );
+    const sent = page.waitForRequest(path);
+    await button(page, say('Tester', 'Test')).click();
+    await sent;
+    if (close) await button(page, say('Annuler', 'Cancel')).click();
+    else await address.fill('https://other.example/');
+    const received = page.waitForResponse(path);
+    release.resolve();
+    await (await received).finished();
+    if (close) await expect(add).toBeFocused();
+    else await expect(address).toBeFocused();
+    await expect(main(page).getByRole('checkbox')).toHaveCount(0);
+  }
+});
+
+test('a new address forgets the pending owner from the previous forge', async ({
+  page,
+  instance,
+  say,
+}) => {
+  await instance.visit();
+  const address = main(page).getByLabel(say('Adresse de la forge', 'Address of the forge'));
+  const pending = main(page).getByLabel(say('Organisation à lire', 'Organization to read'));
+  await address.fill(FORGE);
+  await tokenField(page).fill(PENDING);
+  await button(page, say('Tester', 'Test')).click();
+  await pending.fill('acme');
+  await address.fill(FORGE_PENDING);
+  await button(page, say('Tester', 'Test')).click();
+  await expect(pending).toHaveValue('');
 });
 
 test('a token is replaced', async ({ page, instance, say, said }) => {
@@ -255,7 +385,9 @@ test('a token does not outlive the page', async ({ page, instance, say }) => {
   await main(page)
     .getByRole('link', { name: say('Général', 'General') })
     .click();
-  await main(page).getByRole('link', { name: 'Sources' }).click();
+  await expect(page).toHaveURL(`${instance.url}/settings`);
+  await page.goBack();
+  await expect(page).toHaveURL(`${instance.url}/settings/sources`);
   await expect(tokenField(page)).toHaveValue('');
 });
 
@@ -273,15 +405,21 @@ test('a first collection shows its progress, without emptying a form', async ({
   instance,
   say,
 }) => {
+  await page.clock.install();
   await instance.add();
-  await pretend(page, instance.url, { problem: null, progress: { done: 34, total: 112 } });
+  const progress = { done: 34, total: 112 };
+  await pretend(page, instance.url, { lastSuccessAt: null, problem: null, progress });
   await instance.visit();
   await expect(card(page, 'Work')).toContainText(
     say('34 dépôts lus sur 112', '34 repositories read out of 112')
   );
   await button(page, say('Ajouter une source', 'Add a source')).click();
   await tokenField(page).fill('half-typed');
-  await page.waitForResponse(`${instance.url}/api/sources`, { timeout: 10_000 });
+  progress.done = 35;
+  await page.clock.fastForward(5_100);
+  await expect(card(page, 'Work')).toContainText(
+    say('35 dépôts lus sur 112', '35 repositories read out of 112')
+  );
   await expect(tokenField(page)).toHaveValue('half-typed');
 });
 

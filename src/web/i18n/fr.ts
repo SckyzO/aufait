@@ -78,6 +78,7 @@ export const fr = {
   'overview.followed': { one: '{count} dépôt suivi.', other: '{count} dépôts suivis.' },
   'overview.synced': 'Synchronisé {ago}.',
   'overview.never_synced': 'Synchronisation incomplète.',
+  'overview.paused': { one: '{count} source en pause.', other: '{count} sources en pause.' },
   'overview.unreadable': { one: '{count} dépôt illisible.', other: '{count} dépôts illisibles.' },
   'overview.demo': 'Démonstration',
   'overview.space': 'Espace',
@@ -85,19 +86,39 @@ export const fr = {
   'overview.weeks': 'Période',
   'overview.weeks.option': '{count} sem.',
 
-  'source.none': 'Aucune source',
+  'source.none': 'Ajoute ta première source',
   'source.none.help':
-    'aufait n’a encore aucune forge à lire. Pour l’essayer avec des données fictives, démarre-le avec DEMO=1.',
+    'aufait n’a encore aucune forge à lire. Ajoute une source pour voir tes dépôts, ou démarre-le avec DEMO=1 pour l’essayer avec des données fictives.',
+  'source.no_access':
+    'Certains dépôts peuvent manquer. Vérifie l’accord de l’organisation, et les dépôts cochés dans le jeton.',
+  'source.no_access.never':
+    'Ce jeton ne lit pas encore tous les dépôts. Vérifie l’accord de l’organisation, et les dépôts cochés dans le jeton.',
+  'source.no_access.link': 'Voir la source',
+  'tokens.title': { one: 'Jeton à remplacer', other: 'Jetons à remplacer' },
+  'tokens.refused': 'La forge refuse le jeton.',
+  'tokens.soon': 'Le jeton expire le {date}.',
+  'tokens.stopped': 'La lecture est arrêtée.',
+  'tokens.stopped.never': 'La première collecte est incomplète.',
+  'tokens.approval':
+    'Un administrateur de l’organisation devra approuver le suivant\u00a0: prévois le délai.',
+  'tokens.pending': {
+    one: 'Le nouveau jeton attend\u00a0: il ne lit pas encore {count} dépôt.',
+    other: 'Le nouveau jeton attend\u00a0: il ne lit pas encore {count} dépôts.',
+  },
+  'tokens.pending.unchecked': 'Le nouveau jeton attend d’être vérifié.',
+  'tokens.view': 'Voir',
+  'first.start': 'Première collecte en cours\u00a0: {sources}',
+  'first.waiting': 'La forge limite les requêtes\u00a0: la suite reprendra toute seule.',
+  'first.done': 'Première collecte terminée.',
   'source.late': '{source}\u00a0: dernière synchronisation {ago}',
   'source.late.never': '{source}\u00a0: jamais synchronisé',
-  'source.late.body': 'Les chiffres de cette source s’arrêtent au {date}.',
-  'source.late.never.body': 'Les chiffres ci-dessous ne tiennent pas compte de cette source.',
+  'source.late.body': 'Dernière réussite\u00a0: {date}.',
+  'source.late.never.body': 'Les chiffres de cette source peuvent être incomplets.',
   'source.problem.unreachable': 'La forge ne répond pas.',
   'source.problem.unauthorized': 'La forge refuse le jeton\u00a0: il a expiré ou a été révoqué.',
   'source.problem.rate_limited': 'La forge limite les requêtes pour le moment.',
   'source.problem.forge_error': 'La forge renvoie une erreur.',
-  'source.problem.no_access':
-    'Le jeton est accepté mais ne lit aucun dépôt\u00a0: accord d’un administrateur en attente, ou dépôts non cochés.',
+  'source.problem.no_access': 'Certains dépôts peuvent manquer.',
   'source.problem.token_unreadable':
     'Le jeton enregistré ne peut plus être déchiffré\u00a0: il faut le recoller.',
 
@@ -132,7 +153,7 @@ export const fr = {
   'todo.all': 'Tout voir ({count})',
   'todo.none': 'Tout est traité',
   'todo.unknown': 'Aucune demande connue',
-  'todo.unknown.help': 'Une source est en retard ou absente\u00a0: il peut en manquer.',
+  'todo.unknown.help': 'Tout n’a pas encore été lu\u00a0: il peut en manquer.',
 
   'inbox.title': 'Inbox',
   'inbox.lists': 'Listes',
@@ -338,7 +359,7 @@ export const fr = {
   'sources.mode.involved': 'Ce qui me concerne',
   'sources.mode.manual': 'Ceux que je coche',
   'sources.owners.missing': 'Coche au moins un propriétaire.',
-  'sources.pending.title': 'L’organisation doit approuver ce jeton',
+  'sources.pending.title': 'Vérifie l’accès aux dépôts',
   'sources.pending.body':
     'Tu peux enregistrer la source dès maintenant\u00a0: aufait lira les dépôts dès l’accord. Si rien n’est à approuver, vérifie que les dépôts sont cochés dans le jeton.',
   'sources.pending.owner': 'Organisation à lire',
@@ -356,13 +377,16 @@ export const fr = {
   'sources.owner.elsewhere':
     'Une autre source lit déjà {owner}\u00a0: modifie-la, ou coche un autre propriétaire ci-dessous.',
   'sources.pending.card':
-    'aufait lira les dépôts dès l’accord. Si rien n’est à approuver, vérifie que les dépôts sont cochés dans le jeton.',
+    'Vérifie les propriétaires, les dépôts cochés dans le jeton et les éventuelles demandes d’approbation. aufait réessaiera automatiquement.',
   'sources.edit.removed':
     'Les dépôts de {owners} et leurs reports seront effacés d’aufait d’ici deux collectes.',
   'sources.state.ok': 'À jour.',
   'sources.state.paused': 'En pause\u00a0: les chiffres ne bougent plus.',
   'sources.state.replace': 'Jeton à remplacer.',
-  'sources.state.first': 'Première collecte\u00a0: {done} dépôts lus sur {total}.',
+  'sources.state.first': {
+    one: 'Première collecte\u00a0: {count} dépôt lu sur {total}.',
+    other: 'Première collecte\u00a0: {count} dépôts lus sur {total}.',
+  },
   'sources.state.first.start': 'Première collecte en cours.',
   'sources.state.waiting': 'En attente de la première collecte.',
   'sources.state.late': 'En retard\u00a0: la dernière collecte est trop ancienne.',
@@ -376,7 +400,8 @@ export const fr = {
   'sources.expiry.soon': 'Le jeton expire le {date}\u00a0: remplace-le avant.',
   'sources.expiry.expired': 'Le jeton a expiré le {date}.',
   'sources.refresh': 'Actualiser',
-  'sources.refreshed': 'Demandé\u00a0: les chiffres vont suivre.',
+  'sources.refreshed': 'Demande d’actualisation envoyée.',
+  'sources.resumed': 'Collecte reprise.',
   'sources.pause': 'Mettre en pause',
   'sources.resume': 'Reprendre',
   'sources.edit': 'Modifier',
@@ -384,7 +409,7 @@ export const fr = {
   'sources.delete': 'Supprimer',
   'sources.delete.title': 'Supprimer {source}\u00a0?',
   'sources.delete.body':
-    'Ses dépôts, leurs reports et les réglages de ses dépôts sont effacés d’aufait. Rien n’est touché sur la forge.',
+    'Ses dépôts et leurs reports sont effacés d’aufait. Les réglages des dépôts sont conservés. Rien n’est touché sur la forge.',
   'sources.edit.address':
     'L’adresse de la forge ne change pas\u00a0: le jeton partirait ailleurs. Pour lire une autre forge, ajoute une source.',
   'sources.edit.warn': 'Prévenir avant l’expiration (jours)',

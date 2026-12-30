@@ -64,8 +64,8 @@ export function createCollector(deps: Omit<CollectDeps, 'signal'>, cycle = runCy
 
   /** One cycle. It never throws: nothing that goes wrong with a source stops the others. */
   async function run(id: string, signal: AbortSignal): Promise<void> {
-    const at = now();
-    const failed = () => failures.set(id, { count: (failures.get(id)?.count ?? 0) + 1, at });
+    // Time spent waiting for the forge cannot serve as the delay after a failure.
+    const failed = () => failures.set(id, { count: (failures.get(id)?.count ?? 0) + 1, at: now() });
     try {
       await cycle(id, { ...deps, signal });
       if ((find(id)?.problem ?? null) === null) failures.delete(id);
@@ -106,6 +106,9 @@ export function createCollector(deps: Omit<CollectDeps, 'signal'>, cycle = runCy
       await running.get(id)?.done;
       // What was asked of it, before or during the wait, goes with it.
       asked.delete(id);
+      // If removal fails, the stored dates decide whether to retry an interrupted cycle.
+      tried.delete(id);
+      failures.delete(id);
       removing.delete(id);
     },
     quota(id: string): Quota | null {

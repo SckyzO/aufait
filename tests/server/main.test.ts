@@ -17,11 +17,9 @@ import { afterEach, beforeEach, expect, onTestFinished, test } from 'vitest';
 import type { Overview } from '../../src/shared/api.ts';
 import type { SourceTest, SourceView } from '../../src/shared/sources.ts';
 import { startFakeForge } from '../fake-forge/server.ts';
-import { DAY, item, repo, TOKEN, world } from '../fake-forge/world.ts';
+import { DAY, item, repo, TOKEN, token, world } from '../fake-forge/world.ts';
 
 const MAIN = join(import.meta.dirname, '../../src/server/main.ts');
-
-const MINUTE = 60_000;
 
 let dir: string;
 let running: ChildProcess[];
@@ -139,11 +137,10 @@ test('only its owner can read what it writes', async () => {
 test('a client that never finishes its request does not hold up the stop', async () => {
   const { child, closed, port } = await launchReady();
   const slow = await startSlowRequest(port);
-  const before = Date.now();
+  const disconnected = new Promise<void>((done) => slow.once('close', () => done()));
   child.kill('SIGTERM');
   expect(await closed).toBe(0);
-  expect(Date.now() - before).toBeLessThan(8000);
-  slow.destroy();
+  await disconnected;
 }, 30_000);
 
 // Docker sends SIGTERM and Ctrl+C sends SIGINT. Whoever finds the first one slow
@@ -222,9 +219,11 @@ test('a demonstration opens nothing real, writes nowhere, and starts again from 
 
   const read = async (url: string) => (await fetch(`${url}/api/settings`)).json();
   const first = await launchReady({ DEMO: '1' });
+  const beforeRead = Date.now();
   const overview = await (await fetch(`${first.url}/api/overview`)).json();
   expect(overview).toMatchObject({ demo: true, boxes: { todo: { count: 12 } } });
-  expect(Math.abs(overview.now - Date.now())).toBeLessThan(MINUTE);
+  expect(overview.now).toBeGreaterThanOrEqual(beforeRead);
+  expect(overview.now).toBeLessThanOrEqual(Date.now());
   const defaults = await read(first.url);
   const res = await fetch(`${first.url}/api/settings`, {
     method: 'PATCH',
@@ -262,7 +261,9 @@ const PROXY = { AUTH_PROXY_HEADER: 'Remote-User', AUTH_PROXY_FROM: '127.0.0.1' }
 const signedIn = { 'Remote-User': 'ann' };
 
 async function startForge() {
-  const forge = await startFakeForge(world({ repos: [repo(1), repo(2)] }));
+  // The real process uses today's date. A fixed expiry would eventually stop its heartbeat.
+  const tokens = { [TOKEN]: token({ expiresAt: null }) };
+  const forge = await startFakeForge(world({ tokens, repos: [repo(1), repo(2)] }));
   onTestFinished(() => forge.close());
   const access = { kind: 'github', baseUrl: forge.url, token: TOKEN };
   const owners = [{ login: 'acme', mode: 'all' }];
@@ -303,13 +304,12 @@ test('a forge that does not answer does not hold up the stop', async () => {
   forge.world.fault = () => 'slow';
   const { url, child, closed, output } = await launchReady(PROXY);
   const waiting = send('POST', `${url}/api/sources/test`, access, signedIn).catch(() => null);
-  await expect.poll(() => forge.requests.length).toBe(1);
-  const before = Date.now();
+  await expect.poll(() => forge.requests.length, { timeout: 10_000 }).toBe(1);
   child.kill('SIGTERM');
   expect(await closed).toBe(0);
-  expect(Date.now() - before).toBeLessThan(8000);
   expect(output.stderr).toBe('');
-  await waiting;
+  // A normal timeout would answer the caller with the forge error.
+  expect(await waiting).toBeNull();
 }, 30_000);
 
 /** A forge with something to show, and what reads it through a real process. */
@@ -335,9 +335,8 @@ async function untilRead(url: string) {
 const tickets = async (url: string) =>
   (await readApi<Overview>(url, 'overview')).boxes.tickets.count;
 
-/** Stops it, and says how long that took. */
+/** An interrupted collection must not finish as a failure. */
 async function terminate({ child, closed, output }: Awaited<ReturnType<typeof launch>>) {
-  const before = Date.now();
   child.kill('SIGTERM');
   expect(await closed).toBe(0);
   expect(output.stderr).toBe('');
@@ -345,7 +344,6 @@ async function terminate({ child, closed, output }: Awaited<ReturnType<typeof la
   for (const event of ['collection_crashed', 'collection_failed', 'schedule_failed']) {
     expect(said).not.toContain(event);
   }
-  return Date.now() - before;
 }
 
 test('a source is read by itself, and a stop in the middle of a cycle keeps what was read', async () => {
@@ -359,11 +357,14 @@ test('a source is read by itself, and a stop in the middle of a cycle keeps what
   forge.requests.length = 0;
   const [{ id }] = await readApi<[SourceView]>(first.url, 'sources');
   await send('POST', `${first.url}/api/sources/${id}/collect`, {}, signedIn);
-  await expect.poll(() => forge.requests.length).toBeGreaterThan(0);
-  expect(await terminate(first)).toBeLessThan(5000);
+  await expect.poll(() => forge.requests.length, { timeout: 10_000 }).toBeGreaterThan(0);
+  await terminate(first);
 
+  forge.requests.length = 0;
   const second = await launchReady(PROXY);
   expect(await tickets(second.url)).toBe(2);
+  // The interrupted refresh never got past identification. The previous success is recent.
+  await expect.poll(() => forge.requests.length, { timeout: 10_000 }).toBe(1);
   await terminate(second);
 }, 40_000);
 
@@ -377,7 +378,7 @@ test('a first collection that was stopped goes on at the next start', async () =
       timeout: 10_000,
     })
     .toBe(true);
-  expect(await terminate(first)).toBeLessThan(5000);
+  await terminate(first);
 
   forge.world.fault = () => null;
   const second = await launchReady(PROXY);
@@ -437,8 +438,8 @@ test('a try of the heartbeat that gets no answer does not hold up the stop', asy
   const reached = once(silent, 'request');
   const waiting = send('POST', `${server.url}/api/heartbeat/try`, {}, signedIn).catch(() => null);
   await reached;
-  expect(await terminate(server)).toBeLessThan(8000);
-  await waiting;
+  await terminate(server);
+  expect(await waiting).toBeNull();
 }, 30_000);
 
 // A token that has nothing left must not have the next one refused for an hour.

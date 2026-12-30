@@ -8,6 +8,7 @@ import {
 } from '@sckyzo/cosmos-react';
 import { Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { useSearch } from 'wouter';
 import type { SourceView } from '../../../shared/sources.ts';
 import {
   useChangeSource,
@@ -19,6 +20,7 @@ import {
 } from '../../api.ts';
 import { errorText, problemText } from '../../error-text.ts';
 import { useI18n } from '../../i18n/index.ts';
+import { progressText } from '../../parts/figures.ts';
 import { AddSource, EditSource } from './source-form.tsx';
 import { TokenForm } from './token-form.tsx';
 
@@ -44,6 +46,8 @@ export function SourcesPage({ lateMinutes }: { lateMinutes: number }) {
   const { t } = i18n;
   const demo = useSession().data?.demo ?? false;
   const sources = useSources();
+  // Where the banner of the tokens leads: a token is pasted in one place only.
+  const replace = new URLSearchParams(useSearch()).get('replace');
   const [adding, setAdding] = useState<boolean>();
   const [refused, setRefused] = useState(false);
   const [added, setAdded] = useState<string | null>(null);
@@ -85,9 +89,11 @@ export function SourcesPage({ lateMinutes }: { lateMinutes: number }) {
           key={source.id}
           source={source}
           demo={demo}
+          stale={!!sources.error}
           now={sources.dataUpdatedAt}
           lateMinutes={lateMinutes}
           focus={added === source.id}
+          replacing={replace === source.id}
           onDeleted={() => addButton.current?.focus()}
         />
       ))}
@@ -130,41 +136,58 @@ export function SourcesPage({ lateMinutes }: { lateMinutes: number }) {
 type CardProps = {
   source: SourceView;
   demo: boolean;
+  stale: boolean;
   now: number;
   lateMinutes: number;
   focus: boolean;
+  /** Its token was asked to be replaced: the form is open, and its field has the focus. */
+  replacing: boolean;
   onDeleted: () => void;
 };
 
-function SourceCard({ source, demo, now, lateMinutes, focus, onDeleted }: CardProps) {
+function SourceCard(props: CardProps) {
+  const { source, demo, now, lateMinutes, focus, replacing, onDeleted } = props;
   const i18n = useI18n();
   const { t, date } = i18n;
-  const [open, setOpen] = useState<'edit' | 'token' | null>(null);
+  const [open, setOpen] = useState<'edit' | 'token' | null>(replacing && !demo ? 'token' : null);
+  const tokenForm = useRef<HTMLDivElement>(null);
   const [confirming, setConfirming] = useState(false);
   const [refused, setRefused] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   const change = useChangeSource(source.id);
   const collect = useCollectNow(source.id);
+  const [refreshing, setRefreshing] = useState(false);
+  const acknowledged = useRef<number | null>(null);
   const remove = useDeleteSource(source.id);
   const next = useNextToken(source.id);
   const state = sourceState(source, now, lateMinutes);
   const { token, quota, problem } = source;
   const failure = change.error ?? collect.error ?? remove.error ?? next.error;
 
+  // Keep the acknowledgement until the next reading of the list.
+  const { isSuccess, reset } = collect;
+  useEffect(() => {
+    if (!isSuccess) acknowledged.current = null;
+    else if (acknowledged.current === null) acknowledged.current = now;
+    else if (acknowledged.current !== now) reset();
+  }, [isSuccess, now, reset]);
+
   useEffect(() => {
     if (focus) title.current?.focus();
   }, [focus]);
 
-  // Of a problem, its own text says it all.
+  useEffect(() => {
+    if (replacing) tokenForm.current?.querySelector('input')?.focus();
+  }, [replacing]);
+
+  const progress = progressText(source.progress, t);
   const sentence =
     state === 'problem' || state === 'pending'
       ? null
       : state !== 'first'
         ? t(`sources.state.${state}`)
-        : source.progress && source.progress.total > 0
-          ? t('sources.state.first', source.progress)
-          : t('sources.state.first.start');
+        : (progress ?? t('sources.state.first.start'));
 
   const facts: [string, string | null][] = [
     [
@@ -208,7 +231,9 @@ function SourceCard({ source, demo, now, lateMinutes, focus, onDeleted }: CardPr
         {state === 'replace' || state === 'problem' || state === 'late' ? (
           <AlertBanner intent={state === 'late' ? 'warning' : 'danger'} role="none">
             {sentence && `${sentence} `}
-            {problem && problemText(problem, i18n)}
+            {problem === 'rate_limited'
+              ? t('first.waiting')
+              : problem && problemText(problem, i18n)}
             {token.expiry === 'expired' &&
               token.expiresAt !== null &&
               ` ${t('sources.expiry.expired', { date: date(token.expiresAt) })}`}
@@ -218,8 +243,9 @@ function SourceCard({ source, demo, now, lateMinutes, focus, onDeleted }: CardPr
             {t('sources.pending.card')}
           </AlertBanner>
         ) : (
-          <p className="text-sm font-medium">{sentence}</p>
+          !(props.stale && state === 'ok') && <p className="text-sm font-medium">{sentence}</p>
         )}
+        {progress && state !== 'first' && <p className="text-sm">{progress}</p>}
         {token.expiry === 'soon' && token.expiresAt !== null && (
           <AlertBanner intent="warning" role="none">
             {t('sources.expiry.soon', { date: date(token.expiresAt) })}
@@ -251,11 +277,24 @@ function SourceCard({ source, demo, now, lateMinutes, focus, onDeleted }: CardPr
         </dl>
         <div className="flex flex-wrap gap-2">
           {!source.paused && (
-            <Button {...action(t('sources.refresh'))} onClick={() => collect.mutate()} />
+            <Button
+              {...action(t('sources.refresh'))}
+              aria-disabled={refreshing || change.isPending}
+              onClick={() => {
+                if (refreshing || change.isPending) return;
+                setRefreshing(true);
+                collect.mutate(undefined, { onSettled: () => setRefreshing(false) });
+              }}
+            />
           )}
           <Button
             {...action(t(source.paused ? 'sources.resume' : 'sources.pause'))}
-            onClick={() => change.mutate({ paused: !source.paused })}
+            aria-disabled={change.isPending || refreshing}
+            onClick={() => {
+              if (change.isPending || refreshing) return;
+              collect.reset();
+              change.mutate({ paused: !source.paused });
+            }}
           />
           <Button
             {...action(t('sources.edit'))}
@@ -270,8 +309,12 @@ function SourceCard({ source, demo, now, lateMinutes, focus, onDeleted }: CardPr
           />
           <Button {...action(t('sources.delete'))} onClick={() => setConfirming(true)} />
         </div>
-        <p role="status" className="text-sm empty:hidden">
-          {collect.isSuccess && t('sources.refreshed')}
+        <p role="status" className={collect.isSuccess ? 'text-sm' : 'sr-only'}>
+          {collect.isSuccess && !source.paused && t('sources.refreshed')}
+          {change.isSuccess &&
+            !collect.isSuccess &&
+            change.variables.paused === source.paused &&
+            t(source.paused ? 'sources.state.paused' : 'sources.resumed')}
         </p>
         {refused && <AlertBanner intent="warning">{t('error.demo')}</AlertBanner>}
         {failure && <AlertBanner intent="danger">{errorText(failure, i18n)}</AlertBanner>}
@@ -284,7 +327,11 @@ function SourceCard({ source, demo, now, lateMinutes, focus, onDeleted }: CardPr
             }}
           />
         )}
-        {open === 'token' && <TokenForm source={source} />}
+        {open === 'token' && (
+          <div ref={tokenForm}>
+            <TokenForm source={source} />
+          </div>
+        )}
       </div>
       <ConfirmationModal
         open={confirming}
@@ -296,7 +343,8 @@ function SourceCard({ source, demo, now, lateMinutes, focus, onDeleted }: CardPr
         onClose={() => setConfirming(false)}
         onDiscard={() => {
           setConfirming(false);
-          remove.mutate(undefined, { onSuccess: onDeleted });
+          // Refetching the list unmounts this card before a per-call callback can run.
+          void remove.mutateAsync().then(onDeleted, () => {});
         }}
       />
     </SectionCard>

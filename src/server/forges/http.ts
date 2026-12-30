@@ -8,7 +8,7 @@ import { ForgeError, type Http, type HttpResponse } from './connector.ts';
 export type CallKind = 'graphql' | 'rest' | 'search';
 /** What may be asked of a forge. `take` waits until the call is allowed. */
 export type Budget = {
-  take(kind: CallKind, cost: number): Promise<void>;
+  take(kind: CallKind, cost: number, signal?: AbortSignal): Promise<void>;
   report(kind: CallKind, remaining: number, resetAt: number): void;
 };
 
@@ -38,7 +38,7 @@ export function createHttp(deps: {
     let url = address;
     for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
       signal.throwIfAborted();
-      await unlessAborted(budget.take(kind, 1), signal);
+      await unlessAborted(budget.take(kind, 1, signal), signal);
       const response = await send(name, url, { ...init, headers, redirect: 'manual' });
       const date = Date.parse(response.headers.get('date') ?? '');
       if (Number.isFinite(date)) offset = date - now();

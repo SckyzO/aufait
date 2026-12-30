@@ -1,12 +1,14 @@
 import { EmptyState, SectionCard } from '@sckyzo/cosmos-react';
-import { Check } from 'lucide-react';
+import { Check, CircleHelp } from 'lucide-react';
 import type { RepoRow } from '../../shared/api.ts';
 import { useI18n } from '../i18n/index.ts';
 import type { OpenSubset } from './count.tsx';
 import { nextRepos } from './figures.ts';
 import { RepoList } from './repo-list.tsx';
 
-export function NextRepos({ repos, onOpen }: { repos: RepoRow[]; onOpen: OpenSubset }) {
+type NextProps = { repos: RepoRow[]; onOpen: OpenSubset; complete: boolean };
+
+export function NextRepos({ repos, onOpen, complete }: NextProps) {
   const { t } = useI18n();
   const next = nextRepos(repos);
   return (
@@ -14,7 +16,11 @@ export function NextRepos({ repos, onOpen }: { repos: RepoRow[]; onOpen: OpenSub
       {next.length > 0 ? (
         <RepoList repos={next} onOpen={onOpen} />
       ) : (
-        <EmptyState compact icon={Check} title={t('next.none')} />
+        <EmptyState
+          compact
+          icon={complete ? Check : CircleHelp}
+          title={t(complete ? 'next.none' : 'overview.never_synced')}
+        />
       )}
     </SectionCard>
   );

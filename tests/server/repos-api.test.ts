@@ -65,6 +65,17 @@ describe('the repositories', () => {
     expect(body).toMatchObject({ follow: 'mine', choice: { follow: 'mine', pinned: true } });
   });
 
+  test('repository settings survive removing and adding the same source', async () => {
+    const { add, choose, collect, list, send } = await start();
+    await choose(2, { pinned: true, follow: 'hidden' });
+    expect((await send('DELETE', '/api/sources/1')).status).toBe(204);
+    expect(await list()).toEqual([]);
+    const again = await add();
+    await collect(again.id);
+    const repo = (await list()).find(({ name }) => name === 'widget-2');
+    expect(repo?.choice).toEqual({ pinned: true, follow: 'hidden' });
+  });
+
   test('one that is followed from now on is read at once, unless it already was', async () => {
     const { choose, collector, stores, host } = await start();
     await choose(3, { follow: 'full' });

@@ -50,9 +50,11 @@ test.describe('without a session', () => {
 
     await page.locator('[name="code"]').fill(process.env['SETUP_CODE']!);
     await submit(page);
-    await expect(page.getByText('No source', { exact: true })).toBeVisible();
+    // The setup leads to where the first source is added.
+    await expect(page).toHaveURL('http://fresh:8080/settings/sources');
+    await expect(heading(page, 'Settings')).toBeVisible();
     await page.reload();
-    await expect(page.getByText('No source', { exact: true })).toBeVisible();
+    await expect(heading(page, 'Settings')).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
 
     await page.getByRole('button', { name: 'Sign out' }).click();
@@ -66,7 +68,9 @@ test.describe('without a session', () => {
     await wasRefused(said);
     await page.locator('[name="password"]').fill(password);
     await submit(page);
-    await expect(page.getByText('No source', { exact: true })).toBeVisible();
+    // Back where I was before signing out.
+    await expect(heading(page, 'Settings')).toBeVisible();
+    await expect(page).toHaveURL('http://fresh:8080/settings/sources');
   });
 
   // ./devctl e2e has replaced the container since the password was chosen.

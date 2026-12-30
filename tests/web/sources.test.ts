@@ -26,7 +26,7 @@ const source = (fields: Partial<SourceView> = {}): SourceView => ({
   unreadableRepos: 0,
   problem: null,
   progress: null,
-  token: { expiresAt: NOW + 90 * 86_400_000, expiry: 'ok', replacement: null },
+  token: { expiresAt: NOW + 90 * 86_400_000, expiry: 'ok', approval: false, replacement: null },
   baseUrl: 'https://github.com',
   publicUrl: 'https://github.com',
   everyMinutes: 10,
@@ -91,6 +91,10 @@ describe('how often the list is read again', () => {
   test.each<[number, Partial<SourceView>]>([
     [60_000, {}],
     [60_000, { paused: true, lastSuccessAt: null }],
+    [60_000, { paused: true, lastSuccessAt: null, problem: 'no_access' }],
+    [60_000, { paused: true, token: { ...token, replacement: { missing: 2 } } }],
+    [60_000, { lastSuccessAt: null, problem: 'rate_limited' }],
+    [60_000, { lastSuccessAt: null, problem: 'unauthorized' }],
     [soon, { lastSuccessAt: null }],
     [soon, { progress: { done: 1, total: 9 } }],
     [soon, { problem: 'no_access' }],
@@ -100,7 +104,11 @@ describe('how often the list is read again', () => {
   });
 });
 
-function screen(path: string, sources: SourceView[], { demo = false, search = '' } = {}) {
+function screen(
+  path: string,
+  sources: SourceView[],
+  { demo = false, search = '', failed = false } = {}
+) {
   const client = createClient();
   client.setQueryData(['session'], { state: 'open', demo, mode: demo ? 'demo' : 'password' });
   client.setQueryData(['settings'], {
@@ -108,6 +116,10 @@ function screen(path: string, sources: SourceView[], { demo = false, search = ''
     general: { language: 'en', weeks: 12 },
   });
   client.setQueryData(['sources'], sources, { updatedAt: NOW });
+  if (failed) {
+    const query = client.getQueryCache().find({ queryKey: ['sources'] });
+    query!.setState({ error: new ApiError('unreachable'), status: 'error' });
+  }
   client.setQueryData(['forges'], [{ kind: 'github', defaultUrl: 'https://github.com' }]);
   const app = h(Router, { ssrPath: path, ssrSearch: search, children: h(App) });
   return renderToStaticMarkup(h(QueryClientProvider, { client }, app));
@@ -123,6 +135,13 @@ test('what a source does not know takes no line', () => {
   const html = screen('/settings/sources', [source({ me: null, rights: null })]);
   expect(html).toContain('Work');
   expect(html).not.toMatch(/Account|Rights|this hour|Create/);
+});
+
+test('a failed refresh cannot still say the source is up to date', () => {
+  const html = screen('/settings/sources', [source()], { failed: true });
+  expect(html.includes('Sources not loaded')).toBe(true);
+  expect(html.includes('Up to date.')).toBe(false);
+  expect(html.includes(createI18n('en').date(source().lastSuccessAt!))).toBe(true);
 });
 
 test('a source shows its account, its rights and its quota', () => {
@@ -141,6 +160,24 @@ test('a source saved to wait for its approval is not shown as broken', () => {
   const i18n = createI18n('en');
   expect(html).toContain(i18n.t('sources.pending.title'));
   expect(html).not.toContain(i18n.t('source.problem.no_access'));
+});
+
+test('losing one owner says nothing about the others or why access was lost', () => {
+  const owners = [...source().owners, { login: 'ann', kind: 'user', mode: 'all' } as const];
+  for (const lastSuccessAt of [null, NOW]) {
+    const work = source({ owners, problem: 'no_access', lastSuccessAt });
+    const html = screen('/settings/sources', [work]);
+    expect(/reads no repository|has to approve/.test(html)).toBe(false);
+  }
+});
+
+test('the source keeps its first progress when it has to wait', () => {
+  for (const problem of ['rate_limited', 'no_access', 'unauthorized', 'unreachable'] as const) {
+    const progress = { done: 1, total: 2 };
+    const html = screen('/settings/sources', [source({ problem, lastSuccessAt: null, progress })]);
+    expect(html.includes('1 repository read out of 2'), problem).toBe(true);
+    if (problem === 'rate_limited') expect(html.includes('Try again later')).toBe(false);
+  }
 });
 
 test('a replacement says that the old token serves until the approval', () => {

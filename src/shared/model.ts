@@ -74,6 +74,7 @@ export type SourceStatus = {
   token: {
     expiresAt: number | null;
     expiry: Expiry;
+    approval: boolean; // an organisation is read: its administrator has to approve the next one
     replacement: { missing: number } | null; // a new token that does not read everything yet
   };
 };

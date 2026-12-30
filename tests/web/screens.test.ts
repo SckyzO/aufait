@@ -86,6 +86,109 @@ test('the outage precedes even the last sync in the header', () => {
   expect(html.indexOf('Synced 11 days ago')).toBeGreaterThan(warning);
 });
 
+test.each(['/', '/inbox'])('a first collection can fail after reading some data on %s', (path) => {
+  const data = view('empty');
+  const figures = data.overview();
+  const first = figures.sources[0]!;
+  first.lastSuccessAt = null;
+  first.late = true;
+  first.progress = { done: 1, total: 2 };
+  for (const problem of ['unauthorized', 'no_access', 'unreachable', 'rate_limited'] as const) {
+    first.problem = problem;
+    const html = screen(path, { ...data, overview: () => figures });
+    expect(html.includes('nothing has been read'), problem).toBe(false);
+    expect(html.includes('1 repository read out of 2'), problem).toBe(true);
+  }
+});
+
+test('a search may have saved my items before the first full repository reading', () => {
+  const data = view('normal');
+  const figures = data.overview();
+  const first = figures.sources[0]!;
+  first.problem = 'unreachable';
+  first.late = true;
+  first.lastSuccessAt = null;
+  first.progress = { done: 0, total: 2 };
+  expect(screen('/', { ...data, overview: () => figures }).includes('leave this source out')).toBe(
+    false
+  );
+});
+
+test('waiting for the first listing cannot establish an empty backlog', () => {
+  const source = view('normal').overview().sources[0]!;
+  source.lastSuccessAt = null;
+  source.progress = { done: 0, total: 0 };
+  source.unreadableRepos = 0;
+  const initial = buildView({
+    snapshot: { repos: [], items: [], spaces: [], sources: [source] },
+    marks: [],
+    visitRef: null,
+    options: OPT,
+    spaceId: null,
+    weeks: 12,
+    lateMinutes: 120,
+    demo: false,
+  });
+  const html = screen('/', initial);
+  expect(html.includes('First collection under way')).toBe(true);
+  const { t } = createI18n('en');
+  const claims = [
+    'box.nudge.none',
+    'box.ci_failed.none',
+    'stock.none',
+    'next.none',
+    'map.none',
+    'flow.flat',
+  ] as const;
+  expect(claims.filter((key) => html.includes(t(key)))).toEqual([]);
+});
+
+test('a last success can include unreadable repositories and precede partial updates', () => {
+  const data = view('empty');
+  const figures = data.overview();
+  const work = figures.sources[0]!;
+  work.unreadableRepos = 1;
+  work.late = true;
+  for (const problem of ['no_access', 'unauthorized', 'unreachable'] as const) {
+    work.problem = problem;
+    work.lastSuccessAt = NOW - 3 * 3_600_000;
+    const html = screen('/', { ...data, overview: () => figures });
+    const date = createI18n('en').date(work.lastSuccessAt);
+    expect(html.includes(`Last success: ${date}`), problem).toBe(true);
+    const inaccurate = /Last complete figures|have not moved|figures of this source stop/;
+    expect(inaccurate.test(html)).toBe(false);
+  }
+});
+
+test('a source that is late still leaves what the period showed', () => {
+  const data = view('normal');
+  const figures = data.overview();
+  const title = /The backlog (grew by|shrank by|is steady)/;
+  expect(title.test(screen('/', data))).toBe(true);
+  figures.sources[0]!.late = true;
+  expect(title.test(screen('/', { ...data, overview: () => figures }))).toBe(true);
+});
+
+test('a dead token says that reading has stopped, read before or not', () => {
+  const data = view('empty');
+  const figures = data.overview();
+  const work = figures.sources[0]!;
+  Object.assign(work, { problem: 'unauthorized', late: true });
+  for (const lastSuccessAt of [NOW - 3 * 3_600_000, null]) {
+    work.lastSuccessAt = lastSuccessAt;
+    const html = screen('/', { ...data, overview: () => figures });
+    expect(html.includes('Reading has stopped.'), String(lastSuccessAt)).toBe(true);
+  }
+});
+
+test('the date says nothing of a paused source, so it is counted beside it', () => {
+  const data = view('normal');
+  const figures = data.overview();
+  expect(screen('/', data)).not.toContain('source paused');
+  figures.sources[0]!.paused = true;
+  expect(screen('/', { ...data, overview: () => figures })).toContain('1 source paused.');
+});
+
 test('the empty inbox says how many repositories could not be read', () => {
   const html = screen('/inbox', view('empty'));
   expect(html).toContain('All done');

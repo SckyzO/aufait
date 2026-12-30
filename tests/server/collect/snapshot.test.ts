@@ -190,7 +190,7 @@ test('what is stored comes out as the rules read it, with links to the public ad
         unreadableRepos: 0,
         problem: null,
         progress: null,
-        token: { expiresAt: null, expiry: 'unknown', replacement: null },
+        token: { expiresAt: null, expiry: 'unknown', approval: true, replacement: null },
       },
     ],
   });
@@ -335,12 +335,22 @@ describe('what a source says', () => {
     expect(status().token).toEqual({
       expiresAt: NOW + 31 * DAY,
       expiry: 'ok',
+      approval: true,
       replacement: null,
     });
     clock += DAY;
     expect(status().token.expiry).toBe('soon');
     clock += 30 * DAY;
     expect(status().token.expiry).toBe('expired');
+  });
+
+  test.each<[boolean, SourceOwner['kind'][]]>([
+    [true, ['user', 'org']],
+    [false, ['user']],
+    [false, []],
+  ])('a next token needs an approval: %s, with the owners %j', (approval, kinds) => {
+    addSource(kinds.map((kind, i) => ({ login: `owner-${i}`, kind, mode: 'all' })));
+    expect(status().token.approval).toBe(approval);
   });
 
   test('what a waiting token does not read yet, nothing until it has been counted', () => {

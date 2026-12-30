@@ -133,6 +133,7 @@ export function AddSource({
   const resultTitle = useId();
   const test = useTestToken();
   const add = useAddSource();
+  const [saving, setSaving] = useState(false);
 
   const found = test.data && 'login' in test.data ? test.data : null;
   const waiting = test.data && 'problem' in test.data && test.data.problem === 'no_access';
@@ -162,6 +163,8 @@ export function AddSource({
     test.reset();
     add.reset();
     setPicks({});
+    setPendingOwner(undefined);
+    setPendingMode(undefined);
     setMistakes({});
   };
 
@@ -187,6 +190,7 @@ export function AddSource({
     };
     setMistakes(wrong);
     if (Object.keys(wrong).length > 0 || !baseUrl || !links) return;
+    setSaving(true);
     add.mutate(
       {
         kind,
@@ -198,6 +202,7 @@ export function AddSource({
         readToken: () => readToken(tokenField.current),
       },
       {
+        onError: () => setSaving(false),
         onSuccess: (source) => {
           if (tokenField.current) tokenField.current.value = '';
           onAdded(source.id);
@@ -209,7 +214,7 @@ export function AddSource({
   const ready = found !== null || waiting === true;
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (test.isPending || add.isPending) return;
+    if (test.isPending || saving) return;
     if (ready) save();
     else runTest();
   };
@@ -224,7 +229,7 @@ export function AddSource({
           <LoadingState />
         )
       ) : (
-        <form ref={form} onSubmit={submit} noValidate className="grid gap-6">
+        <form ref={form} onSubmit={submit} noValidate inert={saving} className="grid gap-6">
           <Select
             label={t('sources.forge')}
             value={kind}
@@ -290,6 +295,7 @@ export function AddSource({
             type={ready ? 'button' : 'submit'}
             variant={ready ? 'secondary' : 'primary'}
             loading={test.isPending}
+            disabled={saving}
             onClick={ready ? runTest : undefined}
             className="justify-self-start"
           >
@@ -423,7 +429,7 @@ export function AddSource({
           {add.error && <AlertBanner intent="danger">{errorText(add.error, i18n)}</AlertBanner>}
           <div className="flex flex-wrap gap-3">
             {ready && (
-              <Button type="submit" loading={add.isPending}>
+              <Button type="submit" loading={saving}>
                 {t('sources.save')}
               </Button>
             )}
@@ -445,6 +451,8 @@ type Field = 'address' | 'public' | 'token' | 'name' | 'owner' | 'owners';
 export function EditSource({ source, onDone }: { source: SourceView; onDone: () => void }) {
   const i18n = useI18n();
   const { t } = i18n;
+  // A refresh may bring changes from another tab while this form is open.
+  const [initial] = useState(source);
   const [name, setName] = useState(source.name);
   const [publicAddress, setPublicAddress] = useState(source.publicUrl);
   const [every, setEvery] = useState(source.everyMinutes);
@@ -485,7 +493,7 @@ export function EditSource({ source, onDone }: { source: SourceView; onDone: () 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (change.isPending) return;
-    const publicUrl = addressOf(publicAddress);
+    const publicUrl = publicAddress.trim() === '' ? source.baseUrl : addressOf(publicAddress);
     const days = sourcePatchBody.shape.warnDays.safeParse(Number(warnDays));
     const all = withOther();
     const wrong: typeof mistakes = {
@@ -500,26 +508,26 @@ export function EditSource({ source, onDone }: { source: SourceView; onDone: () 
     setOther('');
     // Sending the owners as they were would start a collection for nothing.
     const moved =
-      all.length !== source.owners.length ||
+      all.length !== initial.owners.length ||
       all.some(
-        (one, i) => one.login !== source.owners[i]!.login || one.mode !== source.owners[i]!.mode
+        (one, i) => one.login !== initial.owners[i]!.login || one.mode !== initial.owners[i]!.mode
       );
     change.mutate(
       {
-        name,
-        publicUrl,
-        everyMinutes: every,
-        warnDays: Number(warnDays),
+        ...(name !== initial.name && { name }),
+        ...(publicUrl !== initial.publicUrl && { publicUrl }),
+        ...(every !== initial.everyMinutes && { everyMinutes: every }),
+        ...(Number(warnDays) !== initial.warnDays && { warnDays: Number(warnDays) }),
         ...(moved && { owners: all }),
       },
       { onSuccess: onDone }
     );
   };
 
-  const removed = source.owners.filter(({ login }) => !owners.some((o) => same(o.login, login)));
+  const removed = initial.owners.filter(({ login }) => !owners.some((o) => same(o.login, login)));
 
   return (
-    <form ref={form} onSubmit={submit} noValidate className="grid gap-4">
+    <form ref={form} onSubmit={submit} noValidate inert={change.isPending} className="grid gap-4">
       <p className="text-sm text-gray-600 dark:text-gray-400">{t('sources.edit.address')}</p>
       <Input
         label={t('sources.name')}

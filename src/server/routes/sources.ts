@@ -250,7 +250,7 @@ export function sourcesRoutes(deps: {
     .patch('/sources/:id', async (c) => {
       const { owners: chosen, ...options } = await readBody(c, sourcePatchBody);
       if (chosen?.length === 0) throw new HTTPException(400);
-      const { id, owners, me } = find(c.req.param('id'));
+      const { id, owners, me, paused } = find(c.req.param('id'));
       const known = stores.forge
         .repos()
         .filter(({ sourceId }) => sourceId === id)
@@ -261,7 +261,7 @@ export function sourcesRoutes(deps: {
           ...(chosen && { owners: toOwners(chosen, [...known, ...owners], me) }),
         });
         // There is something to read that was not.
-        if (chosen || options.paused === false) collector.request(id);
+        if (chosen || (paused && options.paused === false)) collector.request(id);
         return c.json<SourceView>(viewOf(id));
       });
     })

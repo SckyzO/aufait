@@ -4,9 +4,9 @@ import type { Overview } from '../../shared/api.ts';
 import { useI18n } from '../i18n/index.ts';
 import { Count, type OpenSubset } from './count.tsx';
 
-type BoxesProps = { overview: Overview; onOpen: OpenSubset; calm: boolean };
+type BoxesProps = { overview: Overview; onOpen: OpenSubset; complete: boolean };
 
-export function Boxes({ overview, onOpen, calm }: BoxesProps) {
+export function Boxes({ overview, onOpen, complete }: BoxesProps) {
   const { t, ago, date } = useI18n();
   const { boxes, now, visitRef } = overview;
   const { todo, nudge, ci_failed: red, bots } = boxes;
@@ -21,7 +21,8 @@ export function Boxes({ overview, onOpen, calm }: BoxesProps) {
     onClick: () => onOpen(subset),
   });
 
-  const nothing = calm ? t('box.todo.none') : t('box.todo.unknown');
+  const empty = (key: 'box.todo.none' | 'box.nudge.none' | 'box.ci_failed.none') =>
+    t(complete ? key : 'box.todo.unknown');
   return (
     <KpiGrid minCardWidth="9rem">
       <KpiCard
@@ -29,7 +30,11 @@ export function Boxes({ overview, onOpen, calm }: BoxesProps) {
         icon={Inbox}
         intent="brand"
         variant={todo.count > 0 ? 'solid' : 'outline'}
-        sub={todo.oldest === null ? nothing : t('box.todo.oldest', { ago: ago(todo.oldest, now) })}
+        sub={
+          todo.oldest === null
+            ? empty('box.todo.none')
+            : t('box.todo.oldest', { ago: ago(todo.oldest, now) })
+        }
       />
       {/* On the first visit there is nothing to compare with: a zero would say that nothing happened. */}
       <KpiCard
@@ -41,7 +46,7 @@ export function Boxes({ overview, onOpen, calm }: BoxesProps) {
         {...box('nudge')}
         icon={Hourglass}
         iconIntent="warning"
-        sub={nudge.waiting > 0 ? t('box.nudge', { count: nudge.waiting }) : t('box.nudge.none')}
+        sub={nudge.waiting > 0 ? t('box.nudge', { count: nudge.waiting }) : empty('box.nudge.none')}
       />
       <KpiCard
         {...box('ci_failed')}
@@ -49,7 +54,7 @@ export function Boxes({ overview, onOpen, calm }: BoxesProps) {
         iconIntent="danger"
         sub={
           red.first === null
-            ? t('box.ci_failed.none')
+            ? empty('box.ci_failed.none')
             : t('box.ci_failed', { count: red.count, name: red.first })
         }
       />

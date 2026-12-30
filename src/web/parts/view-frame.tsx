@@ -1,6 +1,7 @@
 import {
   AlertBanner,
   Badge,
+  Button,
   EmptyState,
   ErrorState,
   LoadingState,
@@ -9,13 +10,16 @@ import {
 } from '@sckyzo/cosmos-react';
 import { Unplug } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect } from 'react';
-import { useSearch, useSearchParams } from 'wouter';
+import { useLocation, useSearch, useSearchParams } from 'wouter';
 import type { ViewContext } from '../../shared/api.ts';
 import { ApiError } from '../api.ts';
 import { errorText } from '../error-text.ts';
-import { type Filter, filterQuery, readFilter, type Weeks } from '../filter.ts';
+import { type Filter, filterQuery, pageHref, readFilter, type Weeks } from '../filter.ts';
 import { useI18n } from '../i18n/index.ts';
-import { LateBanner } from './late-banner.tsx';
+import { notices } from './figures.ts';
+import { FirstCollection } from './first-collection.tsx';
+import { LateBanner, NoAccessBanner } from './late-banner.tsx';
+import { TokenBanner } from './token-banner.tsx';
 
 /** The space and the period of the address. The rest of it stays as it is. */
 export function useFilter(defaultWeeks: Weeks) {
@@ -62,6 +66,8 @@ export function ViewFrame(props: ViewFrameProps) {
   const { overview, queries, filter, onFilter } = props;
   const i18n = useI18n();
   const { t, date } = i18n;
+  const [, navigate] = useLocation();
+  const search = useSearch();
   const failed = queries.find(({ error }) => error !== null);
   const error = failed?.error ?? null;
 
@@ -92,8 +98,10 @@ export function ViewFrame(props: ViewFrameProps) {
 
   const { sources, spaces } = overview;
   const isOutdated = queries.some(({ isPlaceholderData }) => isPlaceholderData);
+  const said = notices(sources);
   return (
     <>
+      <TokenBanner sources={said.tokens} />
       {failed?.error && (
         <AlertBanner
           role="status"
@@ -103,7 +111,9 @@ export function ViewFrame(props: ViewFrameProps) {
           {errorText(failed.error, i18n)}
         </AlertBanner>
       )}
-      <LateBanner overview={overview} />
+      <LateBanner sources={said.late} now={overview.now} />
+      <NoAccessBanner sources={said.noAccess} />
+      <FirstCollection all={sources} collecting={said.first} />
       <PageHeader
         as="h1"
         title={props.title ?? props.name}
@@ -130,7 +140,17 @@ export function ViewFrame(props: ViewFrameProps) {
         }
       />
       {sources.length === 0 ? (
-        <EmptyState icon={Unplug} title={t('source.none')} description={t('source.none.help')} />
+        <EmptyState
+          icon={Unplug}
+          intent="brand"
+          title={t('source.none')}
+          description={t('source.none.help')}
+          action={
+            <Button onClick={() => navigate(pageHref('/settings/sources', search))}>
+              {t('sources.add')}
+            </Button>
+          }
+        />
       ) : (
         // The figures of the previous filter, for the moment it takes to read the new ones. They
         // fade if it lasts.

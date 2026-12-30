@@ -6,6 +6,8 @@ import { createSnapshot } from '../../src/server/collect/snapshot.ts';
 import { openDatabase } from '../../src/server/db/database.ts';
 import type { Run } from '../../src/server/db/sources.ts';
 import { createStores, type Stores } from '../../src/server/db/stores.ts';
+import { ForgeError } from '../../src/server/forges/connector.ts';
+import { createHttp } from '../../src/server/forges/http.ts';
 import { createLogger } from '../../src/server/log.ts';
 import type { Vault } from '../../src/server/secrets.ts';
 
@@ -41,10 +43,12 @@ const failWith =
 function hang() {
   const pending: (() => void)[] = [];
   const behaviour: Behaviour = (id, { signal }) => {
+    const startedAt = now();
+    saveRun(id, { lastTryAt: startedAt });
     const { promise, resolve, reject } = Promise.withResolvers<void>();
     signal.addEventListener('abort', () => reject(signal.reason));
     pending.push(() => {
-      succeed(id, {} as CollectDeps);
+      saveRun(id, { lastSuccessAt: startedAt, problem: null, resumeAt: null });
       resolve();
     });
     return promise;
@@ -182,14 +186,59 @@ describe('when a source is read', () => {
     behaviour = failWith('unreachable');
     addSource();
     start();
-    await pass(35 * MINUTE);
-    expect(minutes()).toEqual([0, 1, 3, 7, 15, 25, 35]);
+    await pass(65 * MINUTE);
+    expect(minutes()).toEqual([0, 1, 3, 7, 15, 25, 35, 45, 55, 65]);
     behaviour = succeed;
     await pass(10 * MINUTE);
     behaviour = failWith('unreachable');
     await pass(14 * MINUTE);
     // A success started the count again.
-    expect(minutes().slice(7)).toEqual([45, 55, 56, 58]);
+    expect(minutes().slice(10)).toEqual([75, 85, 86, 88]);
+  });
+
+  test('a new interval applies to the cycle in progress, without overlap or catch-up', async () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    behaviour = async (id) => {
+      const at = now();
+      await promise;
+      saveRun(id, { lastTryAt: at, lastSuccessAt: at });
+    };
+    const id = addSource();
+    start();
+    stores.sources.update(id, { everyMinutes: 5 });
+    await pass(12 * MINUTE);
+    expect(read()).toBe(1);
+    resolve();
+    await pass(15 * SECOND);
+    stores.sources.update(id, { everyMinutes: 30 });
+    await pass(30 * MINUTE);
+    expect(minutes()).toEqual([0, 12.25, 42.25]);
+  });
+
+  test('two sources sharing an allowance wait through a restart, even on demand', async () => {
+    const one = addSource({ run: { me: 'Ann' } });
+    const two = addSource({ run: { me: 'ann' } });
+    budgets.of('code.example.com', 'Ann').report('rest', 0, NOW + 50 * MINUTE);
+    behaviour = async (id, deps) => {
+      const account = stores.sources.all().find((source) => source.id === id)!.me!;
+      try {
+        await deps.budgets.of('code.example.com', account).take('rest', 1);
+        succeed(id, deps);
+      } catch (error) {
+        if (!(error instanceof ForgeError)) throw error;
+        saveRun(id, { lastTryAt: now(), problem: error.problem, resumeAt: error.resumeAt });
+      }
+    };
+    const first = start();
+    await pass(MINUTE);
+    await first.stop();
+    budgets = createBudgets(now);
+    const second = start();
+    second.request(one);
+    await pass(49 * MINUTE - SECOND);
+    expect([read(one), read(two)]).toEqual([1, 1]);
+    await pass(MINUTE);
+    expect(minutes()).toEqual([0, 0, 50, 50]);
   });
 
   test('at once when the clock is set back while it fails', async () => {
@@ -200,6 +249,23 @@ describe('when a source is read', () => {
     vi.setSystemTime(NOW - HOUR);
     await pass(15 * SECOND);
     expect(read()).toBe(2);
+  });
+
+  test('a slow failure still leaves a minute before the first retry', async () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    behaviour = async (id) => {
+      const lastTryAt = now();
+      await promise;
+      saveRun(id, { lastTryAt, problem: 'unreachable' });
+    };
+    addSource();
+    start();
+    await pass(12 * MINUTE);
+    resolve();
+    await pass(MINUTE - SECOND);
+    expect(minutes()).toEqual([0]);
+    await pass(SECOND);
+    expect(minutes()).toEqual([0, 13]);
   });
 
   test('never before the forge says so, and then once', async () => {
@@ -304,6 +370,38 @@ test('sources do not wait for each other', async () => {
   expect(read()).toBe(12);
 });
 
+test('a silent forge times out, gets a retry and recovers', async () => {
+  const id = addSource({ run: { me: 'ann' } });
+  const budget = budgets.of('code.example.com', 'ann');
+  const fetch = vi.fn<typeof globalThis.fetch>().mockImplementationOnce(async (_, init) => {
+    const signal = init!.signal!;
+    return new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason));
+    });
+  });
+  fetch.mockResolvedValueOnce(Response.json({}));
+  behaviour = async (given, deps) => {
+    const http = createHttp({ fetch, budget, now, signal: deps.signal });
+    try {
+      await http.get('https://code.example.com/user', {});
+      succeed(given, deps);
+    } catch (error) {
+      if (!(error instanceof ForgeError)) throw error;
+      saveRun(given, { problem: error.problem });
+    }
+  };
+  start();
+  await pass(30 * SECOND);
+  expect(stores.sources.all()[0]?.problem).toBe('unreachable');
+  await pass(MINUTE - SECOND);
+  expect(read(id)).toBe(1);
+  await pass(SECOND);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(stores.sources.all()[0]?.problem).toBeNull();
+  await pass(10 * MINUTE - SECOND);
+  expect(read(id)).toBe(2);
+});
+
 test('a cycle that breaks leaves the others, and is tried again', async () => {
   const broken = addSource();
   const fine = addSource({ name: 'Home' });
@@ -337,6 +435,26 @@ test('a database that cannot be read does not stop the clock', async () => {
 });
 
 describe('a source that is removed', () => {
+  test('does not spend the other source’s allowance after its wait was cancelled', async () => {
+    const id = addSource({ run: { me: 'ann' } });
+    const other = addSource({ run: { me: 'Ann' } });
+    const budget = budgets.of('code.example.com', 'ann');
+    budget.report('rest', 0, NOW + MINUTE);
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    behaviour = (given, deps) => {
+      if (given === other) return succeed(given, deps);
+      const http = createHttp({ fetch, budget, now, signal: deps.signal });
+      return http.get('https://code.example.com/user', {});
+    };
+    const collector = start();
+    await pass(SECOND);
+    await collector.stop(id);
+    stores.sources.remove(id);
+    await pass(MINUTE);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(collector.quota(other)?.rest.used).toBe(0);
+  });
+
   test('has its cycle interrupted, and none starts before it is gone', async () => {
     behaviour = hang().behaviour;
     const id = addSource();
@@ -383,13 +501,19 @@ describe('a source that is removed', () => {
   });
 
   test('keeps nothing of what was asked for it while it was stopping', async () => {
-    const at = NOW - MINUTE;
-    behaviour = hang().behaviour;
-    const id = addSource({ run: { lastTryAt: at, lastSuccessAt: at } });
+    // The cycle is finishing successfully when removal starts. An interrupted one would
+    // itself need a retry, hiding whether the extra request was dropped.
+    const { promise, resolve } = Promise.withResolvers<void>();
+    behaviour = async (id, deps) => {
+      await promise;
+      succeed(id, deps);
+    };
+    const id = addSource();
     const collector = start();
     collector.request(id);
     const stopping = collector.stop(id);
     collector.request(id);
+    resolve();
     await stopping;
     await pass(MINUTE);
     expect(read()).toBe(1);

@@ -66,9 +66,10 @@ function createBudget(now: () => number): AccountBudget {
   }
 
   return {
-    async take(kind, cost) {
+    async take(kind, cost, signal) {
       // Again after each wait: another call may have taken the place.
       for (;;) {
+        signal?.throwIfAborted();
         const at = opensAt(kind, cost);
         const wait = at - now();
         if (wait <= 0) break;

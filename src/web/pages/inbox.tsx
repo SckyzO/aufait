@@ -21,7 +21,7 @@ type InboxProps = { defaultWeeks: Weeks; lists: ReturnType<typeof useInbox> };
 
 export function InboxPage({ defaultWeeks, lists }: InboxProps) {
   const i18n = useI18n();
-  const { t, ago } = i18n;
+  const { t } = i18n;
   const search = useSearch();
   const list = readList(search);
   const { filter, setFilter } = useFilter(defaultWeeks);
@@ -33,11 +33,7 @@ export function InboxPage({ defaultWeeks, lists }: InboxProps) {
       name={t('inbox.title')}
       problem={t('problem.inbox')}
       title={t('inbox.title')}
-      description={
-        overview && oldest !== undefined && oldest !== Infinity
-          ? `${t('subset.todo')}, ${t('box.todo.oldest', { ago: ago(oldest, overview.now) })}`
-          : undefined
-      }
+      description={overview && descriptionOf(overview, oldest, i18n)}
       overview={overview}
       queries={[lists]}
       filter={filter}
@@ -76,6 +72,20 @@ export function InboxPage({ defaultWeeks, lists }: InboxProps) {
       )}
     </ViewFrame>
   );
+}
+
+function descriptionOf(
+  { now, sources }: ViewContext,
+  oldest: number | undefined,
+  { t, ago }: I18n
+): string | undefined {
+  const texts = [];
+  if (oldest !== undefined && oldest !== Infinity) {
+    texts.push(`${t('subset.todo')}, ${t('box.todo.oldest', { ago: ago(oldest, now) })}`);
+  }
+  const missing = unreadable(sources);
+  if (missing > 0) texts.push(t('overview.unreadable', { count: missing }));
+  return texts.join('. ') || undefined;
 }
 
 type ListCardProps = { list: keyof Inbox; items: ItemRow[]; overview: ViewContext; stale: boolean };

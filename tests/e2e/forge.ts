@@ -12,6 +12,8 @@ export const FORGE = 'http://github:8080';
  */
 export const FORGE_ADDED = 'http://github-added:8080';
 export const FORGE_PENDING = 'http://github-pending:8080';
+export const FORGE_FIGURES = 'http://github-figures:8080';
+export const FORGE_WAITING = 'http://github-waiting:8080';
 export const TOKEN = 'token-of-ann';
 /** Waits for the approval of the organisation. */
 export const PENDING = 'pending-token-of-ann';

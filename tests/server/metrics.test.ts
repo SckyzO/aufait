@@ -19,7 +19,7 @@ const status = (fields: Partial<SourceStatus> = {}): SourceStatus => ({
   unreadableRepos: 2,
   problem: null,
   progress: null,
-  token: { expiresAt: 1_798_675_200_000, expiry: 'ok', replacement: null },
+  token: { expiresAt: 1_798_675_200_000, expiry: 'ok', approval: false, replacement: null },
   ...fields,
 });
 
@@ -47,7 +47,7 @@ test('has no line for what is not known', () => {
   const never = status({
     lastSuccessAt: null,
     unreadableRepos: 0,
-    token: { expiresAt: null, expiry: 'ok', replacement: null },
+    token: { expiresAt: null, expiry: 'ok', approval: false, replacement: null },
   });
   expect(series([never])).toEqual(['aufait_source_unreadable_repos{id="1",source="Work"} 0']);
 });

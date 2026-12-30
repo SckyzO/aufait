@@ -76,6 +76,7 @@ export const en: Dictionary = {
   },
   'overview.synced': 'Synced {ago}.',
   'overview.never_synced': 'Not fully synced yet.',
+  'overview.paused': { one: '{count} source paused.', other: '{count} sources paused.' },
   'overview.unreadable': {
     one: '{count} repository could not be read.',
     other: '{count} repositories could not be read.',
@@ -86,19 +87,39 @@ export const en: Dictionary = {
   'overview.weeks': 'Period',
   'overview.weeks.option': '{count} wk',
 
-  'source.none': 'No source',
+  'source.none': 'Add your first source',
   'source.none.help':
-    'aufait has no forge to read yet. To try it with fictional data, start it with DEMO=1.',
+    'aufait has no forge to read yet. Add a source to see your repositories, or start it with DEMO=1 to try it on made-up data.',
+  'source.no_access':
+    'Some repositories may be missing. Check the approval of the organization, and the repositories ticked in the token.',
+  'source.no_access.never':
+    'This token does not read every repository yet. Check the approval of the organization, and the repositories ticked in the token.',
+  'source.no_access.link': 'See the source',
+  'tokens.title': { one: 'Token to replace', other: 'Tokens to replace' },
+  'tokens.refused': 'The forge rejects the token.',
+  'tokens.soon': 'The token expires on {date}.',
+  'tokens.stopped': 'Reading has stopped.',
+  'tokens.stopped.never': 'The first collection is incomplete.',
+  'tokens.approval':
+    'An administrator of the organization will have to approve the next one: allow time for it.',
+  'tokens.pending': {
+    one: 'The new token is waiting: it cannot read {count} repository yet.',
+    other: 'The new token is waiting: it cannot read {count} repositories yet.',
+  },
+  'tokens.pending.unchecked': 'The new token is waiting to be checked.',
+  'tokens.view': 'View',
+  'first.start': 'First collection under way: {sources}',
+  'first.waiting': 'The forge limits the requests: the rest will follow by itself.',
+  'first.done': 'First collection done.',
   'source.late': '{source}: last synced {ago}',
   'source.late.never': '{source}: never synced',
-  'source.late.body': 'The figures of this source stop on {date}.',
-  'source.late.never.body': 'The figures below leave this source out.',
+  'source.late.body': 'Last success: {date}.',
+  'source.late.never.body': 'The figures for this source may be incomplete.',
   'source.problem.unreachable': 'The forge is not responding.',
   'source.problem.unauthorized': 'The forge rejects the token: it has expired or was revoked.',
   'source.problem.rate_limited': 'The forge is limiting requests for now.',
   'source.problem.forge_error': 'The forge returns an error.',
-  'source.problem.no_access':
-    'The token is accepted but reads no repository: an administrator has not approved it yet, or no repository is ticked.',
+  'source.problem.no_access': 'Some repositories may be missing.',
   'source.problem.token_unreadable': 'The saved token can no longer be decrypted: paste it again.',
 
   'subset.todo': 'Needs you',
@@ -132,7 +153,7 @@ export const en: Dictionary = {
   'todo.all': 'See all ({count})',
   'todo.none': 'All done',
   'todo.unknown': 'No known request',
-  'todo.unknown.help': 'A source is late or missing: some may not show.',
+  'todo.unknown.help': 'Not everything has been read yet: some may be missing.',
 
   'inbox.title': 'Inbox',
   'inbox.lists': 'Lists',
@@ -336,7 +357,7 @@ export const en: Dictionary = {
   'sources.mode.involved': 'What involves me',
   'sources.mode.manual': 'The ones I tick',
   'sources.owners.missing': 'Tick at least one owner.',
-  'sources.pending.title': 'The organization has to approve this token',
+  'sources.pending.title': 'Check access to the repositories',
   'sources.pending.body':
     'You can save the source now: aufait will read the repositories as soon as it is approved. If nothing needs approval, check that the repositories are ticked in the token.',
   'sources.pending.owner': 'Organization to read',
@@ -354,13 +375,16 @@ export const en: Dictionary = {
   'sources.owner.elsewhere':
     'Another source already reads {owner}: change it, or tick another owner below.',
   'sources.pending.card':
-    'aufait will read the repositories as soon as it is approved. If nothing needs approval, check that the repositories are ticked in the token.',
+    'Check the owners, the repositories selected for this token and any pending approval. aufait will try again automatically.',
   'sources.edit.removed':
     'The repositories of {owners} and their snoozes will be erased from aufait within two collections.',
   'sources.state.ok': 'Up to date.',
   'sources.state.paused': 'Paused: the figures no longer move.',
   'sources.state.replace': 'The token has to be replaced.',
-  'sources.state.first': 'First collection: {done} repositories read out of {total}.',
+  'sources.state.first': {
+    one: 'First collection: {count} repository read out of {total}.',
+    other: 'First collection: {count} repositories read out of {total}.',
+  },
   'sources.state.first.start': 'First collection under way.',
   'sources.state.waiting': 'Waiting for the first collection.',
   'sources.state.late': 'Late: the last collection is too old.',
@@ -374,7 +398,8 @@ export const en: Dictionary = {
   'sources.expiry.soon': 'The token expires on {date}: replace it before then.',
   'sources.expiry.expired': 'The token expired on {date}.',
   'sources.refresh': 'Refresh',
-  'sources.refreshed': 'Asked: the figures will follow.',
+  'sources.refreshed': 'Asked for a refresh.',
+  'sources.resumed': 'Collection resumed.',
   'sources.pause': 'Pause',
   'sources.resume': 'Resume',
   'sources.edit': 'Edit',
@@ -382,7 +407,7 @@ export const en: Dictionary = {
   'sources.delete': 'Delete',
   'sources.delete.title': 'Delete {source}?',
   'sources.delete.body':
-    'Its repositories, their snoozes and the settings of its repositories are erased from aufait. Nothing is touched on the forge.',
+    'Its repositories and their snoozes are erased from aufait. Repository settings are kept. Nothing is touched on the forge.',
   'sources.edit.address':
     'The address of the forge cannot change: the token would be sent somewhere else. To read another forge, add a source.',
   'sources.edit.warn': 'Warn before the token expires (days)',
