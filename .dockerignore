@@ -4,6 +4,7 @@
 !config/docker
 
 # Dockerfile
+!LICENSE
 !package.json
 !pnpm-lock.yaml
 !pnpm-workspace.yaml

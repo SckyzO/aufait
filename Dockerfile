@@ -17,11 +17,13 @@ RUN rm -rf node_modules && pnpm install --prod --frozen-lockfile
 
 FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 ENV NODE_ENV=production
+# The server installs nothing. npm and its hundred modules would only give scanners something to report.
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx
 # A new volume takes the owner of the folder it covers.
 RUN install -d -o node -g node -m 700 /data
 WORKDIR /app
 # Owned by root: the server has no reason to change its own files.
-COPY package.json ./
+COPY package.json LICENSE ./
 COPY --from=dependencies /app/node_modules ./node_modules
 COPY --from=build /app/dist/web ./dist/web
 COPY src/shared ./src/shared
