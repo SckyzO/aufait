@@ -143,6 +143,29 @@ test('a refused token and a forge that is away each say what to do', async ({
   await expect(main(page)).not.toContainText(say('Vérifie l’adresse', 'Check the address'));
 });
 
+test('an address without encryption is a warning, and no refusal', async ({
+  page,
+  instance,
+  say,
+}) => {
+  await instance.visit();
+  const address = main(page).getByLabel(say('Adresse de la forge', 'Address of the forge'));
+  const warning = main(page)
+    .getByRole('status')
+    .filter({ hasText: say('le jeton circule en clair', 'the token travels unencrypted') });
+  await expect(address).toHaveValue('https://github.com');
+  await expect(warning).toHaveCount(0);
+  await address.fill(FORGE);
+  await expect(warning).toBeVisible();
+  await address.fill('http://localhost:3000');
+  await expect(warning).toHaveCount(0);
+
+  await address.fill(FORGE);
+  await tokenField(page).fill(TOKEN);
+  await button(page, say('Tester', 'Test')).click();
+  await expect(button(page, say('Enregistrer la source', 'Save the source'))).toBeEnabled();
+});
+
 test('what is missing is said under its field', async ({ page, instance, say }) => {
   await instance.visit();
   await button(page, say('Tester', 'Test')).click();

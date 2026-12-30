@@ -316,6 +316,8 @@ export const fr = {
   'sources.forge': 'Forge',
   'sources.address': 'Adresse de la forge',
   'sources.address.help': 'Celle que le serveur atteint.',
+  'sources.address.clear':
+    'En http://, le jeton circule en clair\u00a0: sur le réseau entre aufait et la forge, n’importe qui peut le lire. Préfère https:// si la forge le propose.',
   'sources.public.toggle': 'Les liens ont besoin d’une autre adresse',
   'sources.public': 'Adresse publique',
   'sources.public.help':

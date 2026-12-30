@@ -323,6 +323,27 @@ describe('login', () => {
     expect((await login(PASSWORD)).status).toBe(204);
   }, 20_000);
 
+  // Reading JSON is one more thing that a stranger could keep busy, or break.
+  test.each(['login', 'setup'])('%s: what a blocked address sends is not read', async (path) => {
+    const { app, state, setup } = start();
+    const broken = async () => {
+      const request = new Request(`http://localhost/api/${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Content-Length': '1' },
+        body: '{',
+      });
+      const { status, headers } = await app.request(request);
+      return { status, retryAfter: headers.get('retry-after'), read: request.bodyUsed };
+    };
+    const invalid = { status: 400, retryAfter: null, read: true };
+    // What cannot be read is no attempt.
+    for (let i = 0; i < 6; i++) expect(await broken()).toEqual(invalid);
+    for (let i = 0; i < 5; i++) expect((await setup({ code: 'x' })).status).toBe(401);
+    expect(await broken()).toEqual({ status: 429, retryAfter: '30', read: false });
+    state.now += 30 * S;
+    expect(await broken()).toEqual(invalid);
+  });
+
   test('X-Forwarded-For does not change the address', async () => {
     const { login } = start({ hash: passwordHash });
     for (let i = 0; i < 5; i++) await login('wrong', { 'X-Forwarded-For': `198.51.100.${i}` });

@@ -315,6 +315,8 @@ export const en: Dictionary = {
   'sources.forge': 'Forge',
   'sources.address': 'Address of the forge',
   'sources.address.help': 'The one the server reaches.',
+  'sources.address.clear':
+    'Over http://, the token travels unencrypted: anyone on the network between aufait and the forge can read it. Prefer https:// if the forge offers it.',
   'sources.public.toggle': 'The links need another address',
   'sources.public': 'Public address',
   'sources.public.help':

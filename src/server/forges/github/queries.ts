@@ -1,7 +1,8 @@
 /**
  * What is asked of GitHub, and the shape of what it has to answer. A field that is missing or a date
- * that cannot be read stops the reading. No text is asked for, but that of a review: GitHub tells in
- * no other way that an approval says something. It is reduced to a yes or no as it is read.
+ * that cannot be read stops the reading, but for the date of a commit, which is not GitHub's. No text
+ * is asked for, but that of a review: GitHub tells in no other way that an approval says something.
+ * It is reduced to a yes or no as it is read.
  */
 import { z } from 'zod';
 
@@ -106,6 +107,17 @@ const date = z
   .string()
   .transform((text) => Date.parse(text))
   .pipe(z.number()); // refuses NaN
+/**
+ * Whoever writes a commit dates it, and anyone may send one: a date that is none must not stop the
+ * reading of all the rest. It is null.
+ */
+const commitDate = z
+  .string()
+  .nullish()
+  .transform((text) => {
+    const time = Date.parse(text ?? '');
+    return Number.isNaN(time) ? null : time;
+  });
 const actor = z.object({ __typename: z.string(), login: z.string() }).nullable();
 const rollup = z.object({ state: z.string() }).nullable();
 const target = z.object({ oid: z.string(), statusCheckRollup: rollup.optional() });
@@ -142,7 +154,7 @@ const event = z.discriminatedUnion('__typename', [
   z.object({
     __typename: z.literal('PullRequestCommit'),
     commit: z.object({
-      committedDate: date,
+      committedDate: commitDate,
       author: z.object({ user: z.object({ login: z.string() }).nullable() }).nullable(),
     }),
   }),
@@ -264,7 +276,7 @@ export const runsAnswer = z.object({
 export type Run = z.infer<typeof runsAnswer>['workflow_runs'][number];
 export const commitsAnswer = z.array(
   z.object({
-    commit: z.object({ committer: z.object({ date }) }),
+    commit: z.object({ committer: z.object({ date: commitDate }).nullable() }),
     // GitHub gives null, or nothing in it, for an address that is of no account.
     author: z.object({ login: z.string().optional() }).nullable(),
   })

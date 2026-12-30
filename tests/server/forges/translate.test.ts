@@ -1,10 +1,15 @@
 import { describe, expect, test } from 'vitest';
 import type { ForgeRepo } from '../../../src/server/forges/connector.ts';
-import { itemNode } from '../../../src/server/forges/github/queries.ts';
+import {
+  commitsAnswer,
+  type ItemNode,
+  itemNode,
+} from '../../../src/server/forges/github/queries.ts';
 import {
   ciWithoutCancelled,
   lastResults,
   rollupCi,
+  toCommit,
   toItem,
 } from '../../../src/server/forges/github/translate.ts';
 import * as fake from '../../fake-forge/world.ts';
@@ -26,8 +31,8 @@ const REPO: ForgeRepo = {
 };
 
 /** A pull request of ann opened at T, updated an hour later. */
-function read(events: WorldEvent[], fields: Record<string, unknown> = {}, mine: string[] = []) {
-  const node = itemNode.parse({
+const pull = (events: WorldEvent[], fields: Record<string, unknown> = {}) =>
+  itemNode.parse({
     __typename: 'PullRequest',
     id: 'PR_1',
     number: 1,
@@ -52,8 +57,10 @@ function read(events: WorldEvent[], fields: Record<string, unknown> = {}, mine: 
     },
     ...fields,
   });
-  return toItem(node, { repo: REPO, me: 'me', teamReviews: new Set(mine), ci: 'none' });
-}
+const translate = (node: ItemNode, mine: string[] = []) =>
+  toItem(node, { repo: REPO, me: 'me', teamReviews: new Set(mine), ci: 'none' });
+const read = (events: WorldEvent[], fields: Record<string, unknown> = {}, mine: string[] = []) =>
+  translate(pull(events, fields), mine);
 const asked = (...reviewers: fake.Reviewer[]) => ({
   reviewRequests: { nodes: reviewers.map((requestedReviewer) => ({ requestedReviewer })) },
 });
@@ -97,6 +104,33 @@ describe('acts', () => {
     ]).acts;
     expect(acts.map((act) => act.at)).toEqual([T, T, T + 3600 * S]);
     expect(acts[0]?.kind).toBe('open');
+  });
+
+  test.each(['10000-01-01T00:00:00Z', '-0001-01-01T00:00:00Z', 'yesterday', ''])(
+    'a commit dated "%s" is from the opening',
+    (date) => {
+      const acts = read([fake.commit(date, 'bob'), fake.comment(at, BOB)]).acts;
+      expect(acts.map((act) => [act.kind, act.at])).toEqual([
+        ['open', T],
+        ['commit', T],
+        ['message', at],
+      ]);
+    }
+  );
+
+  test.each([
+    ['a date that is none', { date: '10000-01-01T00:00:00Z' }],
+    ['no date', {}],
+    ['nobody who committed it', null],
+  ])('a commit read apart, with %s, is from the opening', (_, committer) => {
+    const [found] = commitsAnswer.parse([{ commit: { committer }, author: { login: 'bob' } }]);
+    const node = pull([]);
+    node.timelineItems.nodes.push(toCommit(found!));
+    expect(translate(node).acts[1]).toEqual({
+      at: T,
+      by: { login: 'bob', bot: false },
+      kind: 'commit',
+    });
   });
 
   test('oldest first', () => {

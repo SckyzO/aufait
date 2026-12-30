@@ -31,26 +31,36 @@ export function signInRoutes({ stores, now, log, setupCode, clientAddress }: Dep
   const throttle = createThrottle();
   const gate = createGate();
 
-  /** Null if an attempt may go on, and then it counts as one. */
-  function refuse(c: Context, address: string): Response | null {
-    // A full queue is not the caller's doing: it does not count against them.
-    const wait = throttle.wait(address, now()) || (gate.full() ? 1000 : 0);
-    if (wait === 0) {
-      throttle.count(address, now());
-      return null;
-    }
+  function mustWait(c: Context, wait: number): Response | null {
+    if (wait === 0) return null;
     const retryAfter = Math.ceil(wait / 1000);
     c.header('Retry-After', String(retryAfter));
     return c.json<ErrorBody>({ error: 'throttled', retryAfter }, 429);
   }
 
+  /** To call before reading the body: whoever is blocked must not keep the parser busy. */
+  const block = (c: Context, address: string) => mustWait(c, throttle.wait(address, now()));
+
+  /**
+   * Null if an attempt may go on, and then it counts as one. It looks at the address again: others
+   * may have been counted while the body was read.
+   */
+  function refuse(c: Context, address: string): Response | null {
+    // A full queue is not the caller's doing: it does not count against them.
+    const wait = throttle.wait(address, now()) || (gate.full() ? 1000 : 0);
+    if (wait === 0) throttle.count(address, now());
+    return mustWait(c, wait);
+  }
+
   return new Hono()
     .post('/setup', async (c) => {
-      const input = setupSchema.safeParse(await readJson(c));
       if (setupCode === null || auth.hash() !== null) throw new HTTPException(404);
+      const address = plainAddress(clientAddress(c));
+      const blocked = block(c, address);
+      if (blocked) return blocked;
+      const input = setupSchema.safeParse(await readJson(c));
       if (!input.success) throw new HTTPException(400);
       const { code, password, language } = input.data;
-      const address = plainAddress(clientAddress(c));
       const refused = refuse(c, address);
       if (refused) return refused;
       if (!sameSecret(code, setupCode)) {
@@ -67,9 +77,11 @@ export function signInRoutes({ stores, now, log, setupCode, clientAddress }: Dep
       return c.body(null, 204);
     })
     .post('/login', async (c) => {
+      const address = plainAddress(clientAddress(c));
+      const blocked = block(c, address);
+      if (blocked) return blocked;
       const input = loginSchema.safeParse(await readJson(c));
       if (!input.success) throw new HTTPException(400);
-      const address = plainAddress(clientAddress(c));
       const refused = refuse(c, address);
       if (refused) return refused;
       if (!(await gate.run(() => verifyPassword(input.data.password, auth.hash())))) {

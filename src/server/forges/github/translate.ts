@@ -77,9 +77,10 @@ function toAct(event: Event, node: ItemNode): ForgeAct | null {
     }
     case 'PullRequestCommit': {
       const { author, committedDate } = event.commit;
-      // Its date comes from the computer of whoever wrote it: before the pull request was there, or
-      // in the future.
-      const at = Math.max(node.createdAt, Math.min(node.updatedAt, committedDate));
+      // Its date comes from the computer of whoever wrote it: before the pull request was there, in
+      // the future, or none at all.
+      const date = committedDate ?? node.createdAt;
+      const at = Math.max(node.createdAt, Math.min(node.updatedAt, date));
       const by = author?.user ? { login: author.user.login, bot: false } : account(node.author);
       return { at, by, kind: 'commit' };
     }
@@ -99,7 +100,7 @@ function toAct(event: Event, node: ItemNode): ForgeAct | null {
 export const toCommit = ({ commit, author }: RestCommit): Event => ({
   __typename: 'PullRequestCommit',
   commit: {
-    committedDate: commit.committer.date,
+    committedDate: commit.committer?.date ?? null,
     author: { user: author?.login === undefined ? null : { login: author.login } },
   },
 });

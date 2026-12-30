@@ -199,7 +199,11 @@ export const review = (
   body,
   comments: { totalCount: comments },
 });
-export const commit = (at: number, login: string | null): WorldEvent => ({
+/** Whoever writes a commit dates it: `at` can be a text that is no date. */
+export const commit = (at: number | string, login: string | null): WorldEvent => ({
   __typename: 'PullRequestCommit',
-  commit: { committedDate: iso(at), author: { user: login === null ? null : { login } } },
+  commit: {
+    committedDate: typeof at === 'string' ? at : iso(at),
+    author: { user: login === null ? null : { login } },
+  },
 });

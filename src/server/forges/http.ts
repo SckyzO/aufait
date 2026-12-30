@@ -18,6 +18,7 @@ type Call = { kind: CallKind; name: string; init: { method: string; body?: strin
 const TIMEOUT = 30_000;
 const PAUSE = 60_000; // what GitHub asks for when it limits without saying until when
 const MAX_REDIRECTS = 3;
+const MAX_MEGABYTES = 32;
 const SECONDARY = /secondary rate limit/i;
 
 export function createHttp(deps: {
@@ -71,9 +72,11 @@ export function createHttp(deps: {
         ...init,
         signal: AbortSignal.any([signal, timeout.signal]),
       });
-      return { status: response.status, headers: response.headers, text: await response.text() };
-    } catch {
+      const text = await textOf(name, response);
+      return { status: response.status, headers: response.headers, text };
+    } catch (error) {
       signal.throwIfAborted();
+      if (error instanceof ForgeError) throw error;
       const reason = timeout.signal.aborted ? 'no answer in time' : 'the connection failed';
       throw new ForgeError('unreachable', null, `${name}: ${reason}`);
     } finally {
@@ -128,6 +131,25 @@ export function createHttp(deps: {
       return response;
     },
   };
+}
+
+/**
+ * Counted as it comes out, since a small compressed answer can hold more than the memory. Leaving the
+ * loop closes the connection.
+ */
+async function textOf(name: string, { body }: Response): Promise<string> {
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = '';
+  for await (const chunk of body ?? []) {
+    size += chunk.byteLength;
+    if (size > MAX_MEGABYTES * 1024 * 1024) {
+      const message = `${name}: the answer is larger than ${MAX_MEGABYTES} MB`;
+      throw new ForgeError('forge_error', null, message);
+    }
+    text += decoder.decode(chunk, { stream: true });
+  }
+  return text + decoder.decode();
 }
 
 function numberIn(headers: Headers, name: string): number | null {

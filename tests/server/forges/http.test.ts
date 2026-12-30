@@ -1,4 +1,6 @@
+import { createServer as createHttpServer } from 'node:http';
 import { createServer, type AddressInfo } from 'node:net';
+import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { ForgeError } from '../../../src/server/forges/connector.ts';
 import { createHttp, type Budget } from '../../../src/server/forges/http.ts';
@@ -234,6 +236,67 @@ describe('network', () => {
     controller.abort(stopped);
     await outcome;
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('the size of an answer', () => {
+  const MB = 1024 * 1024;
+  /** An answer of so many megabytes, and how many of them were asked for. */
+  function long(megabytes: number) {
+    const state = { given: 0, cancelled: false };
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (state.given === megabytes) return controller.close();
+        const chunk = new Uint8Array(MB).fill(0x20);
+        if (++state.given === megabytes) chunk.set([0x5b, 0x5d]); // []
+        controller.enqueue(chunk);
+      },
+      cancel: () => void (state.cancelled = true),
+    });
+    return { state, answer: new Response(body) };
+  }
+
+  test('32 MB are read', async () => {
+    const { http } = setup(long(32).answer);
+    expect((await http.get(REPOS, HEADERS)).body).toEqual([]);
+  });
+
+  test('beyond, the reading stops there, and the forge is at fault', async () => {
+    const { state, answer } = long(64);
+    const { http } = setup(answer);
+    const error = await failure(http.get(REPOS, HEADERS));
+    expect(error).toMatchObject({ problem: 'forge_error', resumeAt: null });
+    expect(error.message).toBe('runs: the answer is larger than 32 MB');
+    expect(state.cancelled).toBe(true);
+    expect(state.given).toBeLessThan(40);
+  });
+
+  test('it is what comes out of a compressed answer that counts', async () => {
+    const small = gzipSync(Buffer.alloc(33 * MB, ' '));
+    expect(small.length).toBeLessThan(MB);
+    const server = createHttpServer((_, res) => {
+      res.writeHead(200, { 'content-encoding': 'gzip' }).end(small);
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const { port } = server.address() as AddressInfo;
+    const { budget, controller } = setup();
+    const http = createHttp({ fetch, budget, signal: controller.signal, now: () => NOW });
+    const error = await failure(http.get(`http://127.0.0.1:${port}/user`, HEADERS));
+    server.closeAllConnections();
+    server.close();
+    expect(error.message).toBe('user: the answer is larger than 32 MB');
+  });
+
+  test('a letter cut in two by the network stays one', async () => {
+    const bytes = new TextEncoder().encode('["é"]');
+    const body = new ReadableStream({
+      start(controller) {
+        for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+        controller.close();
+      },
+    });
+    const { http } = setup(new Response(body));
+    expect((await http.get(REPOS, HEADERS)).body).toEqual(['é']);
   });
 });
 

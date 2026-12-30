@@ -828,6 +828,13 @@ describe('what the token may not read', () => {
       expect(said(all.find(({ number }) => number === 1)?.acts)).toEqual(ALL);
     });
 
+    test('one whose date is none hides neither the others nor the other items', async () => {
+      given.items[0]!.events.push(commit('10000-01-01T00:00:00Z', 'bob'));
+      const read = await connection.items(REFS);
+      expect([...read.keys()]).toEqual(REFS);
+      expect(said(read.get('PR_1_1')?.acts)).toEqual(['ann open', 'bob commit', ...ALL.slice(1)]);
+    });
+
     test('all their pages', async () => {
       given.items[0]!.events = Array.from({ length: 120 }, (_, i) => commit(at + i * 1000, 'bob'));
       expect((await connection.items(REFS)).get('PR_1_1')?.acts).toHaveLength(121);

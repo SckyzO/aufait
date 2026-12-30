@@ -107,7 +107,7 @@ describe('how often the list is read again', () => {
 function screen(
   path: string,
   sources: SourceView[],
-  { demo = false, search = '', failed = false } = {}
+  { demo = false, search = '', failed = false, forge = 'https://github.com' } = {}
 ) {
   const client = createClient();
   client.setQueryData(['session'], { state: 'open', demo, mode: demo ? 'demo' : 'password' });
@@ -120,10 +120,25 @@ function screen(
     const query = client.getQueryCache().find({ queryKey: ['sources'] });
     query!.setState({ error: new ApiError('unreachable'), status: 'error' });
   }
-  client.setQueryData(['forges'], [{ kind: 'github', defaultUrl: 'https://github.com' }]);
+  client.setQueryData(['forges'], [{ kind: 'github', defaultUrl: forge }]);
   const app = h(Router, { ssrPath: path, ssrSearch: search, children: h(App) });
   return renderToStaticMarkup(h(QueryClientProvider, { client }, app));
 }
+
+test.each([
+  ['http://forge.example', true],
+  ['HTTP://Forge.example:3000/git', true],
+  ['http://localhost.forge.example', true],
+  ['https://forge.example', false],
+  ['http://localhost:3000', false],
+  ['http://127.0.0.1', false],
+  ['http://', false],
+  ['', false],
+])('the address %s warns that the token travels in the clear: %s', (forge, warns) => {
+  const html = screen('/settings/sources', [], { forge });
+  expect(html).toContain('type="password"');
+  expect(html.includes('travels unencrypted')).toBe(warns);
+});
 
 test('the tabs of the settings are links that keep the space and the period', () => {
   const html = screen('/settings/sources', [source()], { search: 'space=a&weeks=26' });

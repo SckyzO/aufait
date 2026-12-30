@@ -37,6 +37,11 @@ const isLogin = (login: string) =>
 const defaultMode = (kind: OwnerKind): OwnerMode => (kind === 'org' ? 'involved' : 'all');
 /** The address as the server writes it, or null. */
 const addressOf = (typed: string) => sourceAddBody.shape.baseUrl.safeParse(typed).data ?? null;
+/** Whether the token would travel for others to read. What stays on the machine does not travel. */
+function isInClear(address: string): boolean {
+  const { protocol, hostname } = new URL(address);
+  return protocol === 'http:' && hostname !== 'localhost' && hostname !== '127.0.0.1';
+}
 const isName = (name: string) => sourceAddBody.shape.name.safeParse(name).success;
 
 function ModeSelect(props: {
@@ -243,17 +248,24 @@ export function AddSource({
               forget();
             }}
           />
-          <Input
-            type="url"
-            label={t('sources.address')}
-            description={t('sources.address.help')}
-            error={mistakes.address}
-            value={address}
-            onChange={(event) => {
-              setAddress(event.target.value);
-              forget();
-            }}
-          />
+          <div className="grid gap-3">
+            <Input
+              type="url"
+              label={t('sources.address')}
+              description={t('sources.address.help')}
+              error={mistakes.address}
+              value={address}
+              onChange={(event) => {
+                setAddress(event.target.value);
+                forget();
+              }}
+            />
+            {baseUrl !== null && isInClear(baseUrl) && (
+              <AlertBanner intent="warning" role="status">
+                {t('sources.address.clear')}
+              </AlertBanner>
+            )}
+          </div>
           <details className="text-sm" open={mistakes.public ? true : undefined}>
             <summary className="focus-visible:focus-indicator cursor-pointer rounded-sm">
               {t('sources.public.toggle')}

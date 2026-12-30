@@ -12,7 +12,7 @@ The first version. It reads GitHub, and never writes to it. Forgejo comes later.
   tickets, the flow of each week, a map of the repositories and the age of the backlog.
 - The inbox: four lists, with snooze, "mark as seen" and undo.
 - Sources: a read-only token for each account or organization, stored encrypted, with a warning
-  before it expires.
+  before it expires, and another if the address of the forge is in `http://`.
 - The repositories to follow, for each owner and one by one.
 - A sign that the figures are late, a heartbeat for an outside service, and metrics for Prometheus.
 - Sign-in with a password, or through an authenticating reverse proxy.
