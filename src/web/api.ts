@@ -26,6 +26,9 @@ import type { Settings } from '../shared/settings.ts';
 import type {
   ForgeKind,
   NewTokenUrl,
+  OwnerMode,
+  RepoChoice,
+  RepoSetting,
   SourceTest,
   SourceView,
   sourceAddBody,
@@ -201,10 +204,13 @@ export function useSaveSettings() {
     onMutate: () => {
       if (alone()) setError(null);
     },
-    onSuccess: async (saved) => {
+    onSuccess: async (saved, change) => {
       // A focus event could have started another read during the write.
       await client.cancelQueries({ queryKey: SETTINGS });
       client.setQueryData(SETTINGS, saved);
+      // The server works these out with what is followed, and with the delay allowed.
+      if (change.repos) void client.invalidateQueries({ queryKey: REPOS });
+      if (change.repos || change.alerts) void refreshFigures(client);
     },
     onError: (failure) => {
       setError(failure);
@@ -464,3 +470,88 @@ export const useNextToken = (id: string) =>
       ? request<SourceView>('POST', at(id, '/token/next/use'), {})
       : request<SourceView>('DELETE', at(id, '/token/next'), {})
   );
+
+const REPOS = ['repos'];
+
+/** Often while a repository that is followed in full has not been read yet. */
+export const reposRefreshEvery = (repos: RepoSetting[]): number =>
+  repos.some(({ follow, read, readable }) => follow === 'full' && !read && readable)
+    ? 5_000
+    : REFRESH_EVERY;
+
+export type RepoChange = { id: string; change: Partial<RepoChoice> };
+
+export const applyRepoChoices = (repos: RepoSetting[], pending: RepoChange[]): RepoSetting[] =>
+  repos.map((repo) =>
+    pending
+      .filter(({ id }) => id === repo.id)
+      .reduce((one, { change }) => ({ ...one, choice: { ...one.choice, ...change } }), repo)
+  );
+
+/** With the choices still on their way: what a failure takes away, the old one comes back. */
+export function useRepos() {
+  const query = useQuery({
+    queryKey: REPOS,
+    queryFn: () => request<RepoSetting[]>('GET', '/api/repos'),
+    refetchInterval: (query) => reposRefreshEvery(query.state.data ?? []),
+  });
+  const pending = useMutationState({
+    filters: { mutationKey: REPOS, status: 'pending' },
+    select: ({ state }) => state.variables as RepoChange,
+  });
+  return { ...query, data: query.data && applyRepoChoices(query.data, pending) };
+}
+
+export function useChangeRepo(onError: (error: Error) => void) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: REPOS,
+    scope: { id: 'repos' }, // one at a time, so that the last choice wins
+    mutationFn: ({ id, change }: RepoChange) =>
+      request<RepoSetting>('PATCH', `/api/repos/${encodeURIComponent(id)}`, change),
+    onSuccess: async (saved) => {
+      await client.cancelQueries({ queryKey: REPOS });
+      client.setQueryData<RepoSetting[]>(REPOS, (all) =>
+        all?.map((repo) => (repo.id === saved.id ? saved : repo))
+      );
+      // The read that a change of mode had asked for was just cancelled.
+      void client.invalidateQueries({ queryKey: REPOS });
+      void refreshFigures(client);
+    },
+    onError,
+  });
+}
+
+export type ModeChange = { sourceId: string; login: string; mode: OwnerMode };
+const MODES = ['modes'];
+
+export function useOwnerModes(onError: (error: Error) => void) {
+  const client = useQueryClient();
+  const pending = useMutationState({
+    filters: { mutationKey: MODES, status: 'pending' },
+    select: ({ state }) => state.variables as ModeChange,
+  });
+  const { mutate } = useMutation({
+    mutationKey: MODES,
+    // The server takes all the owners of a source at once: a second change must start from the first.
+    scope: { id: 'modes' },
+    mutationFn: ({ sourceId, login, mode }: ModeChange) => {
+      const source = client.getQueryData<SourceView[]>(SOURCES)!.find(({ id }) => id === sourceId)!;
+      const owners = source.owners.map((owner) => ({
+        login: owner.login,
+        mode: owner.login === login ? mode : owner.mode,
+      }));
+      return request<SourceView>('PATCH', at(sourceId), { owners });
+    },
+    onSuccess: async (saved) => {
+      await client.cancelQueries({ queryKey: SOURCES });
+      client.setQueryData<SourceView[]>(SOURCES, (all) =>
+        all?.map((source) => (source.id === saved.id ? saved : source))
+      );
+      await client.invalidateQueries({ queryKey: REPOS });
+      void refreshFigures(client);
+    },
+    onError,
+  });
+  return { pending, mutate };
+}

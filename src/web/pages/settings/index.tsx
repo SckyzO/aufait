@@ -16,12 +16,16 @@ import type { SettingsChange } from '../../api.ts';
 import { pageHref } from '../../filter.ts';
 import { useI18n } from '../../i18n/index.ts';
 import { LanguageSelect } from '../../parts/language-select.tsx';
+import { AlertsPage } from './alerts.tsx';
+import { ReposPage } from './repos.tsx';
 import { SourcesPage } from './sources.tsx';
 
 // A tab for each page that exists, and its line in the `Switch`.
 const SECTIONS = [
   { path: '/settings', label: 'settings.general', description: 'settings.description' },
   { path: '/settings/sources', label: 'settings.tab.sources', description: 'sources.description' },
+  { path: '/settings/repos', label: 'settings.tab.repos', description: 'repos.description' },
+  { path: '/settings/alerts', label: 'settings.tab.alerts', description: 'alerts.description' },
 ] as const;
 
 const WEEKS = [4, 12, 26] as const satisfies Settings['general']['weeks'][];
@@ -53,6 +57,12 @@ export function SettingsPage({ settings, onChange }: SettingsPageProps) {
       <Switch>
         <Route path="/settings/sources">
           <SourcesPage lateMinutes={settings.alerts.lateMinutes} />
+        </Route>
+        <Route path="/settings/repos">
+          <ReposPage settings={settings.repos} onChange={(repos) => onChange({ repos })} />
+        </Route>
+        <Route path="/settings/alerts">
+          <AlertsPage settings={settings.alerts} onChange={(alerts) => onChange({ alerts })} />
         </Route>
         <Route>
           <GeneralPage settings={settings} onChange={onChange} />

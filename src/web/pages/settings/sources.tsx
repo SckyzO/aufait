@@ -207,7 +207,10 @@ function SourceCard(props: CardProps) {
     [
       t('sources.quota'),
       quota &&
-        [t('sources.quota.graphql', quota.graphql), t('sources.quota.rest', quota.rest)].join(', '),
+        [
+          t('sources.quota.graphql', { ...quota.graphql, count: quota.graphql.used }),
+          t('sources.quota.rest', { ...quota.rest, count: quota.rest.used }),
+        ].join(', '),
     ],
     [
       t('sources.owned'),

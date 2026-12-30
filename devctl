@@ -135,8 +135,16 @@ start_e2e() {
 # The GitHub of the tests, from the sources as they are here: the image people run does not hold it.
 start_forge() {
   docker image inspect "$IMAGE" >/dev/null 2>&1 || build_image
+  # An instance counts its searches by host name, and serves several browsers within one minute: a
+  # name for each test of repos-settings that adds a source, by the second word of its title.
+  local word look aliases=()
+  for word in mode hidden choice; do
+    for look in desktop-fr-dark desktop-en-light phone-fr-light phone-en-dark; do
+      aliases+=(--network-alias "github-$word-$look")
+    done
+  done
   docker run --detach --name "$run-github" --network "$run" --network-alias github \
-    --network-alias github-added --network-alias github-pending \
+    --network-alias github-added --network-alias github-pending "${aliases[@]}" \
     --network-alias github-figures --network-alias github-waiting \
     --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m \
     --mount "type=bind,source=${PWD},target=/workspace,readonly" \

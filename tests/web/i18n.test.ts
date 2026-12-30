@@ -133,3 +133,33 @@ test('the date of a snooze says its day', () => {
   expect(plain(fr.moment(at))).toBe('lun. 4 janv., 8:00');
   expect(plain(en.moment(at))).toBe('Mon, Jan 4, 8:00 AM');
 });
+
+test.each([
+  [0, '0 point sur 1 000 cette heure', '0 points out of 1,000 this hour'],
+  [1, '1 point sur 1 000 cette heure', '1 point out of 1,000 this hour'],
+  [2, '2 points sur 1 000 cette heure', '2 points out of 1,000 this hour'],
+])('quota of %i points', (used, french, english) => {
+  const params = { used, limit: 1000, count: used };
+  expect(plain(fr.t('sources.quota.graphql', params))).toBe(french);
+  expect(en.t('sources.quota.graphql', params)).toBe(english);
+});
+
+test.each([
+  [0, '0 requête REST sur 1 000 cette heure', '0 REST requests out of 1,000 this hour'],
+  [1, '1 requête REST sur 1 000 cette heure', '1 REST request out of 1,000 this hour'],
+  [2, '2 requêtes REST sur 1 000 cette heure', '2 REST requests out of 1,000 this hour'],
+])('quota of %i requests', (used, french, english) => {
+  const params = { used, limit: 1000, count: used };
+  expect(plain(fr.t('sources.quota.rest', params))).toBe(french);
+  expect(en.t('sources.quota.rest', params)).toBe(english);
+});
+
+// French puts a space before these signs and inside its quotes: none may end up alone on a line.
+test('no French text can be cut before a sign', () => {
+  const cut = Object.entries(LANGUAGES.fr.dictionary).filter(([, entry]) =>
+    (typeof entry === 'string' ? [entry] : [entry.one, entry.other]).some((text) =>
+      / [:;!?»]|« /.test(text)
+    )
+  );
+  expect(cut.map(([key]) => key)).toEqual([]);
+});

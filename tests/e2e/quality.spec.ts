@@ -138,6 +138,18 @@ const SCREENS: Record<string, Screen> = {
       await expect(page.getByRole('alertdialog')).toBeVisible();
     },
   },
+  'the repositories, none': { at: 'http://real:8080/settings/repos' },
+  'the repositories': { at: 'http://demo:8080/settings/repos' },
+  'a change that can be undone': {
+    at: 'http://demo:8080/settings/repos',
+    // The demonstration refuses writes, and the browser would say so in the console.
+    act: async (page, say) => {
+      await page.route(/api\/repos\//, (route) => route.fulfill({ json: {} }));
+      await page.locator('main li select').first().selectOption('hidden');
+      await expect(page.getByRole('button', { name: say('Annuler', 'Undo') })).toBeVisible();
+    },
+  },
+  'the alerts': { at: 'http://demo:8080/settings/alerts' },
   'the settings': {
     at: 'http://real:8080/settings',
     // A new browser shows the defaults until the saved settings arrive.
