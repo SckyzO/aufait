@@ -1,0 +1,471 @@
+import type { z } from 'zod';
+import type { CiState } from '../../../shared/model.ts';
+import {
+  ForgeError,
+  type Connection,
+  type Connector,
+  type ForgeItem,
+  type ForgeRepo,
+  type Http,
+  type HttpResponse,
+  type Identity,
+  type ItemRef,
+} from '../connector.ts';
+import * as ask from './queries.ts';
+import * as translate from './translate.ts';
+
+const HOME = 'https://github.com';
+const DAY = 86_400_000;
+const MAX_FOUND = 1000; // a search counts more, and gives no more
+type GraphqlError = { type?: unknown; path?: unknown };
+
+export const github: Connector = {
+  kind: 'github',
+  defaultUrl: HOME,
+  connect: ({ baseUrl, token }, http) => connect(baseUrl, token, http),
+  newTokenUrl(baseUrl, name, owner) {
+    const query = new URLSearchParams({ name: name.slice(0, 40) });
+    if (owner) query.set('target_name', owner.login);
+    // An organisation can refuse a longer life.
+    query.set('expires_in', owner?.kind === 'org' ? '90' : '365');
+    for (const right of ['issues', 'pull_requests', 'actions', 'statuses'])
+      query.set(right, 'read');
+    return `${baseUrl}/settings/personal-access-tokens/new?${query}`;
+  },
+};
+
+function connect(baseUrl: string, token: string, http: Http): Connection {
+  const rest = baseUrl === HOME ? 'https://api.github.com' : `${baseUrl}/api/v3`;
+  const graphql = baseUrl === HOME ? 'https://api.github.com/graphql' : `${baseUrl}/api/graphql`;
+  const headers = {
+    authorization: `Bearer ${token}`,
+    accept: 'application/vnd.github+json',
+    'user-agent': 'aufait',
+    'x-github-api-version': '2022-11-28',
+    // Old objects have two identifiers. Without this, REST and GraphQL could each give another one
+    // than the one that is stored.
+    'x-github-next-global-id': '1',
+  };
+  let teamReviews: Set<string> | null = null; // the pull requests that wait for one of my teams
+
+  // Calls
+
+  const get = (path: string, query: Record<string, string> = {}): Promise<HttpResponse> => {
+    const search = new URLSearchParams(query).toString();
+    return http.get(`${rest}${path}${search && `?${search}`}`, headers);
+  };
+
+  async function* pages<T>(path: string, query: Record<string, string>, answer: z.ZodType<T>) {
+    for (let page = 1; ; page++) {
+      const { body, headers } = await get(path, { ...query, per_page: '100', page: String(page) });
+      yield parse(answer, body, path.slice(path.lastIndexOf('/') + 1));
+      if (!headers.get('link')?.includes('rel="next"')) return;
+    }
+  }
+
+  async function firstPage<T>(path: string, query: Record<string, string>, answer: z.ZodType<T>) {
+    const { body } = await get(path, { ...query, per_page: '100' });
+    return parse(answer, body, path.slice(path.lastIndexOf('/') + 1));
+  }
+
+  /**
+   * What is gone is null, and what the token may not read is told by its place among the nodes: a
+   * refusal is about one thing, and never stops the rest. Any other error is a failure.
+   */
+  async function query<T>(
+    document: string,
+    variables: Record<string, unknown>,
+    answer: z.ZodType<T>
+  ): Promise<{ data: T; gone: number; refused: Set<number> }> {
+    const name = document.slice('query '.length, document.indexOf('('));
+    const response = await http.query(graphql, document, variables, headers);
+    const { data, errors: said } = (response.body ?? {}) as { data?: unknown; errors?: unknown };
+    const errors: GraphqlError[] = Array.isArray(said) ? said : [];
+    const refused = new Set<number>();
+    let gone = 0;
+    for (const error of errors) {
+      if (isGone(error)) gone++;
+      else if (error.type === 'FORBIDDEN' && Array.isArray(error.path)) {
+        const index = refusedNode(name, data, error.path);
+        if (index !== null) refused.add(index);
+      } else {
+        const code = /^[A-Z_]+$/.exec(String(error.type))?.[0] ?? 'an error';
+        throw new ForgeError('forge_error', null, `${name}: GraphQL answered with ${code}`);
+      }
+    }
+    return { data: parse(answer, data, name), gone, refused };
+  }
+
+  /** The nodes in the order of their identifiers, `size` at a time. */
+  async function* nodes<N, A extends { nodes: (N | null)[] }>(
+    document: string,
+    refs: string[],
+    size: number,
+    answer: z.ZodType<A>
+  ) {
+    for (let from = 0; from < refs.length; from += size) {
+      const ids = refs.slice(from, from + size);
+      const { data, gone, refused } = await query(document, { ids }, answer);
+      // One that is missing without a word is not known to be gone.
+      const missing = data.nodes.filter((node) => node === null).length;
+      if (data.nodes.length !== ids.length || missing !== gone + refused.size) {
+        throw new ForgeError('forge_error', null, 'nodes: some are missing');
+      }
+      yield { ids, data, refused };
+    }
+  }
+
+  // Searches
+
+  /**
+   * All that a search finds. GitHub gives a thousand results at most: beyond, the period is cut in
+   * two, down to a day. The oldest half is read first, and the last one has no end: what changes in
+   * the meantime moves to it, and is not missed.
+   */
+  async function search(
+    words: string,
+    by: 'created' | 'updated',
+    from: number,
+    to: number | null = null
+  ): Promise<ItemRef[]> {
+    let period = '';
+    if (to !== null) period = ` ${by}:${toDate(from)}..${toDate(to)}`;
+    else if (from > 0) period = ` ${by}:>=${toDate(from)}`;
+    const found: ItemRef[] = [];
+    const asked = { q: words + period, sort: by, order: 'desc' };
+    for await (const page of pages('/search/issues', asked, ask.searchAnswer)) {
+      if (page.incomplete_results) {
+        throw new ForgeError('forge_error', null, 'issues: the search was not complete');
+      }
+      if (page.total_count > MAX_FOUND) {
+        const end = to ?? Date.now();
+        if (end - from <= DAY) {
+          throw new ForgeError('forge_error', null, 'issues: too many results for one day');
+        }
+        const middle = Math.floor((from + end) / 2000) * 1000;
+        const older = await search(words, by, from, middle);
+        return [...older, ...(await search(words, by, middle + 1000, to))];
+      }
+      for (const item of page.items) found.push({ ref: item.node_id, updatedAt: item.updated_at });
+    }
+    return found;
+  }
+
+  const open = (words: string) => search(`is:open ${words}`, 'created', 0);
+
+  /** `review-requested` also finds what is asked of my teams: the difference is theirs. */
+  async function readTeamReviews(): Promise<{ asked: ItemRef[]; ofTeams: Set<string> }> {
+    const asked = await open('is:pull-request review-requested:@me');
+    const byName = await open('is:pull-request user-review-requested:@me');
+    const named = new Set(byName.map(({ ref }) => ref));
+    teamReviews = new Set(asked.map(({ ref }) => ref).filter((ref) => !named.has(ref)));
+    return { asked: [...asked, ...byName], ofTeams: teamReviews };
+  }
+
+  // CI
+
+  const repoPath = (owner: string, name: string) =>
+    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+
+  /**
+   * GitHub sums up a cancelled run as a failure: a failure is looked into. What cannot be explained
+   * is the check of another application, which the token is not allowed to read.
+   */
+  async function settle(path: string, head: string, state: CiState): Promise<CiState> {
+    if (state !== 'failure') return state;
+    const runs: ask.Run[] = [];
+    try {
+      const sha = { head_sha: head, exclude_pull_requests: 'true' };
+      for await (const page of pages(`${path}/actions/runs`, sha, ask.runsAnswer)) {
+        runs.push(...page.workflow_runs);
+      }
+      const cancelled = runs.some((run) => run.conclusion === 'cancelled');
+      if (!cancelled || runs.some(translate.failed)) return 'failure';
+      const { body } = await get(`${path}/commits/${head}/status`);
+      const status = translate.statusCi(parse(ask.statusAnswer, body, 'status'));
+      return translate.ciWithoutCancelled(runs, status);
+    } catch (error) {
+      if (isRefusal(error)) return 'failure';
+      throw error;
+    }
+  }
+
+  /** The workflows of a branch whose last result is a failure, and whether any other succeeded. */
+  async function results(
+    path: string,
+    branch: string
+  ): Promise<{ red: ask.Run[]; green: boolean }> {
+    const asked = { branch, exclude_pull_requests: 'true' };
+    const recent = await firstPage(`${path}/actions/runs`, asked, ask.runsAnswer);
+    const last = translate.lastResults(recent.workflow_runs.filter(ofBranch));
+    if (recent.total_count > recent.workflow_runs.length) {
+      // A workflow that seldom runs is not in the first page. It only matters if it failed.
+      const failures = { ...asked, status: 'failure' };
+      const { workflow_runs } = await firstPage(`${path}/actions/runs`, failures, ask.runsAnswer);
+      for (const [id, run] of translate.lastResults(workflow_runs.filter(ofBranch))) {
+        if (last.has(id)) continue;
+        const own = await firstPage(`${path}/actions/workflows/${id}/runs`, asked, ask.runsAnswer);
+        const result = translate.lastResults(own.workflow_runs.filter(ofBranch)).get(id);
+        last.set(id, result ?? run);
+      }
+    }
+    let red = [...last.values()].filter(translate.failed);
+    if (red.length > 0) {
+      // A deleted or disabled workflow would stay red for ever.
+      const active = new Set<number>();
+      for await (const page of pages(`${path}/actions/workflows`, {}, ask.workflowsAnswer)) {
+        for (const { id, state } of page.workflows) if (state === 'active') active.add(id);
+      }
+      red = red.filter((run) => active.has(run.workflow_id));
+    }
+    const green = [...last.values()].some((run) => run.conclusion === 'success');
+    return { red, green };
+  }
+
+  // Items
+
+  async function toItem(
+    node: ask.ItemNode,
+    repo: ForgeRepo,
+    me: string,
+    teams: Set<string>
+  ): Promise<ForgeItem> {
+    const { timelineItems } = node;
+    let { pageInfo } = timelineItems;
+    // All of them: missing my own words would tell that I never answered.
+    while (pageInfo.hasPreviousPage) {
+      const asked = { id: node.id, before: pageInfo.startCursor };
+      const older = (await query(ask.OLDER_EVENTS, asked, ask.olderEventsAnswer)).data.node;
+      if (!older) throw new ForgeError('forge_error', null, 'OlderEvents: gone while it was read');
+      timelineItems.nodes.unshift(...older.timelineItems.nodes);
+      ({ pageInfo } = older.timelineItems);
+    }
+    let ci: CiState = 'none';
+    if (node.__typename === 'PullRequest') {
+      ci = translate.rollupCi(node.statusCheckRollup);
+      // Nothing is read from the CI of what is closed: it is not worth a call.
+      if (!node.closed)
+        ci = await settle(repoPath(repo.owner.login, repo.name), node.headRefOid, ci);
+    }
+    return translate.toItem(node, { repo, me, teamReviews: teams, ci });
+  }
+
+  /** The issues or the pull requests of a repository, page by page. */
+  async function* inRepository(
+    repo: ForgeRepo,
+    document: string,
+    states: string[],
+    order: { field: string; direction: string }
+  ) {
+    let after: string | null = null;
+    do {
+      const variables = { owner: repo.owner.login, name: repo.name, states, order, after };
+      const data: ask.RepositoryAnswer = (await query(document, variables, ask.repositoryAnswer))
+        .data;
+      if (!data.repository || String(data.repository.databaseId) !== repo.forgeId) {
+        throw new ForgeError('no_access', null, 'repository: no longer at this address');
+      }
+      const { nodes, pageInfo } = data.repository.items;
+      yield { me: data.viewer.login, nodes };
+      after = pageInfo.hasNextPage ? pageInfo.endCursor : null;
+    } while (after !== null);
+  }
+
+  return {
+    async identify(): Promise<Identity> {
+      const { body, headers } = await get('/user');
+      const { login } = parse(ask.userAnswer, body, 'user');
+      const expiry = headers.get('github-authentication-token-expiration');
+      const expiresAt = expiry === null ? null : Date.parse(expiry);
+      if (Number.isNaN(expiresAt)) {
+        throw new ForgeError('forge_error', null, 'user: the expiry of the token cannot be read');
+      }
+      return { login, rights: rightsOf(headers.get('x-oauth-scopes')), expiresAt };
+    },
+
+    async repos() {
+      const found: ask.RestRepo[] = [];
+      // From the oldest: one created in the meantime goes to the last page, and shifts no other.
+      const order = { sort: 'created', direction: 'asc' };
+      for await (const page of pages('/user/repos', order, ask.reposAnswer)) found.push(...page);
+      const byNode = new Map(found.map((repo) => [repo.node_id, repo]));
+      const repos: ForgeRepo[] = [];
+      for await (const { ids, data } of nodes(
+        ask.BRANCHES,
+        [...byNode.keys()],
+        100,
+        ask.branchesAnswer
+      )) {
+        ids.forEach((id, index) => {
+          const node = data.nodes[index];
+          // Deleted since the list was read, which the next one tells, or refused.
+          repos.push(translate.fromRest(byNode.get(id)!, node ? translate.toBranch(node) : null));
+        });
+      }
+      return repos;
+    },
+
+    async mine(since) {
+      const involved = [
+        'is:issue involves:@me',
+        'is:pull-request involves:@me',
+        'is:pull-request review-involves:@me',
+      ];
+      const { asked, ofTeams } = await readTeamReviews();
+      const items = [...asked];
+      for (const words of involved) items.push(...(await open(words)));
+      for (const words of involved) items.push(...(await search(words, 'updated', since)));
+      return { items: unique(items), teamReviews: ofTeams };
+    },
+
+    async changed({ login, kind }, since) {
+      const owned = `${kind === 'org' ? 'org' : 'user'}:${login}`;
+      const issues = await search(`is:issue ${owned}`, 'updated', since);
+      return unique([...issues, ...(await search(`is:pull-request ${owned}`, 'updated', since))]);
+    },
+
+    async items(refs) {
+      const items = new Map<string, ForgeItem | null>();
+      if (refs.length === 0) return items;
+      const teams = teamReviews ?? (await readTeamReviews()).ofTeams;
+      const wanted = [...new Set(refs)];
+      for await (const { ids, data, refused } of nodes(ask.ITEMS, wanted, 25, ask.itemsAnswer)) {
+        for (const [index, ref] of ids.entries()) {
+          const node = data.nodes[index];
+          if (refused.has(index)) continue;
+          if (!node) {
+            items.set(ref, null);
+            continue;
+          }
+          const repo = translate.fromGraphql(node.repository);
+          try {
+            items.set(ref, await toItem(node, repo, data.viewer.login, teams));
+          } catch (error) {
+            if (!isRefusal(error)) throw error; // the beginning of a long discussion can be refused
+          }
+        }
+      }
+      return items;
+    },
+
+    async everything(repo, closedSince) {
+      const teams = teamReviews ?? (await readTeamReviews()).ofTeams;
+      const items = new Map<string, ForgeItem>();
+      const oldest = { field: 'CREATED_AT', direction: 'ASC' };
+      const latest = { field: 'UPDATED_AT', direction: 'DESC' };
+      for (const [document, over] of [
+        [ask.REPOSITORY_ISSUES, ['CLOSED']],
+        [ask.REPOSITORY_PULLS, ['CLOSED', 'MERGED']],
+      ] as const) {
+        for await (const { me, nodes } of inRepository(repo, document, ['OPEN'], oldest)) {
+          for (const node of nodes) items.set(node.id, await toItem(node, repo, me, teams));
+        }
+        // After what is open: what is closed in the meantime is read twice, and not missed.
+        for await (const { me, nodes } of inRepository(repo, document, [...over], latest)) {
+          for (const node of nodes) {
+            if ((node.closedAt ?? 0) < closedSince) continue;
+            items.set(node.id, await toItem(node, repo, me, teams));
+          }
+          // Closing is a change: past this one, all were closed before.
+          if (nodes.some((node) => node.updatedAt < closedSince)) break;
+        }
+      }
+      return [...items.values()];
+    },
+
+    async checks(refs) {
+      const checks = [];
+      for await (const { ids, data } of nodes(ask.CHECKS, refs, 100, ask.checksAnswer)) {
+        for (const [index, ref] of ids.entries()) {
+          const node = data.nodes[index];
+          if (!node) continue;
+          const { headRefOid: head, repository } = node;
+          const path = repoPath(repository.owner.login, repository.name);
+          const ci = await settle(path, head, translate.rollupCi(node.statusCheckRollup));
+          checks.push({ ref, head, ci, conflict: translate.toConflict(node.mergeable) });
+        }
+      }
+      return checks;
+    },
+
+    async branchCi({ owner, name, branch }) {
+      if (branch === null) return { state: 'none', at: null };
+      const path = repoPath(owner.login, name);
+      let actions: Awaited<ReturnType<typeof results>> = { red: [], green: false };
+      try {
+        actions = await results(path, branch.name);
+      } catch (error) {
+        if (!isRefusal(error)) throw error;
+      }
+      if (actions.red.length > 0) {
+        return { state: 'failure', at: Math.max(...actions.red.map((run) => run.updated_at)) };
+      }
+      // The last commit may have started no workflow: the result of the one before still holds.
+      const state = await settle(path, branch.head, branch.ci);
+      return { state: state === 'none' && actions.green ? 'success' : state, at: null };
+    },
+  };
+}
+
+function parse<T>(answer: z.ZodType<T>, body: unknown, name: string): T {
+  const { data, error } = answer.safeParse(body);
+  if (!error) return data;
+  // The place, and never what was read there.
+  const place = error.issues[0]?.path.join('.');
+  throw new ForgeError('forge_error', null, `${name}: not the answer expected, at ${place}`);
+}
+
+/** One thing that was asked for by its identifier or its name, and is not there. */
+function isGone({ type, path }: GraphqlError): boolean {
+  if (type !== 'NOT_FOUND' || !Array.isArray(path)) return false;
+  return path.length === (path[0] === 'nodes' ? 2 : 1);
+}
+
+/**
+ * Which node a refusal takes away, or null when the rest of it still says enough. A reviewer that is
+ * null is a team the token cannot see. A CI that is null would be no CI at all: it is marked.
+ */
+function refusedNode(name: string, data: unknown, path: unknown[]): number | null {
+  if (path.at(-1) === 'requestedReviewer') return null;
+  const ci = path.indexOf('statusCheckRollup');
+  if (ci >= 0) {
+    let parent = data as Record<PropertyKey, unknown> | null | undefined;
+    for (const key of path.slice(0, ci)) parent = parent?.[key as string] as typeof parent;
+    if (parent) parent.statusCheckRollup = { state: 'FORBIDDEN' };
+    return null;
+  }
+  if (path[0] === 'nodes' && typeof path[1] === 'number') {
+    const { nodes } = (data ?? {}) as { nodes?: unknown[] };
+    if (nodes) nodes[path[1]] = null; // what is left of it is not worth more
+    return path[1];
+  }
+  if (path[0] === 'repository' || path[0] === 'node') {
+    throw new ForgeError('no_access', null, `${name}: a part is refused to the token`);
+  }
+  throw new ForgeError('forge_error', null, `${name}: GraphQL answered with FORBIDDEN`);
+}
+
+const isRefusal = (error: unknown): boolean =>
+  error instanceof ForgeError && error.problem === 'no_access';
+
+/** The branch of a fork can bear the same name. */
+const ofBranch = (run: ask.Run): boolean => !run.event.startsWith('pull_request');
+
+const toDate = (time: number): string => `${new Date(time).toISOString().slice(0, 19)}Z`;
+
+const unique = (items: ItemRef[]): ItemRef[] => [
+  ...new Map(items.map((item) => [item.ref, item])).values(),
+];
+
+/** Only the classic tokens say what they may do. */
+function rightsOf(scopes: string | null): Identity['rights'] {
+  if (scopes === null) return 'unverifiable';
+  const reads = (scope: string) => scope.startsWith('read:') || scope === 'user:email';
+  return scopes
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .every(reads)
+    ? 'read_only'
+    : 'can_write';
+}

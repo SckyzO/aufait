@@ -68,7 +68,7 @@ export interface Connection {
   repos(): Promise<ForgeRepo[]>;
   mine(since: number): Promise<Mine>; // all that involves me and is open, or was updated since
   changed(owner: Owner, since: number): Promise<ItemRef[]>;
-  items(refs: string[]): Promise<Map<string, ForgeItem | null>>; // null: gone
+  items(refs: string[]): Promise<Map<string, ForgeItem | null>>; // null: gone; absent: refused to the token
   everything(repo: ForgeRepo, closedSince: number): Promise<ForgeItem[]>;
   checks(refs: string[]): Promise<PullCheck[]>;
   branchCi(repo: ForgeRepo): Promise<{ state: CiState; at: number | null }>;
