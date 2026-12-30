@@ -24,8 +24,15 @@ export function createHttp(deps: {
   budget: Budget;
   signal: AbortSignal;
   now: () => number;
-}): Http {
+}): Http & { clockOffset(): number } {
   const { budget, signal, now } = deps;
+  let offset = 0;
+
+  function resetAt(headers: Headers): number | null {
+    const reset = numberIn(headers, 'x-ratelimit-reset');
+    if (reset === null) return null;
+    return reset * 1000 - offset;
+  }
 
   async function call({ kind, name, init }: Call, address: string, headers: HeadersInit) {
     let url = address;
@@ -33,9 +40,11 @@ export function createHttp(deps: {
       signal.throwIfAborted();
       await unlessAborted(budget.take(kind, 1), signal);
       const response = await send(name, url, { ...init, headers, redirect: 'manual' });
+      const date = Date.parse(response.headers.get('date') ?? '');
+      if (Number.isFinite(date)) offset = date - now();
       const remaining = numberIn(response.headers, 'x-ratelimit-remaining');
-      const reset = numberIn(response.headers, 'x-ratelimit-reset');
-      if (remaining !== null && reset !== null) budget.report(kind, remaining, reset * 1000);
+      const reset = resetAt(response.headers);
+      if (remaining !== null && reset !== null) budget.report(kind, remaining, reset);
 
       const location = response.headers.get('location');
       if (response.status < 300 || response.status > 399 || location === null) {
@@ -89,18 +98,19 @@ export function createHttp(deps: {
 
   function limited(name: string, headers: Headers): ForgeError {
     const delay = numberIn(headers, 'retry-after');
-    const reset = numberIn(headers, 'x-ratelimit-reset');
+    const reset = resetAt(headers);
     const spent = numberIn(headers, 'x-ratelimit-remaining') === 0;
     let resumeAt = now() + PAUSE;
     if (delay !== null) resumeAt = now() + delay * 1000;
-    else if (spent && reset !== null) resumeAt = reset * 1000;
+    else if (spent && reset !== null) resumeAt = reset;
     return new ForgeError('rate_limited', resumeAt, `${name}: too many calls`);
   }
 
   return {
+    clockOffset: () => offset,
     async get(url, headers) {
       const { pathname } = new URL(url);
-      const kind = /^(\/api\/v\d+)?\/search\//.test(pathname) ? 'search' : 'rest';
+      const kind = /(^|\/api\/v\d+)\/search\//.test(pathname) ? 'search' : 'rest';
       // The end of the path says what is read. The rest of it names a repository.
       const name = pathname.slice(pathname.lastIndexOf('/') + 1);
       return call({ kind, name, init: { method: 'GET' } }, url, headers);

@@ -73,6 +73,24 @@ test('a query is the only thing it posts', async () => {
 });
 
 describe('budget', () => {
+  test('a forge clock behind ours still suspends calls for the indicated duration', async () => {
+    const { http, reports } = setup(
+      json({}, 403, {
+        date: new Date(NOW - 3600_000).toUTCString(),
+        'x-ratelimit-remaining': '0',
+        'x-ratelimit-reset': String(RESET - 3600),
+      })
+    );
+    expect((await failure(http.get(REPOS, HEADERS))).resumeAt).toBe(RESET * 1000);
+    expect(reports).toEqual([['rest', 0, RESET * 1000]]);
+  });
+
+  test('a search below an Enterprise base path uses the search allowance', async () => {
+    const { http, spent } = setup(json({}));
+    await http.get('https://forge.example/git/api/v3/search/issues', HEADERS);
+    expect(spent).toEqual(['search 1']);
+  });
+
   test('is taken before each call and told what is left after it', async () => {
     const left = { 'x-ratelimit-remaining': '4321', 'x-ratelimit-reset': String(RESET) };
     const { http, spent, reports } = setup(json([], 200, left), json({ data: {} }), json({}));

@@ -36,6 +36,7 @@ export type ForgeRepo = {
   canAdmin: boolean;
   canMerge: boolean;
   branch: { name: string; head: string; ci: CiState } | null; // null: an empty repository
+  branchUnavailable?: true;
 };
 export type PullCheck = { ref: string; head: string; ci: CiState; conflict: boolean | null }; // null: not computed yet
 export type ForgeItem = {
@@ -60,12 +61,13 @@ export type ForgeItem = {
     | null;
 };
 export type ItemRef = { ref: string; updatedAt: number };
-export type Mine = { items: ItemRef[]; teamReviews: Set<string> }; // refs
+export type Mine = { items: ItemRef[]; teamReviews: Set<string>; directReviews: Set<string> };
 
 /** Each call reads every page, or throws a ForgeError. */
 export interface Connection {
   identify(): Promise<Identity>;
   repos(): Promise<ForgeRepo[]>;
+  confirmAccess(repo: ForgeRepo): Promise<void>; // a private repository can look deleted
   mine(since: number): Promise<Mine>; // all that involves me and is open, or was updated since
   changed(owner: Owner, since: number): Promise<ItemRef[]>;
   items(refs: string[]): Promise<Map<string, ForgeItem | null>>; // null: gone; absent: refused to the token

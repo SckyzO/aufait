@@ -1,7 +1,6 @@
 import { type Context, Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { LATE_MINUTES, RULE_DEFAULTS } from '../../rules/reasons.ts';
-import { endSnoozes } from '../../rules/snooze.ts';
 import { buildView, type View } from '../../rules/view.ts';
 import { nextVisit } from '../../rules/visit.ts';
 import {
@@ -11,11 +10,12 @@ import {
   type Subset,
   type SubsetKey,
 } from '../../shared/api.ts';
-import type { Mark, Snapshot, Visit } from '../../shared/model.ts';
+import type { Snapshot, Visit } from '../../shared/model.ts';
 import { type Settings, settingsSchema } from '../../shared/settings.ts';
 import type { Stores } from '../db/stores.ts';
 import type { Env } from '../env.ts';
 import type { Logger } from '../log.ts';
+import { currentMarks } from '../marks.ts';
 
 type Weeks = Settings['general']['weeks'];
 const WEEKS = [...settingsSchema.shape.general.shape.weeks.values];
@@ -49,15 +49,6 @@ export function recordVisit({ atomic, visit }: Stores, now: number): Visit {
     visit.set(next);
     return next;
   });
-}
-
-/** A wake-up is final, even if the reason goes away: to call in the transaction that uses the marks. */
-export function currentMarks(stores: Stores, snapshot: Snapshot, now: number): Mark[] {
-  const saved = stores.marks.all();
-  const marks = endSnoozes(saved, snapshot, { ...RULE_DEFAULTS, now });
-  const ended = marks.filter((mark, i) => mark !== saved[i]);
-  if (ended.length > 0) stores.marks.restore(ended);
-  return marks;
 }
 
 export function viewRoutes(deps: {

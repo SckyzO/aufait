@@ -11,6 +11,7 @@ export type StoredRepo = ForgeRepo & {
   sourceId: string;
   /** False: the forge did not list it among mine. It is only here for its items. */
   listed: boolean;
+  missing?: true; // absent from the last listing; a fresh repoData clears it
   readAt: number | null; // the last complete reading, null before the first
   readable: boolean;
   /** With the branch it is about: another one now means asking again. Null: never asked. */
@@ -71,6 +72,7 @@ function repoData(repo: ForgeRepo): string {
     canAdmin,
     canMerge,
     branch,
+    branchUnavailable: repo.branchUnavailable,
   };
   return JSON.stringify(data);
 }
@@ -84,6 +86,7 @@ export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { co
   );
   const selectBaseUrl = db.prepare('SELECT base_url AS baseUrl FROM sources WHERE id = ?');
   const selectListed = db.prepare('SELECT id FROM repos WHERE source_id = ? AND listed = 1');
+  const belongs = db.prepare('SELECT 1 FROM repos WHERE id = ? AND source_id = ?');
   const upsertListed = db.prepare(
     `INSERT INTO repos (id, source_id, listed, data) VALUES (?, ?, 1, ?)
      ON CONFLICT DO UPDATE SET source_id = excluded.source_id, listed = 1, data = excluded.data`
@@ -94,6 +97,9 @@ export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { co
   );
   const removeRepo = db.prepare('DELETE FROM repos WHERE id = ?');
   const setReadable = db.prepare('UPDATE repos SET readable = ? WHERE id = ?');
+  const missing = db.prepare(
+    "UPDATE repos SET readable = 0, data = json_set(data, '$.missing', json('true')) WHERE id = ?"
+  );
   const setRead = db.prepare('UPDATE repos SET readable = 1, read_at = ? WHERE id = ?');
   const removeIfEmpty = db.prepare(
     `DELETE FROM repos WHERE id = ? AND listed = 0
@@ -128,7 +134,8 @@ export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { co
   const removeItem = db.prepare('DELETE FROM items WHERE id = ?');
   // The date of the last change, if the forge did not say when it was closed.
   const removeClosed = db.prepare(
-    "DELETE FROM items WHERE state <> 'open' AND coalesce(closed_at, updated_at) < ?"
+    `DELETE FROM items WHERE state <> 'open' AND coalesce(closed_at, updated_at) < ?
+       AND (?2 IS NULL OR repo_id IN (SELECT value FROM json_each(?2)))`
   );
 
   const changed = () => void changes.count++;
@@ -155,6 +162,7 @@ export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { co
     version: (): number => changes.count,
 
     repos: (): StoredRepo[] => (selectRepos.all() as RepoRow[]).map(toRepo),
+    belongsTo: (repoId: string, sourceId: string): boolean => !!belongs.get(repoId, sourceId),
     /**
      * `repos` is all that the forge lists for this source: a listed repository that is no longer
      * in it is removed, with its items. Whoever calls answers for the list being complete.
@@ -179,6 +187,7 @@ export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { co
       }),
     setReadable: (repoId: string, readable: boolean): void =>
       write(() => setReadable.run(Number(readable), repoId)),
+    setMissing: (repoId: string): void => write(() => missing.run(repoId)),
     saveBranchCi: (repoId: string, { state, at }: Repo['defaultCi']): void =>
       write(() => setBranchCi.run(JSON.stringify({ state, at }), repoId)),
     choose: (repoId: string, choice: Partial<RepoChoice>): void =>
@@ -220,6 +229,7 @@ export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { co
       }),
     forgetItems: (ids: string[]): void => write(() => ids.forEach((id) => removeItem.run(id))),
     /** Removes the items closed before this date. */
-    purge: (closedBefore: number): void => write(() => removeClosed.run(closedBefore)),
+    purge: (closedBefore: number, repos?: string[]): void =>
+      write(() => removeClosed.run(closedBefore, repos ? JSON.stringify(repos) : null)),
   };
 }

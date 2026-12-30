@@ -118,7 +118,10 @@ function toReviewRequest(
   toMyTeam: boolean
 ): ForgeItem['reviewRequest'] {
   const toMe = pull.reviewRequests.nodes.some((r) => r.requestedReviewer?.login === me);
-  if (!toMe && !toMyTeam) return null;
+  const team = pull.reviewRequests.nodes.some(
+    ({ requestedReviewer: to }) => to === null || to.__typename.endsWith('Team')
+  );
+  if (!toMe && !(toMyTeam && team)) return null;
   let at = pull.createdAt;
   for (const event of pull.timelineItems.nodes) {
     if (event.__typename !== 'ReviewRequestedEvent') continue;

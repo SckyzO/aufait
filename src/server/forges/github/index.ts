@@ -15,7 +15,6 @@ import * as ask from './queries.ts';
 import * as translate from './translate.ts';
 
 const HOME = 'https://github.com';
-const DAY = 86_400_000;
 const MAX_FOUND = 1000; // a search counts more, and gives no more
 type GraphqlError = { type?: unknown; path?: unknown };
 
@@ -119,7 +118,7 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
 
   /**
    * All that a search finds. GitHub gives a thousand results at most: beyond, the period is cut in
-   * two, down to a day. The oldest half is read first, and the last one has no end: what changes in
+   * two, down to a second. The oldest half is read first, and the last one has no end: what changes in
    * the meantime moves to it, and is not missed.
    */
   async function search(
@@ -132,21 +131,28 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
     if (to !== null) period = ` ${by}:${toDate(from)}..${toDate(to)}`;
     else if (from > 0) period = ` ${by}:>=${toDate(from)}`;
     const found: ItemRef[] = [];
+    let total: number | undefined;
     const asked = { q: words + period, sort: by, order: 'desc' };
     for await (const page of pages('/search/issues', asked, ask.searchAnswer)) {
-      if (page.incomplete_results) {
+      total ??= page.total_count;
+      if (page.incomplete_results || page.total_count !== total) {
         throw new ForgeError('forge_error', null, 'issues: the search was not complete');
       }
       if (page.total_count > MAX_FOUND) {
-        const end = to ?? Date.now();
-        if (end - from <= DAY) {
-          throw new ForgeError('forge_error', null, 'issues: too many results for one day');
+        const end = to ?? Math.max(Date.now(), ...page.items.map((item) => item.updated_at));
+        const start = Math.floor(from / 1000);
+        const last = Math.floor(end / 1000);
+        if (last <= start) {
+          throw new ForgeError('forge_error', null, 'issues: too many results for one second');
         }
-        const middle = Math.floor((from + end) / 2000) * 1000;
+        const middle = Math.floor((start + last) / 2) * 1000;
         const older = await search(words, by, from, middle);
         return [...older, ...(await search(words, by, middle + 1000, to))];
       }
       for (const item of page.items) found.push({ ref: item.node_id, updatedAt: item.updated_at });
+    }
+    if (new Set(found.map(({ ref }) => ref)).size !== total) {
+      throw new ForgeError('forge_error', null, 'issues: missing search results');
     }
     return found;
   }
@@ -154,12 +160,12 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
   const open = (words: string) => search(`is:open ${words}`, 'created', 0);
 
   /** `review-requested` also finds what is asked of my teams: the difference is theirs. */
-  async function readTeamReviews(): Promise<{ asked: ItemRef[]; ofTeams: Set<string> }> {
+  async function readTeamReviews() {
     const asked = await open('is:pull-request review-requested:@me');
     const byName = await open('is:pull-request user-review-requested:@me');
     const named = new Set(byName.map(({ ref }) => ref));
     teamReviews = new Set(asked.map(({ ref }) => ref).filter((ref) => !named.has(ref)));
-    return { asked: [...asked, ...byName], ofTeams: teamReviews };
+    return { asked: [...asked, ...byName], ofTeams: teamReviews, directReviews: named };
   }
 
   // CI
@@ -198,26 +204,27 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
     const asked = { branch, exclude_pull_requests: 'true' };
     const recent = await firstPage(`${path}/actions/runs`, asked, ask.runsAnswer);
     const last = translate.lastResults(recent.workflow_runs.filter(ofBranch));
-    if (recent.total_count > recent.workflow_runs.length) {
-      // A workflow that seldom runs is not in the first page. It only matters if it failed.
-      const failures = { ...asked, status: 'failure' };
-      const { workflow_runs } = await firstPage(`${path}/actions/runs`, failures, ask.runsAnswer);
-      for (const [id, run] of translate.lastResults(workflow_runs.filter(ofBranch))) {
-        if (last.has(id)) continue;
-        const own = await firstPage(`${path}/actions/workflows/${id}/runs`, asked, ask.runsAnswer);
-        const result = translate.lastResults(own.workflow_runs.filter(ofBranch)).get(id);
-        last.set(id, result ?? run);
-      }
-    }
-    let red = [...last.values()].filter(translate.failed);
-    if (red.length > 0) {
+    const more = recent.total_count > recent.workflow_runs.length;
+    if (more || [...last.values()].some(translate.failed)) {
       // A deleted or disabled workflow would stay red for ever.
       const active = new Set<number>();
       for await (const page of pages(`${path}/actions/workflows`, {}, ask.workflowsAnswer)) {
         for (const { id, state } of page.workflows) if (state === 'active') active.add(id);
       }
-      red = red.filter((run) => active.has(run.workflow_id));
+      for (const id of last.keys()) if (!active.has(id)) last.delete(id);
+      // Even a page of failures can be from a single busy workflow, since repaired.
+      for (const id of active) {
+        if (!more || last.has(id)) continue;
+        const own = `${path}/actions/workflows/${id}/runs`;
+        for await (const page of pages(own, asked, ask.runsAnswer)) {
+          const result = translate.lastResults(page.workflow_runs.filter(ofBranch)).get(id);
+          if (!result) continue;
+          last.set(id, result);
+          break;
+        }
+      }
     }
+    const red = [...last.values()].filter(translate.failed);
     const green = [...last.values()].some((run) => run.conclusion === 'success');
     return { red, green };
   }
@@ -237,6 +244,9 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
       const asked = { id: node.id, before: pageInfo.startCursor };
       const older = (await query(ask.OLDER_EVENTS, asked, ask.olderEventsAnswer)).data.node;
       if (!older) throw new ForgeError('forge_error', null, 'OlderEvents: gone while it was read');
+      if (older.timelineItems.totalCount !== timelineItems.totalCount) {
+        throw new ForgeError('forge_error', null, 'OlderEvents: the discussion changed');
+      }
       timelineItems.nodes.unshift(...older.timelineItems.nodes);
       ({ pageInfo } = older.timelineItems);
     }
@@ -258,6 +268,8 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
     order: { field: string; direction: string }
   ) {
     let after: string | null = null;
+    let total: number | undefined;
+    const seen = new Set<string>();
     do {
       const variables = { owner: repo.owner.login, name: repo.name, states, order, after };
       const data: ask.RepositoryAnswer = (await query(document, variables, ask.repositoryAnswer))
@@ -265,7 +277,17 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
       if (!data.repository || String(data.repository.databaseId) !== repo.forgeId) {
         throw new ForgeError('no_access', null, 'repository: no longer at this address');
       }
-      const { nodes, pageInfo } = data.repository.items;
+      const { nodes, pageInfo, totalCount } = data.repository.items;
+      total ??= totalCount;
+      const expected = seen.size + nodes.length;
+      for (const node of nodes) seen.add(node.id);
+      if (
+        total !== totalCount ||
+        seen.size !== expected ||
+        (pageInfo.hasNextPage ? !pageInfo.endCursor : seen.size !== total)
+      ) {
+        throw new ForgeError('forge_error', null, 'repository: inconsistent pages');
+      }
       yield { me: data.viewer.login, nodes };
       after = pageInfo.hasNextPage ? pageInfo.endCursor : null;
     } while (after !== null);
@@ -299,10 +321,19 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
         ids.forEach((id, index) => {
           const node = data.nodes[index];
           // Deleted since the list was read, which the next one tells, or refused.
-          repos.push(translate.fromRest(byNode.get(id)!, node ? translate.toBranch(node) : null));
+          const repo = translate.fromRest(byNode.get(id)!, node ? translate.toBranch(node) : null);
+          if (!node) repo.branchUnavailable = true;
+          repos.push(repo);
         });
       }
       return repos;
+    },
+
+    async confirmAccess({ owner, name, forgeId }) {
+      const { data } = await query(ask.ACCESS, { owner: owner.login, name }, ask.accessAnswer);
+      if (!data.repository || String(data.repository.databaseId) !== forgeId) {
+        throw new ForgeError('no_access', null, 'repository: no longer at this address');
+      }
     },
 
     async mine(since) {
@@ -311,11 +342,11 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
         'is:pull-request involves:@me',
         'is:pull-request review-involves:@me',
       ];
-      const { asked, ofTeams } = await readTeamReviews();
+      const { asked, ofTeams, directReviews } = await readTeamReviews();
       const items = [...asked];
       for (const words of involved) items.push(...(await open(words)));
       for (const words of involved) items.push(...(await search(words, 'updated', since)));
-      return { items: unique(items), teamReviews: ofTeams };
+      return { items: unique(items), teamReviews: ofTeams, directReviews };
     },
 
     async changed({ login, kind }, since) {
@@ -396,6 +427,7 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
         actions = await results(path, branch.name);
       } catch (error) {
         if (!isRefusal(error)) throw error;
+        if (branch.ci !== 'failure') return { state: 'unknown', at: null };
       }
       if (actions.red.length > 0) {
         return { state: 'failure', at: Math.max(...actions.red.map((run) => run.updated_at)) };

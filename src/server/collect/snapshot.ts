@@ -63,9 +63,18 @@ function toItem(item: StoredItem, repoUrl: string, me: string | null): Item {
   };
 }
 
-function defaultCi({ branch, defaultCi: ci }: StoredRepo): Repo['defaultCi'] {
+function defaultCi({ branch, branchUnavailable, defaultCi: ci }: StoredRepo): Repo['defaultCi'] {
+  if (branchUnavailable) return { state: 'unknown', at: null };
   if (branch === null) return { state: 'none', at: null };
-  return ci === null ? { state: 'unknown', at: null } : { state: ci.state, at: ci.at };
+  if (
+    !ci ||
+    ci.branch?.name !== branch.name ||
+    ci.branch.head !== branch.head ||
+    ci.branch.ci !== branch.ci
+  ) {
+    return { state: 'unknown', at: null };
+  }
+  return { state: ci.state, at: ci.at };
 }
 
 /** What the status of a source needs from each of its repositories in the snapshot. */

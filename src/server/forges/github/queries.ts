@@ -9,6 +9,7 @@ const ISSUE_EVENTS = 'ISSUE_COMMENT, ASSIGNED_EVENT, MENTIONED_EVENT, CLOSED_EVE
 const PULL_EVENTS = `${ISSUE_EVENTS}, PULL_REQUEST_REVIEW, PULL_REQUEST_COMMIT, REVIEW_REQUESTED_EVENT, MERGED_EVENT`;
 
 const EVENTS = `
+  totalCount
   pageInfo { hasPreviousPage startCursor }
   nodes {
     __typename
@@ -53,6 +54,12 @@ const REPOSITORY = `
 export const BRANCHES = `query Branches($ids: [ID!]!) {
   nodes(ids: $ids) { ... on Repository {${BRANCH} } }
 }`;
+export const ACCESS = `query Access($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { databaseId }
+}`;
+export const accessAnswer = z.object({
+  repository: z.object({ databaseId: z.number() }).nullable(),
+});
 export const ITEMS = `query Items($ids: [ID!]!) {
   viewer { login }
   nodes(ids: $ids) {
@@ -78,6 +85,7 @@ const inRepository = (type: string, list: string, first: number, fields: string)
   repository(owner: $owner, name: $name) {
     databaseId
     items: ${list}(first: ${first}, after: $after, states: $states, orderBy: $order) {
+      totalCount
       pageInfo { hasNextPage endCursor }
       nodes {${fields} }
     }
@@ -135,6 +143,7 @@ const event = z.discriminatedUnion('__typename', [
 ]);
 export type Event = z.infer<typeof event>;
 const timeline = z.object({
+  totalCount: z.number(),
   pageInfo: z.object({ hasPreviousPage: z.boolean(), startCursor: z.string().nullable() }),
   nodes: z.array(event),
 });
@@ -194,6 +203,7 @@ export const repositoryAnswer = z.object({
     .object({
       databaseId: z.number(),
       items: z.object({
+        totalCount: z.number(),
         pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
         nodes: z.array(itemNode),
       }),

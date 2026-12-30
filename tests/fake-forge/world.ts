@@ -16,6 +16,7 @@ export type WorldToken = {
   expiresAt: string | null; // as the header says it
   scopes: string | null; // null: a fine-grained token, whose rights are never told
   owners: string[] | null; // whose private repositories it reads; null: all of them
+  login: string | null; // whose token it is; null: mine
 };
 export type WorldRun = {
   workflow: number;
@@ -71,6 +72,7 @@ export type FakeRequest = { method: string; path: string; operation: string | nu
 export type Fault = 'down' | 'slow' | 'rateLimited' | 'partial' | 'forbidden' | 'incomplete';
 export type World = {
   me: string;
+  now: () => number; // for its allowances, which start again with each minute or hour
   tokens: Record<string, WorldToken>;
   repos: WorldRepo[];
   items: WorldItem[];
@@ -82,6 +84,7 @@ export const TOKEN = 'token-of-ann';
 export function world(fields: Partial<World> = {}): World {
   return {
     me: 'ann',
+    now: Date.now,
     tokens: { [TOKEN]: token() },
     repos: [],
     items: [],
@@ -94,6 +97,7 @@ export const token = (fields: Partial<WorldToken> = {}): WorldToken => ({
   expiresAt: '2026-12-31 00:00:00 UTC',
   scopes: null,
   owners: null,
+  login: null,
   ...fields,
 });
 export const repo = (id: number, fields: Partial<WorldRepo> = {}): WorldRepo => ({

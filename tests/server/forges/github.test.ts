@@ -251,7 +251,28 @@ describe('changed', () => {
     expect(paths().every((path) => !path.includes('created%3A'))).toBe(true);
   });
 
-  test('more than a thousand within a day is a failure', async () => {
+  test('a busy hour can be split below a day without losing the boundary second', async () => {
+    given.repos = [repo(1)];
+    const start = Math.floor(Date.now() / 1000) * 1000 - 3600_000;
+    given.items = Array.from({ length: 1500 }, (_, i) =>
+      item(1, i + 1, 'issue', { updatedAt: start + i * 2000 })
+    );
+    expect(await connection.changed(ACME, start)).toHaveLength(1500);
+  });
+
+  test('a repeated result after an update moves page two invalidates the search', async () => {
+    given.repos = [repo(1)];
+    given.items = Array.from({ length: 101 }, (_, i) =>
+      item(1, i + 1, 'issue', { updatedAt: NOW - DAY - i * 1000 })
+    );
+    given.fault = ({ path }) => {
+      if (path.includes('page=2')) given.items[100]!.updatedAt = NOW;
+      return null;
+    };
+    expect(await problem(connection.changed(ACME, NOW - 2 * DAY))).toBe('forge_error');
+  });
+
+  test('more than a thousand within a second is a failure', async () => {
     given.repos = [repo(1)];
     given.items = Array.from({ length: 1001 }, (_, i) =>
       item(1, i + 1, 'issue', { updatedAt: NOW - DAY / 2 })
@@ -320,6 +341,17 @@ describe('items', () => {
     expect(operations('OlderEvents')).toBe(3);
   });
 
+  test('a deletion while reading older events invalidates the timeline', async () => {
+    given.repos = [repo(1)];
+    const events = Array.from({ length: 41 }, (_, i) => comment(NOW - DAY + i * 1000, BOB));
+    given.items = [item(1, 1, 'issue', { events })];
+    given.fault = ({ operation }) => {
+      if (operation === 'OlderEvents') events.shift();
+      return null;
+    };
+    expect(await problem(connection.items(['I_1_1']))).toBe('forge_error');
+  });
+
   test('knows of my team without being told', async () => {
     given.repos = [repo(1)];
     given.items = [
@@ -351,6 +383,17 @@ describe('items', () => {
 });
 
 describe('everything', () => {
+  test('a transfer out between pages cannot certify a short first reading', async () => {
+    given.repos = [repo(1), repo(2)];
+    given.items = Array.from({ length: 51 }, (_, i) => item(1, i + 1, 'issue'));
+    const [target] = await connection.repos();
+    given.fault = ({ operation }, { after }) => {
+      if (operation === 'RepositoryIssues' && after) given.items[0]!.repo = 2;
+      return null;
+    };
+    expect(await problem(connection.everything(target!, NOW))).toBe('forge_error');
+  });
+
   test('all that is open, and what was closed since', async () => {
     given.repos = [repo(1), repo(2)];
     const recent = { state: 'CLOSED', updatedAt: NOW - DAY, closedAt: NOW - DAY } as const;
@@ -531,6 +574,27 @@ describe('the default branch', () => {
     expect(await branchCi({ runs: [...busy, quiet, repaired] })).toMatchObject({
       state: 'success',
     });
+  });
+
+  test.each(['failure', 'timed_out'])('a quiet %s behind a page of failures', async (result) => {
+    const busy = Array.from({ length: 101 }, (_, i) =>
+      run(`old-${i}`, 'failure', { at: NOW - (i + 1) * 1000 })
+    );
+    const quiet = run('quiet', result, { workflow: 2, at: NOW - DAY });
+    const runs = [run(HEAD, 'success', { at: NOW }), ...busy, quiet];
+    expect(await branchCi({ runs })).toEqual({ state: 'failure', at: NOW - DAY });
+  });
+
+  test('a page of cancelled runs cannot hide the last completed repair', async () => {
+    const busy = Array.from({ length: 101 }, (_, i) =>
+      run(`old-${i}`, 'cancelled', { at: NOW - (i + 1) * 1000 })
+    );
+    const runs = [
+      ...busy,
+      run('fixed', 'success', { at: NOW - DAY }),
+      run('broken', 'failure', { at: NOW - 2 * DAY }),
+    ];
+    expect(await branchCi({ runs })).toEqual({ state: 'success', at: null });
   });
   test('a deleted workflow, which nothing can turn green any more', async () => {
     const runs = [run(HEAD, 'success'), run('old', 'failure', { workflow: 2 })];

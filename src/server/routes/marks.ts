@@ -5,7 +5,8 @@ import { DAY, RULE_DEFAULTS } from '../../rules/reasons.ts';
 import { endSnoozes, lastEventAt } from '../../rules/snooze.ts';
 import type { Item, Mark, Repo, Snapshot } from '../../shared/model.ts';
 import type { Stores } from '../db/stores.ts';
-import { currentMarks, recordVisit } from './view.ts';
+import { currentMarks } from '../marks.ts';
+import { recordVisit } from './view.ts';
 
 const MAX_ITEMS = 500;
 const MAX_SNOOZE = 366 * DAY; // a year from today, even over a 29 February

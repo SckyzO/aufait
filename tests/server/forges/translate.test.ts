@@ -45,7 +45,11 @@ function read(events: WorldEvent[], fields: Record<string, unknown> = {}, mine: 
     headRefOid: 'abc',
     statusCheckRollup: null,
     reviewRequests: { nodes: [] },
-    timelineItems: { pageInfo: { hasPreviousPage: false, startCursor: null }, nodes: events },
+    timelineItems: {
+      totalCount: events.length,
+      pageInfo: { hasPreviousPage: false, startCursor: null },
+      nodes: events,
+    },
     ...fields,
   });
   return toItem(node, { repo: REPO, me: 'me', teamReviews: new Set(mine), ci: 'none' });

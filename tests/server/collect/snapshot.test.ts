@@ -9,7 +9,7 @@ import { createStores, type Stores } from '../../../src/server/db/stores.ts';
 import { readEnv } from '../../../src/server/env.ts';
 import type { ForgeRepo } from '../../../src/server/forges/connector.ts';
 import { createLogger } from '../../../src/server/log.ts';
-import { currentMarks } from '../../../src/server/routes/view.ts';
+import { currentMarks } from '../../../src/server/marks.ts';
 import type { Overview } from '../../../src/shared/api.ts';
 import type { Snapshot, StoredAct } from '../../../src/shared/model.ts';
 

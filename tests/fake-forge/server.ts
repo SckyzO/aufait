@@ -328,7 +328,7 @@ function rest(reader: Reader, url: URL, incomplete: boolean): Page {
   const path = url.pathname.replace(/^\/api\/v3/, '');
   const query = url.searchParams;
   if (path === '/user') {
-    return { body: { login: reader.world.me, type: 'User' }, next: false };
+    return { body: { login: reader.token.login ?? reader.world.me, type: 'User' }, next: false };
   }
   if (path === '/user/repos') {
     const mine = reader.world.repos.filter((r) => r.permission !== null && covers(reader, r));
@@ -407,7 +407,11 @@ export async function startFakeForge(
   { host, port }: { host: string; port: number } = { host: '127.0.0.1', port: 0 }
 ) {
   const requests: FakeRequest[] = [];
-  const spent = { graphql: 0, rest: 0, search: 0 };
+  const spent = {
+    graphql: { used: 0, until: 0 },
+    rest: { used: 0, until: 0 },
+    search: { used: 0, until: 0 },
+  };
 
   async function answer(request: IncomingMessage, response: ServerResponse) {
     const url = new URL(request.url ?? '/', 'http://fake.example');
@@ -419,15 +423,21 @@ export async function startFakeForge(
     requests.push(call);
 
     const kind = isGraphql ? 'graphql' : url.pathname.includes('/search/') ? 'search' : 'rest';
-    const used = ++spent[kind];
+    const allowance = spent[kind];
+    if (world.now() >= allowance.until) {
+      allowance.used = 0;
+      allowance.until = world.now() + (kind === 'search' ? 60_000 : 3_600_000);
+    }
+    const used = ++allowance.used;
     const limit = kind === 'search' ? 30 : 5000;
     const send = (status: number, body: unknown, headers: Record<string, string> = {}) => {
       response.writeHead(status, {
+        date: new Date(world.now()).toUTCString(),
         'content-type': 'application/json',
         'x-ratelimit-limit': limit,
         'x-ratelimit-used': used,
         'x-ratelimit-remaining': Math.max(0, limit - used),
-        'x-ratelimit-reset': Math.ceil(Date.now() / 1000) + 3600,
+        'x-ratelimit-reset': Math.ceil(allowance.until / 1000),
         ...headers,
       });
       response.end(JSON.stringify(body));
