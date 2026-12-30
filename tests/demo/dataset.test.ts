@@ -1,11 +1,12 @@
 import { describe, expect, test } from 'vitest';
 import { createDemo } from '../../src/demo/dataset.ts';
 import { place } from '../../src/rules/lists.ts';
-import { LATE_MINUTES, RULE_DEFAULTS } from '../../src/rules/reasons.ts';
+import { RULE_DEFAULTS } from '../../src/rules/reasons.ts';
 import { lastEventAt } from '../../src/rules/snooze.ts';
 import { buildView } from '../../src/rules/view.ts';
 import { IDLE, type SubsetKey } from '../../src/shared/api.ts';
 import { REASONS, type Item, type Repo } from '../../src/shared/model.ts';
+import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
 
 const D = 86_400_000;
 const MINUTE = 60_000;
@@ -305,7 +306,7 @@ const viewOf = ({ snapshot, marks, visit }: Demo) =>
     options: OPT,
     spaceId: null,
     weeks: 12,
-    lateMinutes: LATE_MINUTES,
+    lateMinutes: DEFAULT_SETTINGS.alerts.lateMinutes,
     demo: true,
   });
 

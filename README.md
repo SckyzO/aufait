@@ -59,15 +59,16 @@ With a folder of the host instead of a volume, give it to the user of the contai
 All are optional. A variable set to nothing counts as absent, and a wrong value stops the start with
 a message that says what to change.
 
-| Variable            | Default | What it does                                                                                                                                                              |
-| ------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PORT`              | `8080`  | The port inside the container                                                                                                                                             |
-| `DATA_DIR`          | `/data` | Where the database is                                                                                                                                                     |
-| `LOG_LEVEL`         | `info`  | `debug`, `info`, `warn` or `error`. The setup code is written at every level                                                                                              |
-| `DEMO`              | `off`   | `1`: made-up data, no password, in-memory database. `empty`: a day with no tasks. `late`: a source that stopped answering. Refused along with the `AUTH_PROXY_` variables |
-| `AUTH_PROXY_HEADER` |         | The header in which a proxy names the user, `Remote-User` for example. Replaces the password. Needs `AUTH_PROXY_FROM`                                                     |
-| `AUTH_PROXY_FROM`   |         | The addresses this header is accepted from: IP addresses or CIDR ranges, separated by commas                                                                              |
-| `TRUSTED_PROXIES`   |         | With a password, the addresses of the proxies that say who the client is, written the same way                                                                            |
+| Variable            | Default | What it does                                                                                                                                                                              |
+| ------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`              | `8080`  | The port inside the container                                                                                                                                                             |
+| `METRICS_PORT`      |         | A second port that serves `/metrics` to Prometheus: for each source, its last success, its unreadable repositories and the expiry of its token. It asks for no sign-in: do not publish it |
+| `DATA_DIR`          | `/data` | Where the database is                                                                                                                                                                     |
+| `LOG_LEVEL`         | `info`  | `debug`, `info`, `warn` or `error`. The setup code is written at every level                                                                                                              |
+| `DEMO`              | `off`   | `1`: made-up data, no password, in-memory database. `empty`: a day with no tasks. `late`: a source that stopped answering. Refused along with the `AUTH_PROXY_` variables                 |
+| `AUTH_PROXY_HEADER` |         | The header in which a proxy names the user, `Remote-User` for example. Replaces the password. Needs `AUTH_PROXY_FROM`                                                                     |
+| `AUTH_PROXY_FROM`   |         | The addresses this header is accepted from: IP addresses or CIDR ranges, separated by commas                                                                                              |
+| `TRUSTED_PROXIES`   |         | With a password, the addresses of the proxies that say who the client is, written the same way                                                                                            |
 
 Language, theme and default period are in the settings of the interface.
 

@@ -4,7 +4,7 @@ import { type Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
-import type { ErrorBody, ErrorCode, Session } from '../shared/api.ts';
+import type { ErrorBody, ErrorCode, HeartbeatTry, Session } from '../shared/api.ts';
 import type { Snapshot } from '../shared/model.ts';
 import { createClientAddress, createProxyCheck } from './auth/proxy.ts';
 import { hasSession } from './auth/sessions.ts';
@@ -12,6 +12,7 @@ import { plainAddress } from './auth/throttle.ts';
 import type { Stores } from './db/stores.ts';
 import type { Env } from './env.ts';
 import { connectors } from './forges/registry.ts';
+import { callHeartbeat } from './heartbeat.ts';
 import type { Logger } from './log.ts';
 import { marksRoutes } from './routes/marks.ts';
 import { reposRoutes } from './routes/repos.ts';
@@ -47,6 +48,8 @@ export function createApp(deps: {
   webRoot: string | null;
   /** Null for a demonstration: it shows made-up sources, and reaches no forge. */
   sources: SourceAccess | null;
+  /** Aborted when the server stops: what waits for the outside must not go on. */
+  stopping?: AbortSignal;
 }): Hono {
   const { env, stores, now, log, remoteAddress, webRoot, sources } = deps;
   const demo = env.demo !== 'off';
@@ -152,7 +155,16 @@ export function createApp(deps: {
   }
   app.route('/api', sourcesRoutes({ ...deps, connectors: sources?.connectors ?? connectors }));
   app.route('/api', reposRoutes(deps));
+  // The stored address, and no other: what is asked cannot make the server call anything.
+  app.post('/api/heartbeat/try', async (c) => {
+    if (demo) return c.json<ErrorBody>({ error: 'demo' }, 403);
+    const { heartbeatUrl } = stores.settings.get().alerts;
+    if (heartbeatUrl === '') return c.notFound();
+    return c.json<HeartbeatTry>(await callHeartbeat(heartbeatUrl, deps.stopping));
+  });
   app.all('/api/*', (c) => c.notFound());
+  // Served on a port of their own: here, the page would answer in their place.
+  app.all('/metrics', (c) => c.notFound());
 
   if (webRoot !== null) {
     // Otherwise a browser may keep an old page, whose scripts an update removed.

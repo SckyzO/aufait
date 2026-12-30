@@ -42,7 +42,8 @@ import type { Vault } from '../secrets.ts';
 export type SourceAccess = {
   vault: Vault;
   connectors: Record<string, Connector>;
-  http: (baseUrl: string) => Http;
+  /** `login`: whose allowance the calls are counted on, null as long as nobody knows. */
+  http: (baseUrl: string, login: string | null) => Http;
   collector: {
     request(id: string): void;
     stop(id: string): Promise<void>;
@@ -144,8 +145,8 @@ export function sourcesRoutes(deps: {
   }
 
   /** Who a token belongs to, and all it reads: nothing while it waits for an approval. */
-  async function read({ kind, baseUrl, token }: Access) {
-    const connection = connectorOf(kind).connect({ baseUrl, token }, http(baseUrl));
+  async function read({ kind, baseUrl, token }: Access, me: string | null) {
+    const connection = connectorOf(kind).connect({ baseUrl, token }, http(baseUrl, me));
     let identity: Identity;
     try {
       identity = await connection.identify();
@@ -159,9 +160,12 @@ export function sourcesRoutes(deps: {
   }
 
   /** `read`, or why the forge did not let it. */
-  async function tryRead(asked: Access): Promise<Awaited<ReturnType<typeof read>> | ForgeError> {
+  async function tryRead(
+    asked: Access,
+    me: string | null = null
+  ): Promise<Awaited<ReturnType<typeof read>> | ForgeError> {
     try {
-      return await read(asked);
+      return await read(asked, me);
     } catch (error) {
       if (!(error instanceof ForgeError)) throw error;
       log.warn('token_not_tried', { problem: error.problem, error });
@@ -274,8 +278,8 @@ export function sourcesRoutes(deps: {
     })
     .put('/sources/:id/token', async (c) => {
       const { token } = await readBody(c, sourceTokenBody);
-      const { kind, baseUrl } = find(c.req.param('id'));
-      const found = await tryRead({ kind, baseUrl, token });
+      const { kind, baseUrl, me: account } = find(c.req.param('id'));
+      const found = await tryRead({ kind, baseUrl, token }, account);
       if (found instanceof ForgeError) return forgeFailed(c, found);
       // Again: it may have been removed, or read for the first time, while the forge answered.
       const source = find(c.req.param('id'));

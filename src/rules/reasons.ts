@@ -20,9 +20,6 @@ export const RULE_DEFAULTS: Omit<RuleOptions, 'now'> = {
   botNames: [],
 };
 
-/** How long a source may go without a success before the figures are said to be late. */
-export const LATE_MINUTES = 120;
-
 export const DAY = 86_400_000;
 
 export function isBot(item: Item, opt: RuleOptions): boolean {

@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest';
-import { LATE_MINUTES } from '../../src/rules/reasons.ts';
 import { buildView } from '../../src/rules/view.ts';
 import { IDLE, type SubsetKey } from '../../src/shared/api.ts';
 import type { Item, Mark, Repo, Snapshot, SourceStatus } from '../../src/shared/model.ts';
+import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
 import { D, type ItemFields, mine, mk, NOW, OPT, other, pull } from './build.ts';
 
 const W = 7 * D;
@@ -50,7 +50,7 @@ const viewOf = (snapshot: Snapshot, more: Partial<Input> = {}) =>
     options: OPT,
     spaceId: null,
     weeks: 12,
-    lateMinutes: LATE_MINUTES,
+    lateMinutes: DEFAULT_SETTINGS.alerts.lateMinutes,
     demo: false,
     ...more,
   });

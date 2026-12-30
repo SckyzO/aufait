@@ -9,14 +9,15 @@ import {
   rmSync,
   statSync,
 } from 'node:fs';
-import { request } from 'node:http';
+import { createServer as createHttpServer, request } from 'node:http';
 import { type AddressInfo, connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, onTestFinished, test } from 'vitest';
-import type { SourceView } from '../../src/shared/sources.ts';
+import type { Overview } from '../../src/shared/api.ts';
+import type { SourceTest, SourceView } from '../../src/shared/sources.ts';
 import { startFakeForge } from '../fake-forge/server.ts';
-import { repo, TOKEN, world } from '../fake-forge/world.ts';
+import { DAY, item, repo, TOKEN, world } from '../fake-forge/world.ts';
 
 const MAIN = join(import.meta.dirname, '../../src/server/main.ts');
 
@@ -310,3 +311,174 @@ test('a forge that does not answer does not hold up the stop', async () => {
   expect(output.stderr).toBe('');
   await waiting;
 }, 30_000);
+
+/** A forge with something to show, and what reads it through a real process. */
+async function startFilledForge() {
+  const found = await startForge();
+  const createdAt = Date.now() - DAY;
+  found.forge.world.items = [item(1, 1, 'issue', { createdAt }), item(2, 1, 'pr', { createdAt })];
+  return found;
+}
+
+const readApi = async <T>(url: string, path: string) =>
+  (await (await fetch(`${url}/api/${path}`, { headers: signedIn })).json()) as T;
+
+/** Nothing is asked of the server: it has to read by itself. */
+async function untilRead(url: string) {
+  await expect
+    .poll(async () => (await readApi<SourceView[]>(url, 'sources'))[0]?.lastSuccessAt ?? null, {
+      timeout: 10_000,
+    })
+    .not.toBeNull();
+}
+
+const tickets = async (url: string) =>
+  (await readApi<Overview>(url, 'overview')).boxes.tickets.count;
+
+/** Stops it, and says how long that took. */
+async function terminate({ child, closed, output }: Awaited<ReturnType<typeof launch>>) {
+  const before = Date.now();
+  child.kill('SIGTERM');
+  expect(await closed).toBe(0);
+  expect(output.stderr).toBe('');
+  const said = events(output.stdout).map(({ event }) => event);
+  for (const event of ['collection_crashed', 'collection_failed', 'schedule_failed']) {
+    expect(said).not.toContain(event);
+  }
+  return Date.now() - before;
+}
+
+test('a source is read by itself, and a stop in the middle of a cycle keeps what was read', async () => {
+  const { forge, added } = await startFilledForge();
+  const first = await launchReady(PROXY);
+  expect((await send('POST', `${first.url}/api/sources`, added, signedIn)).status).toBe(201);
+  await untilRead(first.url);
+  expect(await tickets(first.url)).toBe(2);
+
+  forge.world.fault = () => 'slow';
+  forge.requests.length = 0;
+  const [{ id }] = await readApi<[SourceView]>(first.url, 'sources');
+  await send('POST', `${first.url}/api/sources/${id}/collect`, {}, signedIn);
+  await expect.poll(() => forge.requests.length).toBeGreaterThan(0);
+  expect(await terminate(first)).toBeLessThan(5000);
+
+  const second = await launchReady(PROXY);
+  expect(await tickets(second.url)).toBe(2);
+  await terminate(second);
+}, 40_000);
+
+test('a first collection that was stopped goes on at the next start', async () => {
+  const { forge, added } = await startFilledForge();
+  forge.world.fault = ({ operation }) => (operation === 'RepositoryIssues' ? 'slow' : null);
+  const first = await launchReady(PROXY);
+  await send('POST', `${first.url}/api/sources`, added, signedIn);
+  await expect
+    .poll(() => forge.requests.some(({ operation }) => operation === 'RepositoryIssues'), {
+      timeout: 10_000,
+    })
+    .toBe(true);
+  expect(await terminate(first)).toBeLessThan(5000);
+
+  forge.world.fault = () => null;
+  const second = await launchReady(PROXY);
+  await untilRead(second.url);
+  expect(await tickets(second.url)).toBe(2);
+  await terminate(second);
+}, 40_000);
+
+async function startService() {
+  const paths: string[] = [];
+  const server = createHttpServer((request, response) => {
+    paths.push(request.url!);
+    response.end('OK');
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  onTestFinished(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const { port } = server.address() as AddressInfo;
+  return { url: `http://127.0.0.1:${port}/ping/abc`, paths };
+}
+
+test('beats at the start once its sources are up to date, and gives its metrics apart', async () => {
+  const { added } = await startFilledForge();
+  const service = await startService();
+  const metricsPort = await freePort();
+  const env = { ...PROXY, METRICS_PORT: String(metricsPort) };
+  const first = await launchReady(env);
+  const alerts = { alerts: { heartbeatUrl: service.url } };
+  await send('PATCH', `${first.url}/api/settings`, alerts, signedIn);
+  await send('POST', `${first.url}/api/sources`, added, signedIn);
+  await untilRead(first.url);
+  await terminate(first);
+  expect(service.paths).toEqual([]);
+
+  const second = await launchReady(env);
+  await expect.poll(() => service.paths).toEqual(['/ping/abc']);
+  const metrics = await fetch(`http://127.0.0.1:${metricsPort}/metrics`);
+  expect(await metrics.text()).toMatch(
+    /aufait_source_last_success_timestamp_seconds\{id="1",source="Work"\} \d/
+  );
+  expect((await fetch(`${second.url}/metrics`)).status).toBe(404);
+  await terminate(second);
+}, 40_000);
+
+test('a try of the heartbeat that gets no answer does not hold up the stop', async () => {
+  const silent = createHttpServer(() => {}).listen(0, '127.0.0.1');
+  await once(silent, 'listening');
+  onTestFinished(() => {
+    silent.closeAllConnections();
+    silent.close();
+  });
+  const heartbeatUrl = `http://127.0.0.1:${(silent.address() as AddressInfo).port}/ping`;
+  const server = await launchReady(PROXY);
+  await send('PATCH', `${server.url}/api/settings`, { alerts: { heartbeatUrl } }, signedIn);
+  const reached = once(silent, 'request');
+  const waiting = send('POST', `${server.url}/api/heartbeat/try`, {}, signedIn).catch(() => null);
+  await reached;
+  expect(await terminate(server)).toBeLessThan(8000);
+  await waiting;
+}, 30_000);
+
+// A token that has nothing left must not have the next one refused for an hour.
+test('tries each token of an unknown account with an allowance of its own', async () => {
+  const { forge, access } = await startForge();
+  const { url } = await launchReady(PROXY);
+  const tried = async () =>
+    (await (await send('POST', `${url}/api/sources/test`, access, signedIn)).json()) as SourceTest;
+  forge.world.fault = () => 'rateLimited';
+  expect(await tried()).toEqual({ problem: 'rate_limited' });
+  forge.world.fault = () => null;
+  expect(await tried()).toMatchObject({ login: 'ann' });
+}, 30_000);
+
+test('counts the try of a new token on the allowance of its account', async () => {
+  const { added } = await startForge();
+  const { url } = await launchReady(PROXY);
+  await send('POST', `${url}/api/sources`, added, signedIn);
+  await untilRead(url);
+  const [{ id }] = await readApi<[SourceView]>(url, 'sources');
+  // Nothing else asks the forge anything once it is paused and its cycle is over.
+  await send('PATCH', `${url}/api/sources/${id}`, { paused: true }, signedIn);
+  const spent = async () => (await readApi<[SourceView]>(url, 'sources'))[0].quota!.rest.used;
+  const before = await spent();
+  await send('PUT', `${url}/api/sources/${id}/token`, { token: TOKEN }, signedIn);
+  // Whose it is, and what it reads.
+  expect(await spent()).toBe(before + 2);
+}, 30_000);
+
+test.each(['PORT', 'METRICS_PORT'])(
+  'a %s that is taken stops the start with its message alone',
+  async (variable) => {
+    const taken = createServer().listen(0);
+    await once(taken, 'listening');
+    onTestFinished(() => void taken.close());
+    const { port } = taken.address() as AddressInfo;
+    const { closed, output } = await launch({ [variable]: String(port) });
+    expect(await closed).toBe(1);
+    expect(output.stderr).toBe(`Cannot listen on ${variable} ${port}: EADDRINUSE\n`);
+    expect(events(output.stdout).map(({ event }) => event)).not.toContain('started');
+  },
+  20_000
+);

@@ -1,6 +1,6 @@
 import { type Context, Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { LATE_MINUTES, RULE_DEFAULTS } from '../../rules/reasons.ts';
+import { RULE_DEFAULTS } from '../../rules/reasons.ts';
 import { buildView, type View } from '../../rules/view.ts';
 import { nextVisit } from '../../rules/visit.ts';
 import {
@@ -113,7 +113,7 @@ export function viewRoutes(deps: {
       options: { ...RULE_DEFAULTS, now: shown?.now ?? now },
       spaceId,
       weeks,
-      lateMinutes: LATE_MINUTES,
+      lateMinutes: stores.settings.get().alerts.lateMinutes,
       demo: env.demo !== 'off',
     });
   }

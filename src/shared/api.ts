@@ -79,6 +79,10 @@ export type Inbox = { todo: ItemRow[]; waiting: ItemRow[]; new: ItemRow[]; snooz
 export type ViewContext = Pick<Overview, 'demo' | 'now' | 'visitRef' | 'sources' | 'spaces'>;
 export type InboxResponse = Inbox & { context: ViewContext };
 
+/** What a call of the heartbeat address gave. It never names the address. */
+export type HeartbeatTry =
+  { ok: true } | { ok: false; reason: 'unreachable' | 'refused'; status?: number };
+
 export type Session = {
   state: 'setup' | 'login' | 'open';
   demo: boolean;
