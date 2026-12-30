@@ -210,25 +210,53 @@ test('the badge and oldest date follow the inbox even when its overview arrives 
   expect(html.includes(`oldest: ${createI18n('en').ago(newest.since, NOW)}`)).toBe(true);
 });
 
-test('the map draws in green the repositories that are fine, full or in outline', () => {
+// cosmos draws each entry of the legend as a mark, then its label and its count.
+const legendMark = (html: string, label: string) =>
+  new RegExp(`<span aria-hidden="true" class="([^"]*)"></span><bdi>${label} <span`).exec(html)?.[1];
+
+test('the map draws in green the repositories that are fine, and in grey the unread ones', () => {
   const html = screen('/', view('normal'));
-  // cosmos draws each entry of the legend as a mark, then its label.
-  const mark = (label: string) =>
-    new RegExp(`<span aria-hidden="true" class="([^"]*)"></span><bdi>${label} `).exec(html)?.[1];
-  expect(mark('Open, not urgent')).toContain('rounded-full bg-green-600');
-  expect(mark('Nothing open')).toContain('rounded-full border-2 border-green-600');
-  // Not by colour alone: unknown is an outline too, but not a round one.
-  expect(mark('Unknown')).toContain('rotate-45 rounded-xs border-2 border-amber-600');
+  expect(legendMark(html, 'Open, not urgent')).toContain('rounded-full bg-green-600');
+  expect(legendMark(html, 'Nothing open')).toContain('rounded-full border-2 border-green-600');
+  expect(legendMark(html, 'Unknown')).toContain('rounded-full bg-gray-500');
+});
+
+test('the map has one mark a repository, with nothing on top of it', () => {
+  const html = screen('/', view('normal'));
+  expect(legendMark(html, 'CI unknown')).toBeUndefined();
+  expect(html).not.toContain('absolute inset-0 m-auto');
+});
+
+test('the map writes each number once', () => {
+  const data = view('normal');
+  const html = screen('/', data);
+  const { repos, spaces } = data.overview();
+  for (const space of spaces) {
+    const n = repos.filter(({ spaceId }) => spaceId === space.id).length;
+    expect(html).toContain(`<bdi>${n} repositories</bdi></span></p>`);
+  }
+});
+
+test('a mark says that the CI is unknown, once, whatever its state', () => {
+  const data = view('normal');
+  const figures = data.overview();
+  const watched = figures.repos.find(({ state }) => state === 'watch')!;
+  watched.ciUnknown = true;
+  const html = screen('/', { ...data, overview: () => figures });
+  const name = (repo: string) =>
+    new RegExp(`aria-label="(${repo}\\u2060?, [^"]*)"`).exec(html)?.[1]?.replace('\u2060', '');
+  expect(name(watched.name)).toBe(`${watched.name}, Keep an eye on, CI unknown`);
+  expect(name('sso-bridge')).toBe('sso-bridge, Unknown');
 });
 
 test.each([
-  ['open', true, 'Open, not urgent', 'bg-green-100'],
-  ['calm', true, 'Nothing open', 'bg-green-100'],
-  ['calm', false, 'Unknown', 'bg-amber-100'],
+  ['open', false, 'Open, not urgent', 'bg-green-100'],
+  ['calm', false, 'Nothing open', 'bg-green-100'],
+  ['calm', true, 'Unknown', 'bg-gray-100'],
 ] as const)(
-  'the badge of a %s repository, readable: %s, reads %s',
-  (state, readable, label, paint) => {
-    const repo = { ...view('normal').overview().repos[0]!, state, readable };
+  'the badge of a %s repository, CI unknown: %s, reads %s',
+  (state, ciUnknown, label, paint) => {
+    const repo = { ...view('normal').overview().repos[0]!, state, ciUnknown };
     const list = h(RepoList, { repos: [repo] });
     const html = renderToStaticMarkup(h(I18nContext.Provider, { value: createI18n('en') }, list));
     const badge = new RegExp(`<span class="([^"]*)"><bdi>${label}</bdi></span>`).exec(html)?.[1];

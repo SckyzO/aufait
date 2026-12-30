@@ -3,6 +3,7 @@ import {
   type NodeGridNode,
   type NodeGridState,
   SectionCard,
+  StateMark,
   Table,
   TableBody,
   TableCaption,
@@ -15,7 +16,7 @@ import { useState } from 'react';
 import type { Overview, RepoRow, RepoState } from '../../shared/api.ts';
 import { useI18n } from '../i18n/index.ts';
 import { CountButton, type OpenSubset } from './count.tsx';
-import { repoText, stateOf } from './figures.ts';
+import { repoDetail, repoText, stateOf } from './figures.ts';
 import { ViewSwitch, type ViewMode } from './view-switch.tsx';
 
 // In the order of the rules, which is the one of the legend. Shape and fill tell them apart too.
@@ -25,9 +26,43 @@ const LOOKS: Record<RepoState | 'unknown', Omit<NodeGridState, 'id' | 'label'>> 
   watch: { intent: 'warning', shape: 'diamond' },
   open: { intent: 'success', shape: 'circle' },
   calm: { intent: 'success', shape: 'circle', fill: 'hollow' },
-  unknown: { intent: 'warning', shape: 'diamond', fill: 'hollow' },
+  unknown: { intent: 'neutral', shape: 'circle' },
 };
-const STATES = Object.keys(LOOKS) as (keyof typeof LOOKS)[];
+type State = keyof typeof LOOKS;
+const STATES = Object.keys(LOOKS) as State[];
+
+// NodeGrid's tooltip is a dark panel in both themes, gray-900 or gray-700: the words of a problem
+// take a shade that reads on it (4.5:1).
+const PROBLEM: Partial<Record<State, string>> = {
+  todo: 'font-semibold text-blue-300',
+  ci_failed: 'font-semibold text-red-400 dark:text-red-300',
+  watch: 'font-semibold text-amber-400',
+};
+// The red and blue marks are made for a card: one shade lighter, they reach 3:1 on that panel. Not
+// in forced colors, whose panel can be white.
+const LIGHTER_MARKS =
+  'not-forced-colors:[--color-red-500:var(--color-red-400)] not-forced-colors:[--color-blue-500:var(--color-blue-400)]';
+
+// NodeGrid only adds words to the name of a mark along with a dot on it. This invisible character,
+// at the end of a name, asks for the words alone.
+const CI_UNREAD = '\u2060';
+
+function TipDetail({ repo }: { repo: RepoRow }) {
+  const i18n = useI18n();
+  const state = stateOf(repo);
+  const fine = state === 'open' || state === 'calm';
+  return (
+    <span className={`flex gap-1.5 ${LIGHTER_MARKS}`}>
+      <span className="flex h-[1lh] items-center">
+        <StateMark state={LOOKS[state]} {...(fine && { className: 'opacity-50' })} />
+      </span>
+      <span className={`min-w-0 wrap-break-word ${PROBLEM[state] ?? ''}`}>
+        {/* NodeGrid writes the state just above: a repository that is fine does not say it twice. */}
+        {fine ? repoDetail(repo, i18n) : repoText(repo, i18n)}
+      </span>
+    </span>
+  );
+}
 
 type MapProps = { overview: Overview; onOpen: OpenSubset; complete: boolean };
 
@@ -38,15 +73,18 @@ export function RepoMap({ overview, onOpen, complete }: MapProps) {
   const { repos, spaces } = overview;
 
   const toLookAt = repos.filter(({ state }) => state !== 'open' && state !== 'calm').length;
-  const node = (repo: RepoRow): NodeGridNode => ({
-    id: repo.id,
-    label: repo.name,
-    // Only read for the counts of the header, which is not shown.
-    status: 'UNKNOWN',
-    state: stateOf(repo),
-    detail: repoText(repo, i18n),
-    ...(repo.ciUnknown && { marker: 'ci_unknown' }),
-  });
+  const node = (repo: RepoRow): NodeGridNode => {
+    const state = stateOf(repo);
+    return {
+      id: repo.id,
+      // An unknown state already says it.
+      label: repo.ciUnknown && state !== 'unknown' ? `${repo.name}${CI_UNREAD}` : repo.name,
+      // The line of a group counts by state every node that is not OK, and the legend already does.
+      status: 'OK',
+      state,
+      detail: <TipDetail repo={repo} />,
+    };
+  };
   const known = new Set(spaces.map(({ id }) => id));
   const groups = [
     ...spaces.map(({ id, name }) => ({
@@ -76,11 +114,16 @@ export function RepoMap({ overview, onOpen, complete }: MapProps) {
           showGroupCounts
           groupLabelCase="asWritten"
           states={STATES.map((id) => ({ id, label: t(`state.${id}`), ...LOOKS[id] }))}
-          markers={[{ id: 'ci_unknown', label: t('repo.ci_unknown'), intent: 'warning' }]}
           groups={groups}
           ariaLabel={t('map.label')}
           emptyMessage={t(complete ? 'map.none' : 'overview.never_synced')}
-          labels={{ groupSize: (count) => t('repos', { count }) }}
+          labels={{
+            groupSize: (count) => t('repos', { count }),
+            node: (name, state) =>
+              name.endsWith(CI_UNREAD)
+                ? `${name.slice(0, -1)}, ${state}, ${t('repo.ci_unknown')}`
+                : `${name}, ${state}`,
+          }}
           onNodeSelect={({ id }) => onOpen(`repo:${id}`)}
         />
       ) : (

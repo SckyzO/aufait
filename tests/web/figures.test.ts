@@ -31,9 +31,12 @@ const repo = (name: string, state: RepoState, codes: RepoReason[] = [], more = {
   ...more,
 });
 
-test('an unreadable repository is unknown only when nothing else is known of it', () => {
+test('a repository is not shown as fine for what could not be read', () => {
   const unreadableRepo = { readable: false, ciUnknown: true };
   expect(stateOf(repo('a', 'calm'))).toBe('calm');
+  expect(stateOf(repo('a', 'calm', [], { ciUnknown: true }))).toBe('unknown');
+  expect(stateOf(repo('a', 'open', [], { ciUnknown: true }))).toBe('open');
+  expect(stateOf(repo('a', 'watch', ['idle'], { ciUnknown: true }))).toBe('watch');
   expect(stateOf(repo('a', 'calm', [], unreadableRepo))).toBe('unknown');
   expect(stateOf(repo('a', 'ci_failed', ['ci_failed'], unreadableRepo))).toBe('ci_failed');
   expect(stateOf(repo('a', 'todo', ['todo'], unreadableRepo))).toBe('todo');

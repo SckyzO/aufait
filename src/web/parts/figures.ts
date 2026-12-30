@@ -16,9 +16,9 @@ export function nextRepos(repos: RepoRow[]): RepoRow[] {
     .slice(0, NEXT_REPOS);
 }
 
-/** An unreadable repository keeps what was last known of it. Without anything, it is not calm. */
-export const stateOf = ({ state, readable }: RepoRow): RepoState | 'unknown' =>
-  readable || state !== 'calm' ? state : 'unknown';
+/** What was not read does not show as fine. Anything already known of a repository stays. */
+export const stateOf = ({ state, ciUnknown }: RepoRow): RepoState | 'unknown' =>
+  ciUnknown && state === 'calm' ? 'unknown' : state;
 
 /** Why the repository is in its state. A CI that could not be read is never left unsaid. */
 export function repoText(repo: RepoRow, { t }: I18n): string {

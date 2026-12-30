@@ -11,7 +11,7 @@ const STATE_INTENT = {
   watch: 'warning',
   open: 'success',
   calm: 'success',
-  unknown: 'warning',
+  unknown: 'neutral',
 } as const satisfies Record<RepoState | 'unknown', string>;
 
 export function StateBadge({ repo, size }: { repo: RepoRow; size?: 'sm' }) {

@@ -126,6 +126,35 @@ test('a mark of the map opens its repository', async ({ page, say }) => {
   ).toHaveAttribute('rel', 'noopener noreferrer');
 });
 
+test('the tooltip of a mark shows its problem first, and stays back when all is well', async ({
+  page,
+  say,
+}) => {
+  await open(page);
+  // Not the ones of the view switches, which wait in the page.
+  const tip = page.getByRole('tooltip').filter({ has: page.locator('bdi') });
+  // The mark of the state, the same as on the map: a shape inside its box.
+  const mark = tip.locator('[aria-hidden="true"]:has(> [aria-hidden="true"])');
+  const failing = say('CI en échec', 'CI failing');
+  await page
+    .getByRole('button', { name: new RegExp(`, ${failing}$`) })
+    .first()
+    .hover();
+  const reason = tip.getByText(new RegExp(`^${failing}`)).last();
+  await expect(reason).toHaveCSS('font-weight', '600');
+  await expect(mark).toHaveCount(1);
+  await expect(mark).toHaveCSS('opacity', '1');
+
+  const calm = say('Rien d’ouvert', 'Nothing open');
+  await page
+    .getByRole('button', { name: new RegExp(`, ${calm}$`) })
+    .first()
+    .hover();
+  await expect(tip.getByText(calm, { exact: true })).toHaveCount(1);
+  await expect(tip.getByText(/^0 /)).toHaveCSS('font-weight', '400');
+  await expect(mark).toHaveCSS('opacity', '0.5');
+});
+
 test('a repository with only robot updates opens on them', async ({ page, say }) => {
   await open(page);
   await page.getByRole('button', { name: /^cobble-ui, / }).click();
