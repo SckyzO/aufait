@@ -39,6 +39,10 @@ export const en: Dictionary = {
   'error.throttled': 'Too many attempts. Try again {wait}.',
   'error.unsupported_media_type': 'The server could not read the request. Reload the page.',
   'error.internal': 'Server error. The container log has the details.',
+  'error.owner_taken': 'Another source already reads this owner.',
+  'error.other_account': 'This token belongs to another account.',
+  'error.forge_failed': 'The forge did not let this token be tried. Nothing has changed.',
+  'error.demo': 'Not in the demonstration: it reads no forge.',
   'error.unreachable': 'The server is not responding. Check that it is running, then try again.',
 
   password: 'Password',

@@ -38,6 +38,7 @@ function start({ env = {} as Record<string, string>, data = EMPTY, signedIn = tr
     setupCode: null,
     remoteAddress: () => '192.0.2.1',
     webRoot: null,
+    sources: null,
   });
   async function send<T>(method: string, path: string, body?: unknown, headers = {}) {
     const res = await app.request(path, {

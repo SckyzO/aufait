@@ -43,6 +43,10 @@ export const fr = {
   'error.throttled': 'Trop d’essais. Réessaie {wait}.',
   'error.unsupported_media_type': 'Le serveur n’a pas compris la demande. Recharge la page.',
   'error.internal': 'Erreur du serveur. Le journal du conteneur en donne la cause.',
+  'error.owner_taken': 'Une autre source lit déjà ce propriétaire.',
+  'error.other_account': 'Ce jeton est celui d’un autre compte.',
+  'error.forge_failed': 'La forge n’a pas permis d’essayer ce jeton. Rien n’a changé.',
+  'error.demo': 'Pas dans la démonstration : elle ne lit aucune forge.',
   'error.unreachable': 'Le serveur ne répond pas. Vérifie qu’il est démarré, puis réessaie.',
 
   password: 'Mot de passe',

@@ -15,10 +15,25 @@ import type {
   SourceStatus,
   Visit,
 } from '../shared/model.ts';
+import type { OwnerMode, RepoChoice, SourceView } from '../shared/sources.ts';
 
 type Variant = 'normal' | 'empty' | 'late';
 type Size = { repos: number; items: number }; // items: open ones by people
-type Demo = { snapshot: Snapshot; marks: Mark[]; visit: Visit };
+/** What only the settings show of a source. Its links lead to `baseUrl`. */
+type SourceSettings = Pick<SourceView, 'id' | 'baseUrl' | 'me' | 'rights' | 'owners'>;
+/** A repository that the token reads and that no view shows. */
+type LeftOut = Pick<Repo, 'id' | 'sourceId' | 'owner' | 'name'> & {
+  archived: boolean;
+  fork: boolean;
+  follow: RepoChoice['follow'];
+};
+type Demo = {
+  snapshot: Snapshot;
+  marks: Mark[];
+  visit: Visit;
+  sources: SourceSettings[];
+  leftOut: LeftOut[];
+};
 
 const DEFAULT_SIZE: Size = { repos: 100, items: 146 };
 const DAY = 86_400_000;
@@ -69,6 +84,14 @@ const ELSEWHERE = [
   'bluefen-collective/reedpipe',
   'copperbeech/almanac-js',
   'driftwood-hq/samphire',
+];
+// The page of the settings has one of each kind to show: archived, a fork, hidden, not mine.
+const LEFT_OUT: [path: string, fields?: Partial<LeftOut>][] = [
+  [`${ME}/old-homepage`, { archived: true }],
+  [`${ME}/orchard-orm`, { fork: true }],
+  ['fernhollow/intranet-2019', { archived: true }],
+  ['fernhollow/all-hands-slides', { follow: 'hidden' }],
+  ['brackenworks/orchard-website'],
 ];
 const PINNED = ['quillfern', 'checkout-service', 'basement-stacks'];
 // Calm repositories, so that nothing to do hides their state.
@@ -337,13 +360,49 @@ function sources(now: number, variant: Variant): SourceStatus[] {
     progress: null,
     token: { expiresAt: now + 300 * DAY, expiry: 'ok', replacement: null },
   });
-  const forge = source('forge', 'Forgejo at home', 'forgejo', 4 * MINUTE);
+  // The identifiers that an empty database gives.
+  const forge = source('2', 'Forgejo at home', 'forgejo', 4 * MINUTE);
   return [
-    source('github', 'GitHub', 'github', 3 * MINUTE),
+    source('1', 'GitHub', 'github', 3 * MINUTE),
     variant === 'late'
       ? { ...forge, lastSuccessAt: now - 11 * DAY, problem: 'unreachable' }
       : forge,
   ];
+}
+
+function sourceSettings(): SourceSettings[] {
+  const org = (login: string, mode: OwnerMode) => ({ login, kind: 'org' as const, mode });
+  return [
+    {
+      id: '1',
+      baseUrl: GITHUB,
+      me: ME,
+      rights: 'unverifiable',
+      owners: [
+        { login: ME, kind: 'user', mode: 'all' },
+        org('fernhollow', 'all'),
+        org('brackenworks', 'involved'),
+        org('saltmarsh-io', 'involved'),
+      ],
+    },
+    { id: '2', baseUrl: FORGE, me: ME, rights: 'read_only', owners: [org('rowan', 'all')] },
+  ];
+}
+
+function leftOut(): LeftOut[] {
+  return LEFT_OUT.map(([path, fields], n) => {
+    const [owner, name] = path.split('/') as [string, string];
+    return {
+      id: `${new URL(GITHUB).host}/${9001 + n}`,
+      sourceId: '1',
+      owner,
+      name,
+      archived: false,
+      fork: false,
+      follow: 'auto',
+      ...fields,
+    };
+  });
 }
 
 function repositories(count: number, list: SourceStatus[], random: () => number): Entry[] {
@@ -865,5 +924,7 @@ export function createDemo(now: number, variant: Variant, size: Size = DEFAULT_S
     marks,
     // A day ago: "new" tells what an ordinary day brings.
     visit: { reference: now - DAY, lastRequestAt: now - DAY },
+    sources: sourceSettings(),
+    leftOut: leftOut(),
   };
 }

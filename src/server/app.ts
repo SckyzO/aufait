@@ -11,10 +11,13 @@ import { hasSession } from './auth/sessions.ts';
 import { plainAddress } from './auth/throttle.ts';
 import type { Stores } from './db/stores.ts';
 import type { Env } from './env.ts';
+import { connectors } from './forges/registry.ts';
 import type { Logger } from './log.ts';
 import { marksRoutes } from './routes/marks.ts';
+import { reposRoutes } from './routes/repos.ts';
 import { logoutRoute, signInRoutes } from './routes/session.ts';
 import { settingsRoutes } from './routes/settings.ts';
+import { type SourceAccess, sourcesRoutes } from './routes/sources.ts';
 import { viewRoutes } from './routes/view.ts';
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -42,8 +45,10 @@ export function createApp(deps: {
   remoteAddress: (c: Context) => string;
   /** The folder of the built interface. */
   webRoot: string | null;
+  /** Null for a demonstration: it shows made-up sources, and reaches no forge. */
+  sources: SourceAccess | null;
 }): Hono {
-  const { env, stores, now, log, remoteAddress, webRoot } = deps;
+  const { env, stores, now, log, remoteAddress, webRoot, sources } = deps;
   const demo = env.demo !== 'off';
   const fromProxy = env.proxy && createProxyCheck(env.proxy);
   const mode: Session['mode'] = demo ? 'demo' : fromProxy ? 'proxy' : 'password';
@@ -140,6 +145,13 @@ export function createApp(deps: {
   app.route('/api', settingsRoutes(stores));
   app.route('/api', viewRoutes(deps));
   app.route('/api', marksRoutes(deps));
+  if (sources === null) {
+    app.on(['POST', 'PUT', 'PATCH', 'DELETE'], ['/api/sources/*', '/api/repos/*'], (c) =>
+      c.json<ErrorBody>({ error: 'demo' }, 403)
+    );
+  }
+  app.route('/api', sourcesRoutes({ ...deps, connectors: sources?.connectors ?? connectors }));
+  app.route('/api', reposRoutes(deps));
   app.all('/api/*', (c) => c.notFound());
 
   if (webRoot !== null) {

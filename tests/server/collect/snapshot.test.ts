@@ -456,6 +456,7 @@ test('the overview of 300 repositories and 10,000 items is soon there again', as
     setupCode: null,
     remoteAddress: () => '192.0.2.1',
     webRoot: null,
+    sources: null,
   });
   async function overview(): Promise<number> {
     const start = performance.now();

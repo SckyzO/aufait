@@ -91,6 +91,15 @@ export const ERROR_CODES = [
   'throttled',
   'unsupported_media_type',
   'internal',
+  'owner_taken', // another source already reads this owner
+  'other_account', // a new token has to be of the account of the old one
+  'forge_failed', // the forge did not let a token be tried
+  'demo', // a demonstration reads no forge
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
-export type ErrorBody = { error: ErrorCode; retryAfter?: number }; // seconds, with `throttled`
+export type ErrorBody = {
+  error: ErrorCode;
+  retryAfter?: number; // seconds, with `throttled`
+  problem?: NonNullable<SourceStatus['problem']>; // with `forge_failed`
+  resumeAt?: number; // with `forge_failed`, when the forge says until when it refuses
+};

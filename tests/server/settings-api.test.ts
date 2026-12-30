@@ -22,6 +22,7 @@ function start(webRoot: string | null = null) {
     setupCode: null,
     remoteAddress: () => '192.0.2.1',
     webRoot,
+    sources: null,
   });
   const send = (method: string, path: string, body?: string, headers = {}) =>
     app.request(path, {

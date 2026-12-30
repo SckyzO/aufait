@@ -48,6 +48,7 @@ function start({
     setupCode: CODE,
     remoteAddress: (c) => c.req.header('X-Test-Address') ?? state.address,
     webRoot,
+    sources: null,
   });
   const send = (method: string, path: string, body?: unknown, headers = {}) =>
     app.request(path, {

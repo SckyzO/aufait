@@ -3,21 +3,30 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { getConnInfo } from '@hono/node-server/conninfo';
-import type { Snapshot } from '../shared/model.ts';
 import { createApp } from './app.ts';
+import { createSnapshot } from './collect/snapshot.ts';
 import { DataDirError, openDatabase } from './db/database.ts';
 import { createStores } from './db/stores.ts';
 import { startDemo } from './demo.ts';
 import { EnvError, readEnv } from './env.ts';
+import { createHttp } from './forges/http.ts';
+import { connectors } from './forges/registry.ts';
 import { createLogger } from './log.ts';
+import type { SourceAccess } from './routes/sources.ts';
+import { createVault } from './secrets.ts';
 
 // Before any file is created: the database holds the password hash.
 process.umask(0o077);
 
 const STOP_TIMEOUT_MS = 5000;
 
-// Nothing collects yet.
-const EMPTY: Snapshot = { repos: [], items: [], spaces: [], sources: [] };
+// Nothing collects yet, and nothing counts what is asked of a forge.
+const NO_COLLECTOR: SourceAccess['collector'] = {
+  request() {},
+  async stop() {},
+  quota: () => null,
+};
+const NO_LIMIT = { take: async () => {}, report() {} };
 
 // Without the characters that look alike: this code is read and typed.
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -33,7 +42,17 @@ function start(): void {
   // A demonstration lets anyone in: it must never open the real file.
   const db = openDatabase(demo ? ':memory:' : join(env.dataDir, 'aufait.db'));
   const stores = createStores(db);
-  const snapshot = env.demo === 'off' ? () => EMPTY : startDemo(env.demo, stores, Date.now);
+  const snapshot =
+    env.demo === 'off' ? createSnapshot(stores, Date.now) : startDemo(env.demo, stores, Date.now);
+  const stopping = new AbortController();
+  const sources: SourceAccess | null = demo
+    ? null
+    : {
+        vault: createVault(env.appSecret, env.dataDir, log),
+        connectors,
+        http: () => createHttp({ fetch, budget: NO_LIMIT, signal: stopping.signal, now: Date.now }),
+        collector: NO_COLLECTOR,
+      };
   const needsSetup = !demo && !env.proxy && stores.auth.hash() === null;
   const setupCode = needsSetup ? createSetupCode() : null;
   const webRoot = join(import.meta.dirname, '../../dist/web');
@@ -47,6 +66,7 @@ function start(): void {
     setupCode,
     remoteAddress: (c) => getConnInfo(c).remote.address ?? '',
     webRoot: existsSync(webRoot) ? webRoot : null,
+    sources,
   });
   const server = serve({ fetch: app.fetch, port: env.port }, () => {
     log.info('started', { port: env.port });
@@ -59,8 +79,10 @@ function start(): void {
     server.close((error) => {
       if (!error) db.close();
     });
-    // A client that never finishes its request would hold the server up.
+    // A client that never finishes its request would hold the server up, and so would a forge that
+    // does not answer. What waits for one must not go on once the database is closed.
     setTimeout(() => {
+      stopping.abort();
       if ('closeAllConnections' in server) server.closeAllConnections();
     }, STOP_TIMEOUT_MS).unref();
   };

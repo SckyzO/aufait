@@ -13,7 +13,10 @@ import { request } from 'node:http';
 import { type AddressInfo, connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, onTestFinished, test } from 'vitest';
+import type { SourceView } from '../../src/shared/sources.ts';
+import { startFakeForge } from '../fake-forge/server.ts';
+import { repo, TOKEN, world } from '../fake-forge/world.ts';
 
 const MAIN = join(import.meta.dirname, '../../src/server/main.ts');
 
@@ -89,12 +92,13 @@ const events = (stdout: string) =>
     .filter(Boolean)
     .map((line) => JSON.parse(line));
 
-const post = (url: string, body: unknown) =>
+const send = (method: string, url: string, body: unknown, headers = {}) =>
   fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    method,
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
   });
+const post = (url: string, body: unknown) => send('POST', url, body);
 
 test('installs with the code of the log, stops cleanly, and no longer needs it', async () => {
   // The quietest level: the code must be readable all the same.
@@ -111,7 +115,10 @@ test('installs with the code of the log, stops cleanly, and no longer needs it',
   expect(first.output.stderr).toBe('');
 
   const second = await launchReady();
-  expect(events(second.output.stdout)).toMatchObject([{ event: 'started', port: second.port }]);
+  expect(events(second.output.stdout)).toMatchObject([
+    { event: 'key_in_data_dir' },
+    { event: 'started', port: second.port },
+  ]);
   expect((await post(`${second.url}/api/login`, { password })).status).toBe(204);
 }, 30_000);
 
@@ -124,6 +131,7 @@ test('only its owner can read what it writes', async () => {
     'aufait.db': 0o600,
     'aufait.db-shm': 0o600,
     'aufait.db-wal': 0o600,
+    'aufait.key': 0o600,
   });
 }, 20_000);
 
@@ -247,3 +255,58 @@ test('a real instance has no data yet, and still asks to sign in', async () => {
   const session = await (await fetch(`${url}/api/session`)).json();
   expect(session).toEqual({ state: 'setup', demo: false, mode: 'password' });
 }, 20_000);
+
+// Whoever comes from this address is signed in.
+const PROXY = { AUTH_PROXY_HEADER: 'Remote-User', AUTH_PROXY_FROM: '127.0.0.1' };
+const signedIn = { 'Remote-User': 'ann' };
+
+async function startForge() {
+  const forge = await startFakeForge(world({ repos: [repo(1), repo(2)] }));
+  onTestFinished(() => forge.close());
+  const access = { kind: 'github', baseUrl: forge.url, token: TOKEN };
+  const owners = [{ login: 'acme', mode: 'all' }];
+  const added = { ...access, name: 'Work', publicUrl: forge.url, owners, everyMinutes: 10 };
+  return { forge, access, added };
+}
+
+test('a source is added, and starts again with another secret, to have its token pasted again', async () => {
+  const { added } = await startForge();
+  const first = await launchReady({ ...PROXY, APP_SECRET: 'a'.repeat(32), LOG_LEVEL: 'debug' });
+  const answer = await send('POST', `${first.url}/api/sources`, added, signedIn);
+  expect(answer.status).toBe(201);
+  const { id, name } = (await answer.json()) as SourceView;
+  first.child.kill('SIGTERM');
+  expect(await first.closed).toBe(0);
+
+  const second = await launchReady({ ...PROXY, APP_SECRET: 'b'.repeat(32), LOG_LEVEL: 'debug' });
+  const read = async (path: string) =>
+    (await fetch(`${second.url}/api/${path}`, { headers: signedIn })).json();
+  expect(await read('sources')).toMatchObject([{ id, name, me: 'ann' }]);
+  // The views come from the database too.
+  expect(await read('overview')).toMatchObject({ demo: false, sources: [{ id, name }] });
+  const token = { token: TOKEN };
+  const put = await send('PUT', `${second.url}/api/sources/${id}/token`, token, signedIn);
+  expect(put.status).toBe(200);
+  for (const { output } of [first, second]) {
+    expect(output.stdout + output.stderr).not.toContain(TOKEN);
+    expect(output.stderr).toBe('');
+  }
+  expect(existsSync(join(dir, 'aufait.key'))).toBe(false);
+  for (const name of readdirSync(dir)) {
+    expect(readFileSync(join(dir, name)).includes(TOKEN), name).toBe(false);
+  }
+}, 30_000);
+
+test('a forge that does not answer does not hold up the stop', async () => {
+  const { forge, access } = await startForge();
+  forge.world.fault = () => 'slow';
+  const { url, child, closed, output } = await launchReady(PROXY);
+  const waiting = send('POST', `${url}/api/sources/test`, access, signedIn).catch(() => null);
+  await expect.poll(() => forge.requests.length).toBe(1);
+  const before = Date.now();
+  child.kill('SIGTERM');
+  expect(await closed).toBe(0);
+  expect(Date.now() - before).toBeLessThan(8000);
+  expect(output.stderr).toBe('');
+  await waiting;
+}, 30_000);
