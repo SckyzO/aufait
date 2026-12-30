@@ -15,3 +15,11 @@ test('the defaults in the README are those of a fresh instance', () => {
     expect(row?.split('|')[2]?.trim(), key).toBe(`\`${value}\``);
   }
 });
+
+test('the image that people are told to run is this version', () => {
+  const { version } = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string };
+  for (const file of ['README.md', 'compose.yaml']) {
+    const named = readFileSync(file, 'utf8').matchAll(/sckyzo\/aufait[:/]v?(\d[\w.-]*\w|latest)/gi);
+    expect(new Set([...named].map((match) => match[1])), file).toEqual(new Set([version]));
+  }
+});

@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # release.yml runs the same checks on the commit it publishes.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Not `github.workflow`: called by release.yml, that would be its name, and its own group.
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# The same commands as on a developer's machine: ./devctl runs every tool in a container.
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./devctl build
+      - run: ./devctl install --frozen-lockfile
+      - run: ./devctl check
+
+  e2e:
+    name: Browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./devctl build
+      - run: ./devctl install --frozen-lockfile
+      # No second try: the tests that collect for real would run into the limit of searches per
+      # minute, and fail for that reason alone.
+      - name: ./devctl e2e
+        env:
+          RESULTS: ${{ runner.temp }}/e2e
+        run: |
+          mkdir "$RESULTS"
+          TMPDIR="$RESULTS" ./devctl e2e
+      - name: Keep the traces of the failures
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-traces
+          path: ${{ runner.temp }}/e2e
+          if-no-files-found: ignore
+          retention-days: 7

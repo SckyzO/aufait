@@ -1,5 +1,9 @@
 # aufait
 
+[![CI](https://github.com/SckyzO/aufait/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/SckyzO/aufait/actions/workflows/ci.yml)
+[![Version](https://img.shields.io/github/v/release/SckyzO/aufait)](CHANGELOG.md)
+[![Licence](https://img.shields.io/github/license/SckyzO/aufait)](LICENSE)
+
 One page that tells me what is waiting for me across my GitHub and Forgejo repositories: what
 someone asked of me, what I am waiting for, what is new since my last visit, and which repositories
 need a look. I run it myself, in one container.
@@ -27,15 +31,14 @@ What works today:
 - sign-in with a password, or through an authenticating reverse proxy.
 
 What does not exist yet: reading Forgejo, the pages for the repositories, the backlog and the bots,
-spaces, search, a settings section for the rules and for the data, and a published image: you build
-it yourself.
+spaces, search, and a settings section for the rules and for the data.
 
 ## Try it
 
-Docker, git and bash are enough. From a copy of this repository:
+Docker is enough:
 
 ```bash
-./devctl image && docker run --rm -e DEMO=1 -p 127.0.0.1:8080:8080 aufait:local
+docker run --rm -e DEMO=1 -p 127.0.0.1:8080:8080 ghcr.io/sckyzo/aufait:0.1.0
 ```
 
 Then open <http://localhost:8080>. There is no password. Whoever can reach a demonstration can use
@@ -44,15 +47,16 @@ keeps a local copy of the settings for the next page load if storage is availabl
 
 ## Run it
 
-Docker with Compose, git, bash and openssl are enough. From a copy of this repository, create the key that
-encrypts the tokens, once, then start:
+Docker with Compose, curl and openssl are enough. In a folder of its own, get
+[compose.yaml](compose.yaml), create the key that encrypts the tokens, once, then start:
 
 ```bash
+curl -fLO https://raw.githubusercontent.com/SckyzO/aufait/v0.1.0/compose.yaml
 mkdir -p ~/.config/aufait
 openssl rand -base64 32 > ~/.config/aufait/app_secret
 chmod 400 ~/.config/aufait/app_secret
 sudo chown 1000 ~/.config/aufait/app_secret   # unless your user already has this number: id -u
-docker compose up -d --build
+docker compose up -d
 docker compose logs
 ```
 
@@ -63,14 +67,22 @@ folder. `AUFAIT_PORT` publishes another port than 8080.
 The log gives a setup code. The first page asks for it, along with the password to use from then on,
 of 12 characters or more. The code changes at each start, until there is a password.
 
-[compose.yaml](compose.yaml) runs aufait without root, on a read-only file system, without any
-capability, with its data in the volume `aufait-data`, and publishes it on this machine only.
-
-To update: get the new version, then `docker compose up -d --build`. If you ran aufait with
-`docker run` before, remove that container first (`docker rm -f aufait`): the volume stays.
+`compose.yaml` runs aufait without root, on a read-only file system, without any capability, with at
+most 512 MB of memory, with its data in the volume `aufait-data`, and publishes it on this machine
+only.
 
 With a folder of the host instead of a volume, give it to the user of the container first:
 `chown -R 1000:1000 <folder>`.
+
+To update, read the [changelog](CHANGELOG.md), change the version of the image in `compose.yaml`,
+then run `docker compose up -d`. A version never changes once published.
+
+The image is for amd64 and arm64. To check that it was built from this repository, with the `gh`
+command of GitHub:
+
+```bash
+gh attestation verify oci://ghcr.io/sckyzo/aufait:0.1.0 --repo SckyzO/aufait
+```
 
 ## Add a source
 
@@ -109,8 +121,8 @@ has no source, then stops until its first collection has succeeded, which can ta
 ## Check the figures
 
 `./devctl verify` compares a running instance with what the searches of GitHub find: open issues and
-pull requests for each owner, reviews asked of you, and what involves you. It needs the token in a
-file, on the machine where you run it:
+pull requests for each owner, reviews asked of you, and what involves you. Run it from a copy of
+this repository, with git and bash. It needs the token in a file, on that machine:
 
 ```bash
 export AUFAIT_VERIFY_TOKEN_FILE=/path/to/token
@@ -234,7 +246,8 @@ keeps everything but the tokens: paste them again.
 
 ```bash
 docker stop aufait
-docker run --rm -v aufait-data:/data:ro aufait:local tar -C /data -cf - . > aufait-backup.tar
+docker run --rm -v aufait-data:/data:ro ghcr.io/sckyzo/aufait:0.1.0 \
+  tar -C /data -cf - . > aufait-backup.tar
 docker start aufait
 ```
 
@@ -242,7 +255,8 @@ The backup holds the hash of the password, and maybe the key of the tokens: keep
 the instance itself. To restore it, into a new volume:
 
 ```bash
-docker run --rm -i -v aufait-restored:/data aufait:local tar -C /data -xf - < aufait-backup.tar
+docker run --rm -i -v aufait-restored:/data ghcr.io/sckyzo/aufait:0.1.0 \
+  tar -C /data -xf - < aufait-backup.tar
 ```
 
 ## Forgotten or stolen password
@@ -252,7 +266,7 @@ device, and keeps the settings and the snoozes.
 
 ```bash
 docker stop aufait
-docker run --rm -v aufait-data:/data aufait:local node -e \
+docker run --rm -v aufait-data:/data ghcr.io/sckyzo/aufait:0.1.0 node -e \
   "new (require('node:sqlite').DatabaseSync)('/data/aufait.db').exec('DELETE FROM auth; DELETE FROM sessions')"
 docker start aufait
 docker logs --tail 5 aufait

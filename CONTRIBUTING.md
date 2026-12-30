@@ -14,12 +14,15 @@ a browser itself.
 ```
 
 `./devctl help` lists the rest. `./devctl dev` serves the interface alone: its `/api` answers 502, for
-want of a server. To see a change with data, build the image and start the demonstration, as the
-[README](README.md#try-it) shows.
+want of a server. To see a change with data, build the image and start the demonstration:
+
+```bash
+./devctl image && docker run --rm -e DEMO=1 -p 127.0.0.1:8080:8080 aufait:local
+```
 
 `./devctl check` and `./devctl e2e` have to pass before a merge. The checks and the browser tests
 run without Internet access. The image build can download dependencies, and Docker may need to
-pull the images first.
+pull the images first. GitHub runs the same two commands on each pull request.
 
 `e2e` takes what Playwright takes, which helps while working on one page:
 
@@ -37,6 +40,11 @@ Add one with `./devctl install -D -E <package>`, and say in the pull request why
 `pnpm-workspace.yaml` refuses versions that are less than a day old, those published with less proof
 of origin than before, and install scripts. If it refuses a package, choose another version. Do not
 loosen these settings, and do not run `pnpm approve-builds`.
+
+Nothing here warns of a flaw in Node itself. When Node announces one, change the version and the
+digest by hand in `Dockerfile` and `config/docker/Dockerfile.dev`, and the version in `engines`, in
+`package.json`. Dependabot also proposes new images, but only once a week, and a week after they
+come out.
 
 ## Layers
 
@@ -98,3 +106,18 @@ are now refused by their date, and erased at the next sign-in.
 ```
 
 One change per commit, and no code that nothing uses yet.
+
+## Release
+
+`version` in `package.json` decides. In one pull request, change it, change the image that
+`README.md` and `compose.yaml` name (a test compares them), and add its section to `CHANGELOG.md`,
+written for someone who runs aufait. Once it is merged:
+
+```bash
+git switch main && git pull
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+The tag runs the checks again, then publishes the image for amd64 and arm64, then the release on
+GitHub with the section of the changelog. A tag that is not the version of `package.json` stops
+there. So does a version that is already published: it never changes, a fix is a new version.

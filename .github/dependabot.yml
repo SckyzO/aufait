@@ -1,0 +1,57 @@
+version: 2
+# Security updates wait neither for the schedule nor for the cooldown.
+#
+# The cooldown must stay longer than the minimumReleaseAge of pnpm-workspace.yaml, or pnpm refuses
+# what Dependabot proposes.
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore(deps)
+    ignore:
+      # The browsers in ./devctl have to be at the same version: both are changed by hand, together.
+      - dependency-name: '@playwright/test'
+      # typescript-eslint does not take a later one yet.
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+    groups:
+      # Released together, and only tried together.
+      cosmos:
+        patterns: ['@sckyzo/cosmos-*']
+      react:
+        patterns: [react, react-dom, '@types/react', '@types/react-dom']
+      tailwind:
+        patterns: [tailwindcss, '@tailwindcss/*']
+      small-updates:
+        patterns: ['*']
+        update-types: [minor, patch]
+
+  # The image people run and the development image start from the same Node. Every week: Dependabot
+  # has no security updates for images, so a fix in Node only comes this way.
+  - package-ecosystem: docker
+    directories: [/, /config/docker]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore(docker)
+    groups:
+      docker:
+        patterns: ['*']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ['*']

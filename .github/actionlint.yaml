@@ -1,0 +1,5 @@
+paths:
+  .github/workflows/release.yml:
+    ignore:
+      # GitHub's own form for a workflow of the same repository, newer than actionlint 1.7.12.
+      - 'reusable workflow call "\$/\.github/workflows/ci\.yml" at "uses"'

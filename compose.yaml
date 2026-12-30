@@ -3,17 +3,17 @@
 #   mkdir -p ~/.config/aufait && openssl rand -base64 32 > ~/.config/aufait/app_secret
 #   chmod 400 ~/.config/aufait/app_secret && sudo chown 1000 ~/.config/aufait/app_secret
 #
-# Then: docker compose up -d --build, and docker compose logs for the setup code.
+# Then: docker compose up -d, and docker compose logs for the setup code.
 services:
   aufait:
-    image: aufait:local
-    build: .
+    image: ghcr.io/sckyzo/aufait:0.1.0
     container_name: aufait
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges
+    mem_limit: 512m
     ports:
       # This machine only. Behind a reverse proxy, remove the port and share a network with it.
       - '127.0.0.1:${AUFAIT_PORT:-8080}:8080'
