@@ -9,6 +9,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
+import type { z } from 'zod';
 import {
   ERROR_CODES,
   type ErrorBody,
@@ -22,6 +23,14 @@ import {
 } from '../shared/api.ts';
 import type { Mark } from '../shared/model.ts';
 import type { Settings } from '../shared/settings.ts';
+import type {
+  ForgeKind,
+  NewTokenUrl,
+  SourceTest,
+  SourceView,
+  sourceAddBody,
+  sourcePatchBody,
+} from '../shared/sources.ts';
 import { type Filter, filterQuery } from './filter.ts';
 import { applyWrite, type MarksWrite } from './marks.ts';
 import { recallSettings } from './remembered.ts';
@@ -31,11 +40,19 @@ export class ApiError extends Error {
   readonly code: ErrorCode | 'unreachable';
   /** Seconds, with `throttled`. */
   readonly retryAfter: number;
+  /** Why the forge refused, with `forge_failed`, and until when if it says. */
+  readonly problem: ErrorBody['problem'];
+  readonly resumeAt: number | undefined;
 
-  constructor(code: ErrorCode | 'unreachable', retryAfter = 60) {
+  constructor(
+    code: ErrorCode | 'unreachable',
+    { retryAfter = 60, problem, resumeAt }: Omit<Partial<ErrorBody>, 'error'> = {}
+  ) {
     super(code);
     this.code = code;
     this.retryAfter = retryAfter;
+    this.problem = problem;
+    this.resumeAt = resumeAt;
   }
 }
 
@@ -70,8 +87,8 @@ export async function request<T>(
     throw new ApiError('internal');
   }
   if (response.ok) return answer as T;
-  const { error, retryAfter } = answer as Partial<ErrorBody>;
-  throw new ApiError(ERROR_CODES.find((code) => code === error) ?? 'internal', retryAfter);
+  const { error, ...cause } = answer as Partial<ErrorBody>;
+  throw new ApiError(ERROR_CODES.find((code) => code === error) ?? 'internal', cause);
 }
 
 const SESSION = ['session'];
@@ -335,3 +352,99 @@ export function useInbox(filter: Filter, enabled: boolean) {
   const data = pending.reduce<Inbox>(applyWrite, lists);
   return { ...query, data, context };
 }
+
+const SOURCES = ['sources'];
+
+/** Often while something is about to change by itself: a first collection, a token in waiting. */
+export const refreshEvery = (sources: SourceView[]): number =>
+  sources.some(
+    ({ paused, lastSuccessAt, progress, problem, token }) =>
+      (!paused && (lastSuccessAt === null || progress !== null)) ||
+      problem === 'no_access' ||
+      token.replacement !== null
+  )
+    ? 5_000
+    : REFRESH_EVERY;
+
+export const useSources = () =>
+  useQuery({
+    queryKey: SOURCES,
+    queryFn: () => request<SourceView[]>('GET', '/api/sources'),
+    refetchInterval: (query) => refreshEvery(query.state.data ?? []),
+  });
+
+export const useForges = () =>
+  useQuery({ queryKey: ['forges'], queryFn: () => request<ForgeKind[]>('GET', '/api/forges') });
+
+/** `query` is what the forge is told about the token to create: null until there is an address. */
+export const useNewTokenUrl = (kind: string, query: Record<string, string> | null) =>
+  useQuery({
+    queryKey: ['new-token-url', kind, query],
+    queryFn: () =>
+      request<NewTokenUrl>(
+        'GET',
+        `/api/forges/${encodeURIComponent(kind)}/new-token-url?${new URLSearchParams(query!)}`
+      ),
+    enabled: query !== null,
+    placeholderData: keepPreviousData,
+  });
+
+/*
+ * A token is never in the variables of a mutation, which TanStack Query keeps: they hold the means to
+ * read it from its field, at the time of sending.
+ */
+type Secret<T> = Omit<T, 'token'> & { readToken: () => string };
+const withToken = <T>({ readToken, ...body }: Secret<T>) => ({ ...body, token: readToken() });
+
+export const useTestToken = () =>
+  useMutation({
+    gcTime: 0,
+    mutationFn: (input: Secret<{ kind: string; baseUrl: string; token: string }>) =>
+      request<SourceTest>('POST', '/api/sources/test', withToken(input)),
+  });
+
+/** A write to the sources: the list, and the figures that come from it, are read again. */
+function useSourceWrite<Input, Result>(write: (input: Input) => Promise<Result>) {
+  const client = useQueryClient();
+  return useMutation({
+    gcTime: 0,
+    mutationFn: write,
+    onSuccess: async () => {
+      // A read that started before the write would undo it on screen.
+      await client.cancelQueries({ queryKey: SOURCES });
+      await client.invalidateQueries({ queryKey: SOURCES });
+      void refreshFigures(client);
+    },
+  });
+}
+
+export const useAddSource = () =>
+  useSourceWrite((input: Secret<z.input<typeof sourceAddBody>>) =>
+    request<SourceView>('POST', '/api/sources', withToken(input))
+  );
+
+const at = (id: string, path = '') => `/api/sources/${encodeURIComponent(id)}${path}`;
+
+export const useChangeSource = (id: string) =>
+  useSourceWrite((change: z.input<typeof sourcePatchBody>) =>
+    request<SourceView>('PATCH', at(id), change)
+  );
+
+export const useDeleteSource = (id: string) =>
+  useSourceWrite(() => request<void>('DELETE', at(id), {}));
+
+export const useCollectNow = (id: string) =>
+  useSourceWrite(() => request<void>('POST', at(id, '/collect'), {}));
+
+export const useReplaceToken = (id: string) =>
+  useSourceWrite((input: Secret<{ token: string }>) =>
+    request<SourceView>('PUT', at(id, '/token'), withToken(input))
+  );
+
+/** What becomes of a token that waits for an approval. */
+export const useNextToken = (id: string) =>
+  useSourceWrite((fate: 'use' | 'drop') =>
+    fate === 'use'
+      ? request<SourceView>('POST', at(id, '/token/next/use'), {})
+      : request<SourceView>('DELETE', at(id, '/token/next'), {})
+  );

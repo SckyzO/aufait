@@ -11,7 +11,7 @@ const phone = (look: Look) => ({
 
 // One instance for each worker, for the tests that write: ./devctl e2e says how many it started.
 const WORKERS = Number(process.env['E2E_WORKERS']);
-const OWN = Array.from({ length: WORKERS }, (_, i) => `inbox${i}`);
+const OWN = Array.from({ length: WORKERS }, (_, i) => [`inbox${i}`, `sources${i}`]).flat();
 const INSTANCES = ['demo', 'empty', 'late', 'real', 'fresh', ...OWN].map(
   (name) => `http://${name}:8080`
 );

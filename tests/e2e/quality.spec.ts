@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import type axe from 'axe-core';
 import { type Page, expect } from '@playwright/test';
 import { drawer, open, test } from './fixtures.ts';
+import { FORGE, TOKEN } from './forge.ts';
 
 // The console, the requests that leave and the dialogs are checked by the fixtures, on every test.
 
@@ -33,7 +34,7 @@ async function check(page: Page) {
   expect(problems).toEqual([]);
 
   const tooWide = await page.evaluate(() =>
-    [document.documentElement, ...document.querySelectorAll('[role="dialog"]')]
+    [document.documentElement, ...document.querySelectorAll('[role$="dialog"]')]
       .filter((element) => element.scrollWidth > element.clientWidth)
       .map((element) => element.outerHTML.slice(0, 120))
   );
@@ -113,6 +114,28 @@ const SCREENS: Record<string, Screen> = {
         .getByRole('button', { name: say('Reporter', 'Snooze') })
         .click();
       await expect(drawer(page)).toContainText(say('à partir de demain', 'from tomorrow on'));
+    },
+  },
+  'the sources': { at: 'http://demo:8080/settings/sources' },
+  'the first source being added': { at: 'http://real:8080/settings/sources' },
+  'what a token sees': {
+    at: 'http://real:8080/settings/sources',
+    // Tried only, never saved: `real` stays without a source.
+    act: async (page, say) => {
+      await page.getByLabel(say('Adresse de la forge', 'Address of the forge')).fill(FORGE);
+      await page.locator('input[type="password"]').fill(TOKEN);
+      await page.getByRole('button', { name: say('Tester', 'Test') }).click();
+      await expect(page.getByRole('checkbox').first()).toBeVisible();
+    },
+  },
+  'a source to delete': {
+    at: 'http://demo:8080/settings/sources',
+    act: async (page) => {
+      await page
+        .getByRole('button', { name: /^(Supprimer|Delete)/ })
+        .first()
+        .click();
+      await expect(page.getByRole('alertdialog')).toBeVisible();
     },
   },
   'the settings': {

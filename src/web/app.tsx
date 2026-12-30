@@ -36,7 +36,7 @@ import { createI18n, I18nContext, LANGUAGES, resolveLanguage, useI18n } from './
 import { InboxPage } from './pages/inbox.tsx';
 import { LoginPage } from './pages/login.tsx';
 import { OverviewPage } from './pages/overview.tsx';
-import { SettingsPage } from './pages/settings.tsx';
+import { SettingsPage } from './pages/settings/index.tsx';
 import { SetupPage } from './pages/setup.tsx';
 import { MarksProvider } from './parts/undo-toast.tsx';
 import { rememberSettings } from './remembered.ts';
@@ -115,7 +115,7 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
   const logout = useLogout();
   const { appearance } = settings;
   const search = useSearch();
-  const [onSettings] = useRoute('/settings');
+  const [onSettings] = useRoute('/settings/*?');
   const [onInbox] = useRoute('/inbox');
   const filter = readFilter(search, settings.general.weeks);
   const overview = useOverview(filter, !onInbox);
@@ -210,7 +210,7 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
               <Route path="/inbox">
                 <InboxPage defaultWeeks={settings.general.weeks} lists={lists} />
               </Route>
-              <Route path="/settings">
+              <Route path="/settings/*?">
                 <SettingsPage settings={settings} onChange={save.mutate} />
               </Route>
               <Route>

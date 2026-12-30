@@ -7,12 +7,22 @@ import {
   PageHeader,
   SectionCard,
   SegmentedControl,
+  Tabs,
 } from '@sckyzo/cosmos-react';
 import type { ReactNode } from 'react';
-import { DEFAULT_SETTINGS, type Settings } from '../../shared/settings.ts';
-import type { SettingsChange } from '../api.ts';
-import { useI18n } from '../i18n/index.ts';
-import { LanguageSelect } from '../parts/language-select.tsx';
+import { Route, Switch, useLocation, useSearch } from 'wouter';
+import { DEFAULT_SETTINGS, type Settings } from '../../../shared/settings.ts';
+import type { SettingsChange } from '../../api.ts';
+import { pageHref } from '../../filter.ts';
+import { useI18n } from '../../i18n/index.ts';
+import { LanguageSelect } from '../../parts/language-select.tsx';
+import { SourcesPage } from './sources.tsx';
+
+// A tab for each page that exists, and its line in the `Switch`.
+const SECTIONS = [
+  { path: '/settings', label: 'settings.general', description: 'settings.description' },
+  { path: '/settings/sources', label: 'settings.tab.sources', description: 'sources.description' },
+] as const;
 
 const WEEKS = [4, 12, 26] as const satisfies Settings['general']['weeks'][];
 
@@ -20,13 +30,46 @@ type SettingsPageProps = { settings: Settings; onChange: (change: SettingsChange
 
 export function SettingsPage({ settings, onChange }: SettingsPageProps) {
   const { t } = useI18n();
+  const [path] = useLocation();
+  const search = useSearch();
+  const current = SECTIONS.find((section) => section.path === path) ?? SECTIONS[0];
+
+  return (
+    <>
+      <PageHeader as="h1" title={t('settings.title')} description={t(current.description)} />
+      <Tabs value={current.path} labels={{ navigation: t('settings.tabs') }}>
+        <Tabs.List>
+          {SECTIONS.map((section) => (
+            <Tabs.Trigger
+              key={section.path}
+              value={section.path}
+              href={pageHref(section.path, search)}
+            >
+              {t(section.label)}
+            </Tabs.Trigger>
+          ))}
+        </Tabs.List>
+      </Tabs>
+      <Switch>
+        <Route path="/settings/sources">
+          <SourcesPage lateMinutes={settings.alerts.lateMinutes} />
+        </Route>
+        <Route>
+          <GeneralPage settings={settings} onChange={onChange} />
+        </Route>
+      </Switch>
+    </>
+  );
+}
+
+function GeneralPage({ settings, onChange }: SettingsPageProps) {
+  const { t } = useI18n();
   const { general, appearance } = settings;
   const changeGeneral = (change: SettingsChange['general']) => onChange({ general: change });
   const changeLook = (change: SettingsChange['appearance']) => onChange({ appearance: change });
 
   return (
     <>
-      <PageHeader as="h1" title={t('settings.title')} description={t('settings.description')} />
       <Section
         title={t('settings.general')}
         onReset={() => changeGeneral(DEFAULT_SETTINGS.general)}

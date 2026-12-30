@@ -29,7 +29,8 @@ PLAYWRIGHT_IMAGE="mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-resolute@s
 # Tests that run at once. Each has an instance of its own to write to: inbox0, inbox1…
 E2E_WORKERS=4
 E2E_INSTANCES=(demo empty late real fresh)
-for ((i = 0; i < E2E_WORKERS; i++)); do E2E_INSTANCES+=("inbox$i"); done
+# Instances of the real thing, with a database of their own, for the tests that add sources.
+for ((i = 0; i < E2E_WORKERS; i++)); do E2E_INSTANCES+=("inbox$i" "sources$i"); done
 
 usage() {
   cat <<USAGE
@@ -106,7 +107,7 @@ in_container() {
 
 remove_e2e() {
   local name
-  for name in "${E2E_INSTANCES[@]}" browser; do
+  for name in "${E2E_INSTANCES[@]}" browser github; do
     # --volumes: their /data.
     docker rm --force --volumes "$run-$name" >/dev/null 2>&1 || true
   done
@@ -123,11 +124,22 @@ start_e2e() {
     empty | late) memory=512m ;;
     real) demo=off memory=512m volume=(--volume "$run:/data") ;;
     fresh) demo=off ;;
+    sources*) demo=off memory=384m ;;
     inbox*) demo=1 ;;
   esac
   docker run --detach --name "$run-$1" --network "$run" --network-alias "$1" \
     --read-only --cap-drop ALL --security-opt no-new-privileges --memory "$memory" \
     ${volume[@]+"${volume[@]}"} --env "DEMO=$demo" "$run" >/dev/null
+}
+
+# The GitHub of the tests, from the sources as they are here: the image people run does not hold it.
+start_forge() {
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || build_image
+  docker run --detach --name "$run-github" --network "$run" --network-alias github \
+    --network-alias github-added --network-alias github-pending \
+    --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m \
+    --mount "type=bind,source=${PWD},target=/workspace,readonly" \
+    "$IMAGE" node tests/e2e/forge.ts >/dev/null
 }
 
 # wait_e2e <name...>
@@ -157,7 +169,8 @@ in_browser() {
   docker run --rm --init --name "$run-browser" --network "$run" \
     --shm-size 2g --cap-drop ALL --security-opt no-new-privileges \
     --memory 4g --cpus 4 --user "${HOST_UID}:${HOST_GID}" --env HOME=/tmp \
-    --env "SETUP_CODE=$SETUP_CODE" --env "E2E_WORKERS=$E2E_WORKERS" --workdir /workspace \
+    --env "SETUP_CODE=$SETUP_CODE" --env "SOURCES_CODES=${SOURCES_CODES:-}" \
+    --env "E2E_WORKERS=$E2E_WORKERS" --workdir /workspace \
     --mount "type=bind,source=${PWD},target=/workspace,readonly" \
     --mount "type=bind,source=${results},target=/results" \
     "$PLAYWRIGHT_IMAGE" "$@"
@@ -176,12 +189,15 @@ e2e() {
 
   docker build -t "$run" .
   docker network create --internal "$run" >/dev/null
+  start_forge
   for name in "${E2E_INSTANCES[@]}"; do start_e2e "$name"; done
   wait_e2e "${E2E_INSTANCES[@]}"
 
   # Outside the repository, where a dependency could have left a link in its place.
   results="$(mktemp -d)"
-  SETUP_CODE="$(setup_code real)" in_browser "$results" node tests/e2e/setup.ts
+  SETUP_CODE="$(setup_code real)" SOURCES_CODES="$(
+    for ((i = 0; i < E2E_WORKERS; i++)); do setup_code "sources$i"; done
+  )" in_browser "$results" node tests/e2e/setup.ts
 
   # As an update does: another container over the same /data. The tests then check
   # that the password, the session and the settings are still there.

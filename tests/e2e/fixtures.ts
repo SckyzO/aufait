@@ -9,7 +9,10 @@ export const test = base.extend<{ said: string[]; say: (fr: string, en: string) 
       page.on('pageerror', (error) => said.push(String(error)));
       page.on('request', (request) => {
         const { host, protocol } = new URL(request.url());
-        if (protocol !== 'blob:' && !/^(demo|empty|late|real|fresh|inbox\d+):8080$/.test(host)) {
+        if (
+          protocol !== 'blob:' &&
+          !/^(demo|empty|late|real|fresh|inbox\d+|sources\d+):8080$/.test(host)
+        ) {
           said.push(`request to ${request.url()}`);
         }
       });
