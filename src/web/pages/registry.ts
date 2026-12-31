@@ -1,4 +1,4 @@
-import { Inbox, LayoutDashboard, Settings, type LucideIcon } from 'lucide-react';
+import { FolderGit2, Inbox, LayoutDashboard, Settings, type LucideIcon } from 'lucide-react';
 import type { Key } from '../i18n/index.ts';
 
 type Page = { id: string; path: string; icon: LucideIcon; title: Key };
@@ -7,5 +7,6 @@ type Page = { id: string; path: string; icon: LucideIcon; title: Key };
 export const PAGES: Page[] = [
   { id: 'overview', path: '/overview', icon: LayoutDashboard, title: 'overview.title' },
   { id: 'inbox', path: '/inbox', icon: Inbox, title: 'inbox.title' },
+  { id: 'repos', path: '/repos', icon: FolderGit2, title: 'repos.title' },
   { id: 'settings', path: '/settings', icon: Settings, title: 'settings.title' },
 ];

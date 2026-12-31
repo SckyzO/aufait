@@ -37,6 +37,7 @@ import { InboxPage } from './pages/inbox.tsx';
 import { LoginPage } from './pages/login.tsx';
 import { OverviewPage } from './pages/overview.tsx';
 import { PAGES } from './pages/registry.ts';
+import { RepositoriesPage } from './pages/repos/index.tsx';
 import { SettingsPage } from './pages/settings/index.tsx';
 import { SetupPage } from './pages/setup.tsx';
 import { MarksProvider } from './parts/undo-toast.tsx';
@@ -208,6 +209,12 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
               </Route>
               <Route path="/inbox">
                 <InboxPage defaultWeeks={settings.general.weeks} lists={lists} />
+              </Route>
+              <Route path="/repos">
+                <RepositoriesPage
+                  defaultWeeks={settings.general.weeks}
+                  look={settings.overview.boxes}
+                />
               </Route>
               <Route path="/settings/*?">
                 <SettingsPage settings={settings} onChange={save.mutate} />

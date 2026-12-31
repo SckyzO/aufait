@@ -47,7 +47,7 @@ const LIGHTER_MARKS =
 // at the end of a name, asks for the words alone.
 const CI_UNREAD = '\u2060';
 
-function TipDetail({ repo }: { repo: RepoRow }) {
+function TipDetail({ repo, watchDays }: { repo: RepoRow; watchDays: number }) {
   const i18n = useI18n();
   const state = stateOf(repo);
   const fine = state === 'open' || state === 'calm';
@@ -58,19 +58,23 @@ function TipDetail({ repo }: { repo: RepoRow }) {
       </span>
       <span className={`min-w-0 wrap-break-word ${PROBLEM[state] ?? ''}`}>
         {/* NodeGrid writes the state just above: a repository that is fine does not say it twice. */}
-        {fine ? repoDetail(repo, i18n) : repoText(repo, i18n)}
+        {fine ? repoDetail(repo, i18n, watchDays) : repoText(repo, i18n, watchDays)}
       </span>
     </span>
   );
 }
 
-type MapProps = { overview: Overview; onOpen: OpenSubset; complete: boolean };
+type MapProps = {
+  overview: Pick<Overview, 'repos' | 'spaces' | 'rules'>;
+  onOpen: OpenSubset;
+  complete: boolean;
+};
 
 export function RepoMap({ overview, onOpen, complete }: MapProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const [mode, setMode] = useState<ViewMode>('chart');
-  const { repos, spaces } = overview;
+  const { repos, spaces, rules } = overview;
 
   const toLookAt = repos.filter(({ state }) => state !== 'open' && state !== 'calm').length;
   const node = (repo: RepoRow): NodeGridNode => {
@@ -82,7 +86,7 @@ export function RepoMap({ overview, onOpen, complete }: MapProps) {
       // The line of a group counts by state every node that is not OK, and the legend already does.
       status: 'OK',
       state,
-      detail: <TipDetail repo={repo} />,
+      detail: <TipDetail repo={repo} watchDays={rules.watchDays} />,
     };
   };
   const known = new Set(spaces.map(({ id }) => id));
@@ -142,7 +146,7 @@ export function RepoMap({ overview, onOpen, complete }: MapProps) {
               <TableRow key={repo.id}>
                 <TableCell>{repo.name}</TableCell>
                 <TableCell>{t(`state.${stateOf(repo)}`)}</TableCell>
-                <TableCell>{repoText(repo, i18n)}</TableCell>
+                <TableCell>{repoText(repo, i18n, rules.watchDays)}</TableCell>
                 <TableCell>
                   <CountButton subset={`repo:${repo.id}`} n={repo.open} onOpen={onOpen} />
                 </TableCell>

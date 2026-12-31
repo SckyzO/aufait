@@ -10,6 +10,8 @@ import { createClient } from '../../src/web/api.ts';
 import { App } from '../../src/web/app.tsx';
 import { createI18n, I18nContext } from '../../src/web/i18n/index.ts';
 import { PAGES } from '../../src/web/pages/registry.ts';
+import { filterRepos, orderRepos } from '../../src/web/pages/repos/table.tsx';
+import { ciBySource } from '../../src/web/parts/ci-by-source.tsx';
 import { repoText } from '../../src/web/parts/figures.ts';
 import { RepoList } from '../../src/web/parts/repo-list.tsx';
 import { NOW, OPT } from '../rules/build.ts';
@@ -44,6 +46,11 @@ function screen(
   const received = { updatedAt: NOW + 5 * 60_000 };
   client.setQueryData(['figures', '/api/overview?weeks=12'], data.overview(), received);
   client.setQueryData(['figures', '/api/inbox?weeks=12'], { ...data.inbox(), context }, received);
+  client.setQueryData(
+    ['figures', '/api/pages/repos?weeks=12'],
+    { ...data.repos(), context },
+    received
+  );
   if (failed) {
     const name = path === '/overview' ? 'overview' : 'inbox';
     const queryKey = ['figures', `/api/${name}?weeks=12`];
@@ -58,7 +65,7 @@ test('an unreadable repository is distinct from a readable one with unknown CI',
   const { repos } = view('normal').overview();
   const description = (name: string) => {
     const row = repos.find((repo) => repo.name === name)!;
-    return repoText(row, createI18n('en'));
+    return repoText(row, createI18n('en'), OPT.watchDays);
   };
   expect(description('sso-bridge')).toBe('Nothing open, CI unknown');
   expect(description('legacy-importer')).toContain('Repository unreadable');
@@ -262,7 +269,7 @@ test.each([
   'the badge of a %s repository, CI unknown: %s, reads %s',
   (state, ciUnknown, label, paint) => {
     const repo = { ...view('normal').overview().repos[0]!, state, ciUnknown };
-    const list = h(RepoList, { repos: [repo] });
+    const list = h(RepoList, { repos: [repo], watchDays: OPT.watchDays });
     const html = renderToStaticMarkup(h(I18nContext.Provider, { value: createI18n('en') }, list));
     const badge = new RegExp(`<span class="([^"]*)"><bdi>${label}</bdi></span>`).exec(html)?.[1];
     expect(badge).toContain(paint);
@@ -281,6 +288,19 @@ test.each([
   expect(context.redirectTo).toBe(to);
 });
 
+test('the reason of a quiet repository names the threshold chosen', () => {
+  const data = view('normal');
+  const figures = data.overview();
+  figures.rules = { ...figures.rules, watchDays: 30 };
+  // Only the quiet ones, so that the short list cannot leave them out.
+  figures.repos = figures.repos.filter(({ reasons }) =>
+    reasons.some(({ code }) => code === 'idle')
+  );
+  const html = screen('/overview', { ...data, overview: () => figures });
+  expect(html).toContain('idle for 30 days');
+  expect(html).not.toContain('idle for 90 days');
+});
+
 test('the sidebar and the title of the bar follow the list of pages', () => {
   const en = createI18n('en');
   for (const page of PAGES) {
@@ -292,4 +312,80 @@ test('the sidebar and the title of the bar follow the list of pages', () => {
     const bar = /<header.*?<\/header>/s.exec(html)?.[0];
     expect(bar).toContain(`>${en.t(page.title)}<`);
   }
+});
+
+const rows = () => view('normal').repos().repos;
+const ALL = { text: '', state: null, source: null };
+const names = (repos: ReturnType<typeof rows>) => repos.map(({ name }) => name);
+const noSpace = () => null;
+
+test('a pinned repository stays at the head, whatever the order asked', () => {
+  const repos = rows().map((repo) => ({ ...repo, pinned: repo.name === 'quillfern' }));
+  for (const sort of [
+    null,
+    { key: 'name', direction: 'desc' },
+    { key: 'tickets', direction: 'asc' },
+  ] as const) {
+    expect(orderRepos(repos, sort, noSpace)[0]!.name).toBe('quillfern');
+  }
+  // Without an order asked, the others stay where the map has them.
+  expect(names(orderRepos(repos, null, noSpace)).slice(1)).toEqual(
+    names(repos).filter((name) => name !== 'quillfern')
+  );
+});
+
+test('a repository without a figure goes last, both ways', () => {
+  const repos = rows().slice(0, 3);
+  Object.assign(repos[0]!, { activeAt: null, pinned: false });
+  Object.assign(repos[1]!, { activeAt: NOW - 1000, pinned: false });
+  Object.assign(repos[2]!, { activeAt: NOW, pinned: false });
+  const by = (direction: 'asc' | 'desc') =>
+    orderRepos(repos, { key: 'activity', direction }, noSpace).map(({ activeAt }) => activeAt);
+  expect(by('asc')).toEqual([NOW - 1000, NOW, null]);
+  expect(by('desc')).toEqual([NOW, NOW - 1000, null]);
+});
+
+test('the filters of the table work together', () => {
+  const repos = rows();
+  expect(names(filterRepos(repos, { ...ALL, text: ' QuillF ' }))).toEqual(['quillfern']);
+  const owner = repos[0]!.owner;
+  expect(filterRepos(repos, { ...ALL, text: `${owner}/` }).length).toBeGreaterThan(0);
+  const unknown = filterRepos(repos, { ...ALL, state: 'unknown' });
+  expect(names(unknown)).toContain('sso-bridge');
+  expect(filterRepos(repos, { ...ALL, state: 'calm' })).not.toContainEqual(unknown[0]);
+  const source = repos.at(-1)!.sourceId;
+  expect(filterRepos(repos, { ...ALL, source }).every((r) => r.sourceId === source)).toBe(true);
+});
+
+test('the figures of the CI by source add up to the repositories', () => {
+  const data = view('normal');
+  const repos = data.repos().repos;
+  const lines = ciBySource(repos, data.overview().sources);
+  const all = lines.flatMap(({ groups }) => Object.values(groups).flat());
+  expect(all.length).toBe(repos.length);
+  expect(new Set(all).size).toBe(repos.length);
+  const failed = lines.reduce((sum, { groups }) => sum + groups.failed.length, 0);
+  expect(failed).toBe(data.overview().boxes.ci_failed.count);
+});
+
+test('a CI that is not followed is not an unknown one', () => {
+  const data = view('normal');
+  const repo = { ...rows()[0]!, follow: 'mine', ci: 'unknown' } as const;
+  const [line] = ciBySource([repo], data.overview().sources);
+  expect(line!.groups.unknown).toEqual([]);
+  expect(line!.groups.other).toEqual([repo]);
+  const html = screen('/repos', { ...data, repos: () => ({ ...data.repos(), repos: [repo] }) });
+  const table = /<table.*?<\/table>/gs.exec(html.slice(html.indexOf('All repositories')))![0];
+  expect(table).not.toContain('Unknown');
+});
+
+test('"Elsewhere" is there only when something is elsewhere', () => {
+  const data = view('normal');
+  const page = data.repos();
+  const without = screen('/repos', { ...data, repos: () => ({ ...page, elsewhere: [] }) });
+  expect(without).not.toContain('Elsewhere');
+  const away = { ...page.repos[0]!, id: 'away', name: 'driftwood', follow: 'elsewhere' as const };
+  const html = screen('/repos', { ...data, repos: () => ({ ...page, elsewhere: [away] }) });
+  expect(html).toContain('Elsewhere');
+  expect(html).toContain('driftwood');
 });

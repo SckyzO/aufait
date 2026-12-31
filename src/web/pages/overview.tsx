@@ -10,14 +10,14 @@ import { type I18n, useI18n } from '../i18n/index.ts';
 import { DisplayButton } from '../parts/box-display.tsx';
 import { Boxes } from '../parts/boxes.tsx';
 import type { OpenSubset } from '../parts/count.tsx';
-import { isCalm, isComplete, syncedAt, unreadable } from '../parts/figures.ts';
+import { isCalm, isComplete, unreadable } from '../parts/figures.ts';
 import { FlowChart } from '../parts/flow-chart.tsx';
 import { ItemList } from '../parts/item-list.tsx';
 import { NextRepos } from '../parts/next-repos.tsx';
 import { RepoMap } from '../parts/repo-map.tsx';
 import { StockByAge, StockByRepo } from '../parts/stock.tsx';
 import { SubsetDrawer } from '../parts/subset-drawer.tsx';
-import { useFilter, ViewFrame } from '../parts/view-frame.tsx';
+import { descriptionOf, useFilter, ViewFrame } from '../parts/view-frame.tsx';
 
 type OverviewPageProps = {
   defaultWeeks: Weeks;
@@ -51,7 +51,9 @@ export function OverviewPage({ defaultWeeks, look, onLook }: OverviewPageProps) 
       name={t('overview.title')}
       problem={t('problem.overview')}
       title={overview && !query.error ? titleOf(overview, filter, isKnownCalm, i18n) : undefined}
-      description={overview && !query.error ? descriptionOf(overview, i18n) : undefined}
+      description={
+        overview && !query.error ? descriptionOf(overview.repos.length, overview, i18n) : undefined
+      }
       overview={overview}
       queries={[query]}
       filter={filter}
@@ -100,19 +102,6 @@ function titleOf(overview: Overview, { space }: Filter, calm: boolean, { t, toda
   return name === undefined ? t('overview.calm') : t('overview.calm.space', { space: name });
 }
 
-function descriptionOf({ repos, sources, now }: Overview, { t, ago }: I18n): string {
-  const at = syncedAt(sources);
-  const missing = unreadable(sources);
-  const paused = sources.filter((source) => source.paused).length;
-  return [
-    t('overview.followed', { count: repos.length }),
-    at === null ? t('overview.never_synced') : t('overview.synced', { ago: ago(at, now) }),
-    // Its figures are still counted, and the date leaves it out.
-    ...(paused > 0 ? [t('overview.paused', { count: paused })] : []),
-    ...(missing > 0 ? [t('overview.unreadable', { count: missing })] : []),
-  ].join(' ');
-}
-
 type FiguresProps = {
   overview: Overview;
   onOpen: OpenSubset;
@@ -130,7 +119,12 @@ function Figures({ overview, onOpen, complete, look }: FiguresProps) {
       </Row>
       <Row columns="lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         <RepoMap overview={overview} onOpen={onOpen} complete={complete} />
-        <NextRepos repos={overview.repos} onOpen={onOpen} complete={complete} />
+        <NextRepos
+          repos={overview.repos}
+          watchDays={overview.rules.watchDays}
+          onOpen={onOpen}
+          complete={complete}
+        />
       </Row>
       <Row columns="lg:grid-cols-2">
         <StockByRepo overview={overview} onOpen={onOpen} complete={complete} />

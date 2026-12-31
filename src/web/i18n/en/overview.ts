@@ -17,8 +17,8 @@ export const overview: typeof french = {
     other: '{count} failing bot updates',
   },
   'repoReason.idle': {
-    one: '{count} ticket idle for 3 months',
-    other: '{count} tickets idle for 3 months',
+    one: '{count} ticket idle for {days} days',
+    other: '{count} tickets idle for {days} days',
   },
 
   'overview.title': 'Overview',
