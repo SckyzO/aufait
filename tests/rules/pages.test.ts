@@ -297,6 +297,16 @@ describe('the search', () => {
     expect(namesOf(found('zoe', [{ name: 'Zoé-tools' }, []]).repos)).toEqual(['Zoé-tools']);
   });
 
+  test.each([
+    ['coeur', 'Un cœur'],
+    ['cœur', 'Un coeur'],
+    ['CŒUR', 'Un coeur'],
+    ['aether', 'Le Æther'],
+    ['æther', 'Le AETHER'],
+  ])('"%s" finds "%s": a ligature is its two letters', (text, title) => {
+    expect(titles(text, [titled(title)])).toEqual([title]);
+  });
+
   test.each(['a+b(', '(a', '[[', '.*', '\\d+', '##'])('takes "%s" as it is written', (text) => {
     expect(titles(text, [titled(`before ${text} after`), titled('ab')])).toEqual([
       `before ${text} after`,
@@ -368,5 +378,46 @@ describe('the search', () => {
     const { repos, items } = viewOf(snapshot, { spaceId: WORK.id }).search('lab');
     expect(namesOf(repos)).toEqual(['lab-b']);
     expect(titlesOf(items)).toEqual(['lab plan']);
+  });
+});
+
+describe('the repository of a subset', () => {
+  const snapshot = world(
+    [{}, [quiet()]],
+    [{ follow: 'elsewhere' }, [involved()]],
+    // A search finds these, though no page lists them.
+    [{ follow: 'elsewhere' }, []],
+    [{ follow: 'mine' }, []],
+    [{ spaceId: WORK.id }, [quiet()]]
+  );
+  const id = (n: number) => `forge.example/${n}`;
+
+  test('is the line of the page, for a repository and for a cell, elsewhere too', () => {
+    const view = viewOf(snapshot);
+    const { repos, elsewhere } = view.repos();
+    for (const row of [repos[0]!, elsewhere[0]!]) {
+      expect(view.select(`repo:${row.id}`).repo).toEqual(row);
+      expect(view.select(`cell:lt_1w:${row.id}`).repo).toEqual(row);
+    }
+  });
+
+  test.each([2, 3])('is given for repo-%i, which no page lists', (n) => {
+    const view = viewOf(snapshot);
+    expect(view.select(`repo:${id(n)}`).repo).toMatchObject({ id: id(n), name: `repo-${n}` });
+  });
+
+  test('is none for a repository that is unknown, or of another space', () => {
+    const view = viewOf(snapshot, { spaceId: WORK.id });
+    for (const repo of ['nowhere/1', id(0)]) {
+      expect(view.select(`repo:${repo}`).repo).toBeNull();
+      expect(view.select(`cell:lt_1w:${repo}`).repo).toBeNull();
+    }
+  });
+
+  test('is none for the other subsets', () => {
+    const view = viewOf(snapshot);
+    for (const key of ['tickets', 'idle:lt_1w', 'bots_ready', 'opened:0'] as const) {
+      expect(view.select(key).repo).toBeNull();
+    }
   });
 });

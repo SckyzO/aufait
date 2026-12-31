@@ -182,7 +182,8 @@ describe('every counter equals the rows it opens', () => {
     expect(sum(o.repos.map((r) => r.bots))).toBe(o.boxes.bots.count);
 
     for (const list of ['todo', 'waiting', 'new', 'snoozed', 'hidden'] as const) {
-      expect(v.select(list)).toEqual({ key: list, items: inbox[list], repos: [], bots: [] });
+      const rows = { key: list, items: inbox[list], repos: [], bots: [], repo: null };
+      expect(v.select(list)).toEqual(rows);
     }
     expect(o.todo).toEqual(inbox.todo.slice(0, 5));
 
@@ -827,7 +828,7 @@ describe('nothing to show is not an error', () => {
     'constructor',
   ])('unknown key "%s"', (key) => {
     const v = viewOf(HAND_MADE.snapshot);
-    expect(v.select(key as SubsetKey)).toEqual({ key, ...EMPTY });
+    expect(v.select(key as SubsetKey)).toEqual({ key, ...EMPTY, repo: null });
   });
 
   test('an unknown space', () => {

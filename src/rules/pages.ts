@@ -148,12 +148,14 @@ const SHORTEST = 2;
 const MAX_REPOS = 8;
 const MAX_ITEMS = 20;
 
-/** Neither case nor accents count. */
+/** Neither case nor accents count, and a ligature is its two letters: NFD leaves it whole. */
 const fold = (text: string): string =>
   text
     .normalize('NFD')
     .replace(/\p{Diacritic}/gu, '')
-    .toLowerCase();
+    .toLowerCase()
+    .replaceAll('œ', 'oe')
+    .replaceAll('æ', 'ae');
 
 type Input<R> = {
   repos: R[]; // those of the space

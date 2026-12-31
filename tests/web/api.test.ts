@@ -1,6 +1,18 @@
+import { QueryClientProvider } from '@tanstack/react-query';
+import { createElement as h } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
-import { ApiError, followRepo, mergeSettings, request, writeMarks } from '../../src/web/api.ts';
+import {
+  ApiError,
+  createClient,
+  followRepo,
+  mergeSettings,
+  request,
+  type SettingsChange,
+  useSaveSettings,
+  writeMarks,
+} from '../../src/web/api.ts';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -86,6 +98,28 @@ test('a change to what is followed or to the alerts keeps the other sections', (
     ...settings,
     alerts: { lateMinutes: 60, heartbeatUrl: '' },
   });
+});
+
+// What the server counts from these has to be asked again.
+test.each<[string, SettingsChange, boolean]>([
+  ['the rules', { rules: { nudgeDays: 7 } }, true],
+  ['what is followed', { repos: { forks: true } }, true],
+  ['the alerts', { alerts: { lateMinutes: 60 } }, true],
+  ['the looks', { appearance: { theme: 'sand' } }, false],
+])('a change to %s reads the figures again, or leaves them', async (_, change, again) => {
+  const client = createClient();
+  let save!: ReturnType<typeof useSaveSettings>;
+  function Capture() {
+    save = useSaveSettings();
+    return null;
+  }
+  renderToStaticMarkup(h(QueryClientProvider, { client }, h(Capture)));
+  client.setQueryData(['figures', '/api/pages/repos'], {});
+  vi.stubGlobal('fetch', async () => Response.json(DEFAULT_SETTINGS));
+  await save.mutateAsync(change);
+  await vi.waitFor(() => expect(client.isFetching()).toBe(0));
+  // Nobody shows them: forgotten, they are asked for again when someone does.
+  expect(client.getQueryData(['figures', '/api/pages/repos']) === undefined).toBe(again);
 });
 
 // The settings of another page may have changed it since the row was drawn.

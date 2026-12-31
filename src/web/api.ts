@@ -20,6 +20,7 @@ import {
   type Session,
   type Subset,
   type SubsetKey,
+  type ViewContext,
 } from '../shared/api.ts';
 import type { Mark } from '../shared/model.ts';
 import type { Settings } from '../shared/settings.ts';
@@ -210,9 +211,9 @@ export function useSaveSettings() {
       // A focus event could have started another read during the write.
       await client.cancelQueries({ queryKey: SETTINGS });
       client.setQueryData(SETTINGS, saved);
-      // The server works these out with what is followed, and with the delay allowed.
+      // The server works these out with the rules, what is followed, and the delay allowed.
       if (change.repos) void client.invalidateQueries({ queryKey: REPOS });
-      if (change.repos || change.alerts) void refreshFigures(client);
+      if (change.rules || change.repos || change.alerts) void refreshFigures(client);
     },
     onError: (failure) => {
       setError(failure);
@@ -222,7 +223,7 @@ export function useSaveSettings() {
   return { ...save, error };
 }
 
-const FIGURES = ['figures'];
+export const FIGURES = ['figures'];
 const REFRESH_EVERY = 60_000;
 
 async function refreshFigures(client: QueryClient) {
@@ -233,7 +234,7 @@ async function refreshFigures(client: QueryClient) {
 }
 
 /** Figures that keep themselves up to date. A failure leaves the last ones in `data`. */
-function useFigures<T>(
+export function useFigures<T>(
   path: string,
   sourcesOf: (figures: T) => Overview['sources'],
   { enabled = true, keep = false } = {}
@@ -277,7 +278,11 @@ export const useOverview = (filter: Filter, enabled = true) =>
   });
 
 /** The rows that `overview` counted. It drives the refreshes: only opening the drawer is a visit. */
-export function useSubset(key: SubsetKey | null, filter: Filter, { now, visitRef }: Overview) {
+export function useSubset(
+  key: SubsetKey | null,
+  filter: Filter,
+  { now, visitRef }: Pick<ViewContext, 'now' | 'visitRef'>
+) {
   const last = useRef<SubsetKey | null>(null);
   const subset = `/api/subset/${encodeURIComponent(key ?? '')}?${filterQuery(filter)}`;
   const path = `${subset}&now=${now}${visitRef === null ? '' : `&visit=${visitRef}`}`;

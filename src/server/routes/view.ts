@@ -3,11 +3,17 @@ import { HTTPException } from 'hono/http-exception';
 import { buildView, type View } from '../../rules/view.ts';
 import { nextVisit } from '../../rules/visit.ts';
 import {
+  type BotsResponse,
   IDLE,
   type InboxResponse,
   type Overview,
+  type ReposResponse,
+  SEARCH_MAX,
+  type SearchResults,
+  type StockResponse,
   type Subset,
   type SubsetKey,
+  type ViewContext,
 } from '../../shared/api.ts';
 import type { Snapshot, Visit } from '../../shared/model.ts';
 import { type Settings, settingsSchema } from '../../shared/settings.ts';
@@ -44,6 +50,12 @@ function isSubsetKey(key: string): key is SubsetKey {
     IDLE.some((bucket) => key.startsWith(`cell:${bucket}:`) && !key.endsWith(':')) ||
     /^(repo:.+|(opened|closed):(0|[1-9]\d*))$/.test(key)
   );
+}
+
+/** What a page other than the overview says of the figures it shows. */
+function contextOf(view: View): ViewContext {
+  const { demo, now, visitRef, sources, spaces, rules } = view.overview();
+  return { demo, now, visitRef, sources, spaces, rules };
 }
 
 /** To call for each request I cause myself, once it is known to be valid. */
@@ -127,11 +139,27 @@ export function viewRoutes(deps: {
       .get('/overview', (c) => c.json<Overview>(read(c).overview()))
       .get('/inbox', (c) => {
         const view = read(c);
-        const { demo, now, visitRef, sources, spaces, rules } = view.overview();
-        return c.json<InboxResponse>({
-          ...view.inbox(),
-          context: { demo, now, visitRef, sources, spaces, rules },
-        });
+        return c.json<InboxResponse>({ ...view.inbox(), context: contextOf(view) });
+      })
+      .get('/pages/repos', (c) => {
+        const view = read(c);
+        return c.json<ReposResponse>({ ...view.repos(), context: contextOf(view) });
+      })
+      .get('/pages/stock', (c) => {
+        const view = read(c);
+        return c.json<StockResponse>({ ...view.stock(), context: contextOf(view) });
+      })
+      .get('/pages/bots', (c) => {
+        const view = read(c);
+        return c.json<BotsResponse>({ ...view.bots(), context: contextOf(view) });
+      })
+      // Neither the text nor the address goes to a log: it is what I am looking for.
+      .get('/search', (c) => {
+        const [text, ...others] = c.req.queries('q') ?? [];
+        if (text === undefined || others.length > 0 || text.length > SEARCH_MAX) {
+          throw new HTTPException(400);
+        }
+        return c.json<SearchResults>(read(c).search(text));
       })
       // The name of a repository contains a slash, which some proxies decode on the way.
       .get('/subset/:key{.+}', (c) => {

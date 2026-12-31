@@ -65,6 +65,7 @@ export type Subset = {
   items: ItemRow[];
   repos: RepoRow[]; // one of these two is always empty
   bots: ItemRow[]; // the robot updates of a repository, apart from its tickets
+  repo: RepoRow | null; // of a repository or a cell, whether or not a page lists it
 };
 /** How many of each part. The words and the looks are those of the interface. */
 export type Split<K extends string> = Record<K, number>;
@@ -134,6 +135,10 @@ export type BotsPage = {
   repos: ({ repoId: string; name: string } & Record<BotState, ItemRow[]>)[];
 };
 export type SearchResults = { repos: RepoRow[]; items: ItemRow[] };
+export type ReposResponse = ReposPage & { context: ViewContext };
+export type StockResponse = StockPage & { context: ViewContext };
+export type BotsResponse = BotsPage & { context: ViewContext };
+export const SEARCH_MAX = 200; // characters: a longer text is refused
 
 /** What a call of the heartbeat address gave. It never names the address. */
 export type HeartbeatTry =

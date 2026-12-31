@@ -82,7 +82,8 @@ export function OverviewPage({ defaultWeeks, look, onLook }: OverviewPageProps) 
           <Figures overview={overview} onOpen={setOpen} complete={complete} look={look} />
           <SubsetDrawer
             subset={open}
-            overview={overview}
+            context={overview}
+            repos={overview.repos}
             stale={!!query.error}
             filter={filter}
             onClose={() => setOpen(null)}
