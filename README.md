@@ -39,7 +39,7 @@ spaces, search, and a settings section for the rules and for the data.
 Docker is enough:
 
 ```bash
-docker run --rm -e DEMO=1 -p 127.0.0.1:8080:8080 ghcr.io/sckyzo/aufait:0.1.0
+docker run --rm -e DEMO=1 -p 127.0.0.1:8080:8080 ghcr.io/sckyzo/aufait:0.2.0
 ```
 
 Then open <http://localhost:8080>. There is no password. Whoever can reach a demonstration can use
@@ -52,7 +52,7 @@ Docker with Compose, curl and openssl are enough. In a folder of its own, get
 [compose.yaml](compose.yaml), create the key that encrypts the tokens, once, then start:
 
 ```bash
-curl -fLO https://raw.githubusercontent.com/SckyzO/aufait/v0.1.0/compose.yaml
+curl -fLO https://raw.githubusercontent.com/SckyzO/aufait/v0.2.0/compose.yaml
 mkdir -p ~/.config/aufait
 openssl rand -base64 32 > ~/.config/aufait/app_secret
 chmod 400 ~/.config/aufait/app_secret
@@ -82,7 +82,7 @@ The image is for amd64 and arm64. To check that it was built from this repositor
 command of GitHub:
 
 ```bash
-gh attestation verify oci://ghcr.io/sckyzo/aufait:0.1.0 --repo SckyzO/aufait
+gh attestation verify oci://ghcr.io/sckyzo/aufait:0.2.0 --repo SckyzO/aufait
 ```
 
 ## Add a source
@@ -247,7 +247,7 @@ keeps everything but the tokens: paste them again.
 
 ```bash
 docker stop aufait
-docker run --rm -v aufait-data:/data:ro ghcr.io/sckyzo/aufait:0.1.0 \
+docker run --rm -v aufait-data:/data:ro ghcr.io/sckyzo/aufait:0.2.0 \
   tar -C /data -cf - . > aufait-backup.tar
 docker start aufait
 ```
@@ -256,7 +256,7 @@ The backup holds the hash of the password, and maybe the key of the tokens: keep
 the instance itself. To restore it, into a new volume:
 
 ```bash
-docker run --rm -i -v aufait-restored:/data ghcr.io/sckyzo/aufait:0.1.0 \
+docker run --rm -i -v aufait-restored:/data ghcr.io/sckyzo/aufait:0.2.0 \
   tar -C /data -xf - < aufait-backup.tar
 ```
 
@@ -267,7 +267,7 @@ device, and keeps the settings and the snoozes.
 
 ```bash
 docker stop aufait
-docker run --rm -v aufait-data:/data ghcr.io/sckyzo/aufait:0.1.0 node -e \
+docker run --rm -v aufait-data:/data ghcr.io/sckyzo/aufait:0.2.0 node -e \
   "new (require('node:sqlite').DatabaseSync)('/data/aufait.db').exec('DELETE FROM auth; DELETE FROM sessions')"
 docker start aufait
 docker logs --tail 5 aufait
