@@ -281,6 +281,28 @@ const SCREENS: Record<string, Screen> = {
     },
   },
   'the alerts': { at: 'http://demo:8080/settings/alerts' },
+  'the spaces': { at: 'http://demo:8080/settings/spaces' },
+  'no space yet': { at: 'http://real:8080/settings/spaces' },
+  'a space being renamed': {
+    at: 'http://demo:8080/settings/spaces',
+    act: async (page, say) => {
+      await page
+        .getByRole('button', { name: new RegExp(say('^Renommer', '^Rename')) })
+        .first()
+        .click();
+      await expect(page.locator('main ol input')).toBeFocused();
+    },
+  },
+  'a space to delete': {
+    at: 'http://demo:8080/settings/spaces',
+    act: async (page, say) => {
+      await page
+        .getByRole('button', { name: new RegExp(say('^Supprimer', '^Delete')) })
+        .first()
+        .click();
+      await expect(page.getByRole('alertdialog')).toBeVisible();
+    },
+  },
   'the rules, with a name and a refused delay': {
     at: 'http://demo:8080/settings/rules',
     // Nothing is saved: the refused delay is not sent, and the answer about the name is made here.

@@ -145,7 +145,7 @@ start_forge() {
   # An instance counts its searches by host name, and serves several browsers within one minute: a
   # name of its own for each of these tests that add a source, `github-<word>-<browser>`.
   local word look aliases=()
-  for word in mode hidden choice panel; do
+  for word in mode hidden choice panel spaces; do
     for look in desktop-fr-dark desktop-en-light phone-fr-light phone-en-dark; do
       aliases+=(--network-alias "github-$word-$look")
     done

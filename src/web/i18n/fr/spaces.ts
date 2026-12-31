@@ -1,0 +1,33 @@
+export const spaces = {
+  'settings.tab.spaces': 'Espaces',
+  'spaces.description': 'Regrouper les dépôts, pour ne voir qu’une partie à la fois.',
+  'spaces.title': 'Mes espaces',
+  'spaces.none':
+    'Un espace regroupe des dépôts, par exemple «\u00a0Perso\u00a0» et «\u00a0Pro\u00a0»\u00a0: un filtre apparaît alors en haut des pages.',
+  'spaces.new': 'Nom du nouvel espace',
+  'spaces.create': 'Créer',
+  'spaces.full': 'Huit espaces au plus\u00a0: supprime-en un pour en créer un autre.',
+  'spaces.name.empty': 'Saisis un nom.',
+  'spaces.name.taken': 'Ce nom est déjà pris.',
+  'spaces.gone': 'Cet espace n’existe plus\u00a0: il a été supprimé ailleurs.',
+  'spaces.repos': { one: '{count} dépôt', other: '{count} dépôts' },
+  'spaces.repos.label': '{repos} dans {space}',
+  'spaces.up': 'Monter {space}',
+  'spaces.down': 'Descendre {space}',
+  'spaces.rename': 'Renommer',
+  'spaces.rename.field': 'Nouveau nom de {space}',
+  'spaces.save': 'Enregistrer',
+  'spaces.cancel': 'Annuler',
+  'spaces.delete': 'Supprimer',
+  'spaces.delete.title': 'Supprimer l’espace {space}\u00a0?',
+  'spaces.delete.body':
+    'Ses dépôts ne sont pas touchés\u00a0: ils restent dans «\u00a0Tout\u00a0», ou reviennent dans l’espace de leur propriétaire. Le rangement sera à refaire.',
+  'spaces.owners': 'Propriétaires',
+  'spaces.owners.help':
+    'Un espace choisi ici vaut pour tous les dépôts du propriétaire, sauf choix contraire dans Dépôts.',
+  'spaces.owner': 'Espace de {owner}',
+  'spaces.repo': '{repo}\u00a0: espace',
+  'spaces.repo.auto': 'Espace du propriétaire ({space})',
+  'spaces.repo.no_space': 'Aucun espace',
+  'spaces.repo.none': 'aucun',
+};

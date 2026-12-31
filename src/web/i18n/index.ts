@@ -13,6 +13,7 @@ import { rules as enRules } from './en/rules.ts';
 import { search as enSearch } from './en/search.ts';
 import { security as enSecurity } from './en/security.ts';
 import { settings as enSettings } from './en/settings.ts';
+import { spaces as enSpaces } from './en/spaces.ts';
 import { stock as enStock } from './en/stock.ts';
 import { bots as frBots } from './fr/bots.ts';
 import { common as frCommon } from './fr/common.ts';
@@ -23,6 +24,7 @@ import { rules as frRules } from './fr/rules.ts';
 import { search as frSearch } from './fr/search.ts';
 import { security as frSecurity } from './fr/security.ts';
 import { settings as frSettings } from './fr/settings.ts';
+import { spaces as frSpaces } from './fr/spaces.ts';
 import { stock as frStock } from './fr/stock.ts';
 
 /** Every part, unless a key is already in one before it: its text would be lost without a word. */
@@ -44,6 +46,7 @@ const fr = join(
   frBots,
   frSearch,
   frRules,
+  frSpaces,
   frSecurity
 );
 const en = join(
@@ -56,6 +59,7 @@ const en = join(
   enBots,
   enSearch,
   enRules,
+  enSpaces,
   enSecurity
 );
 

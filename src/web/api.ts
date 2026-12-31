@@ -260,7 +260,7 @@ export function useSaveSettings() {
 export const FIGURES = ['figures'];
 const REFRESH_EVERY = 60_000;
 
-async function refreshFigures(client: QueryClient) {
+export async function refreshFigures(client: QueryClient) {
   // Invalidation alone reuses a first load in flight, even if it predates the write.
   await client.cancelQueries({ queryKey: FIGURES });
   client.removeQueries({ queryKey: FIGURES, type: 'inactive' });
@@ -512,7 +512,7 @@ export const useNextToken = (id: string) =>
       : request<SourceView>('DELETE', at(id, '/token/next'), {})
   );
 
-const REPOS = ['repos'];
+export const REPOS = ['repos'];
 
 /** Often while a repository that is followed in full has not been read yet. */
 export const reposRefreshEvery = (repos: RepoSetting[]): number =>

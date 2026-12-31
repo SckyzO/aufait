@@ -1,11 +1,8 @@
-import { MAX_SPACES, type SpaceOwner, type SpaceSetting } from '../../shared/spaces.ts';
+import { foldName, MAX_SPACES, type SpaceOwner, type SpaceSetting } from '../../shared/spaces.ts';
 import type { Db } from './database.ts';
 
 export type StoredSpace = Omit<SpaceSetting, 'repos'>;
 type OwnerRow = SpaceOwner & { spaceId: string };
-
-/** COLLATE NOCASE only knows ASCII: « École » and « école » have to be one name. */
-const fold = (name: string): string => name.normalize().toLowerCase();
 
 export function spacesStore(db: Db, atomic: <T>(run: () => T) => T) {
   const select = db.prepare('SELECT CAST(id AS TEXT) AS id, name FROM spaces ORDER BY rank');
@@ -28,7 +25,7 @@ export function spacesStore(db: Db, atomic: <T>(run: () => T) => T) {
 
   const names = () => select.all() as { id: string; name: string }[];
   const taken = (name: string, except?: string): boolean =>
-    names().some((space) => space.id !== except && fold(space.name) === fold(name));
+    names().some((space) => space.id !== except && foldName(space.name) === foldName(name));
 
   return {
     /** In the order I put them in. */
