@@ -3,26 +3,38 @@ import { X } from 'lucide-react';
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import type { ItemRow } from '../../shared/api.ts';
 import type { Mark } from '../../shared/model.ts';
-import { useChangeMarks, useUndoMarks } from '../api.ts';
+import type { RepoChoice } from '../../shared/sources.ts';
+import { useChangeMarks, useFollowRepo, useUndoMarks } from '../api.ts';
 import { errorText } from '../error-text.ts';
 import { type I18n, useI18n } from '../i18n/index.ts';
 import { type MarksChange, withoutItems } from '../marks.ts';
 
 const SHOWN_FOR = 12_000;
 
-type Undo = { id: number; change: MarksChange; previous: Mark[]; pending: boolean };
+/** `follow`: the choice before the repository was hidden. */
+type HiddenRepo = { id: string; name: string; follow: RepoChoice['follow'] };
+type Undo = { id: number; pending: boolean } & (
+  { change: MarksChange; previous: Mark[]; repo?: never } | { repo: HiddenRepo; previous?: never }
+);
 type Problem = { id: number; title: 'problem.change' | 'problem.undo'; error: Error };
 export type ChangeMarks = (change: MarksChange, items: ItemRow[], shownAt: number) => void;
+type Changes = { marks: ChangeMarks; hideRepo: (item: ItemRow) => void };
 
-const ChangeContext = createContext<ChangeMarks | null>(null);
+const ChangeContext = createContext<Changes | null>(null);
 
-export function useMarksChange(): ChangeMarks {
-  const change = useContext(ChangeContext);
-  if (!change) throw new Error('useMarksChange needs a MarksProvider above it');
-  return change;
+function useChanges(): Changes {
+  const changes = useContext(ChangeContext);
+  if (!changes) throw new Error('a change needs a MarksProvider above it');
+  return changes;
 }
 
-function doneText(change: MarksChange, count: number, { t, moment }: I18n): string {
+export const useMarksChange = (): ChangeMarks => useChanges().marks;
+export const useHideRepo = (): Changes['hideRepo'] => useChanges().hideRepo;
+
+function doneText(undo: Undo, { t, moment }: I18n): string {
+  if (undo.repo) return t('done.hide_repo', { name: undo.repo.name });
+  const { change, previous } = undo;
+  const count = previous.length;
   if (change.action !== 'snooze') return t(`done.${change.action}`, { count });
   return change.until === null
     ? t('done.snooze.activity', { count })
@@ -60,22 +72,37 @@ export function MarksProvider({ children }: { children: ReactNode }) {
     if (error) report('problem.change', error);
   });
   const undoing = useUndoMarks();
+  const following = useFollowRepo();
 
-  function undo({ id }: Undo) {
+  function hideRepo({ repoId, repo }: ItemRow) {
+    following.mutateAsync({ id: repoId, follow: 'hidden' }).then(
+      (follow) => {
+        const id = nextId.current++;
+        const hidden = { id: repoId, name: repo, follow };
+        update([...history.current, { id, repo: hidden, pending: false }]);
+      },
+      (error: Error) => report('problem.change', error)
+    );
+  }
+
+  function undo({ id, repo }: Undo) {
     const find = () => history.current.find((one) => one.id === id);
     if (find()?.pending !== false) return;
     const pending = (value: boolean) =>
       update(history.current.map((one) => (one.id === id ? { ...one, pending: value } : one)));
     pending(true);
-    undoing
-      .mutateAsync({
-        previous: () => find()?.previous ?? [],
-        confirmed: (marks) => update(withoutItems(history.current, id, marks)),
-      })
-      .catch((error: Error) => {
-        report('problem.undo', error);
-        pending(false);
-      });
+    const undone = repo
+      ? following
+          .mutateAsync(repo)
+          .then(() => update(history.current.filter((one) => one.id !== id)))
+      : undoing.mutateAsync({
+          previous: () => find()?.previous ?? [],
+          confirmed: (marks) => update(withoutItems(history.current, id, marks)),
+        });
+    undone.catch((error: Error) => {
+      report('problem.undo', error);
+      pending(false);
+    });
   }
   const close = (id: number) =>
     update(history.current.filter((one) => one.id !== id || one.pending));
@@ -100,9 +127,11 @@ export function MarksProvider({ children }: { children: ReactNode }) {
 
   return (
     <ChangeContext
-      value={(marksChange, items, shownAt) =>
-        change.mutate({ change: marksChange, items, shownAt })
-      }
+      value={{
+        marks: (marksChange, items, shownAt) =>
+          change.mutate({ change: marksChange, items, shownAt }),
+        hideRepo,
+      }}
     >
       {children}
       <div
@@ -130,7 +159,7 @@ export function MarksProvider({ children }: { children: ReactNode }) {
           {undos.map((one) => (
             <UndoLine
               key={one.id}
-              text={doneText(one.change, one.previous.length, i18n)}
+              text={doneText(one, i18n)}
               held={held}
               shortcut={one === last}
               onUndo={() => {

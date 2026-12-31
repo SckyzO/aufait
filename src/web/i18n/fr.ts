@@ -12,7 +12,7 @@ export const fr = {
   'reason.conflict': 'En conflit',
   'reason.ready': 'Prête à fusionner',
 
-  'state.todo': 'À toi',
+  'state.todo': 'À traiter',
   'state.ci_failed': 'CI en échec',
   'state.watch': 'À surveiller',
   'state.open': 'Ouvert, sans urgence',
@@ -122,7 +122,7 @@ export const fr = {
   'source.problem.token_unreadable':
     'Le jeton enregistré ne peut plus être déchiffré\u00a0: il faut le recoller.',
 
-  'subset.todo': 'À toi',
+  'subset.todo': 'À traiter',
   'subset.nudge': 'À relancer',
   'subset.new': 'Du nouveau',
   'subset.ci_failed': 'CI en échec',
@@ -159,12 +159,15 @@ export const fr = {
   'inbox.lists': 'Listes',
   'inbox.waiting': 'J’attends',
   'inbox.snoozed': 'Reportés',
+  'inbox.hidden': 'Masqués',
   'inbox.waiting.desc': 'La prochaine action est de leur côté. Relance conseillée après 14 jours.',
   'inbox.new.desc': 'Depuis le {date}',
   'inbox.snoozed.desc': 'Reviennent à leur date, ou plus tôt si quelque chose t’y attend',
+  'inbox.hidden.desc': 'Ils ne reviennent jamais d’eux-mêmes',
   'inbox.waiting.none': 'Tu n’attends personne',
   'inbox.new.none': 'Rien de neuf depuis ta dernière visite',
   'inbox.snoozed.none': 'Rien de reporté',
+  'inbox.hidden.none': 'Rien de masqué',
   'inbox.item.waiting': 'En attente d’une réponse',
   'inbox.item.nudge': 'À relancer',
   'inbox.item.new': 'Nouvelle activité',
@@ -177,6 +180,9 @@ export const fr = {
   'act.snooze': 'Reporter',
   'act.seen': 'Marquer vu',
   'act.wake': 'Remettre maintenant',
+  'act.hide': { one: 'Ne plus montrer ce ticket', other: 'Ne plus montrer ces tickets' },
+  'act.hide_repo': 'Ne plus montrer ce dépôt',
+  'act.show': 'Montrer à nouveau',
   'act.on': '{action}\u00a0: {title}',
   'act.undo': 'Annuler',
   'act.close': 'Fermer',
@@ -204,6 +210,12 @@ export const fr = {
     other: '{count} tickets reportés jusqu’à leur prochaine activité',
   },
   'done.seen': { one: '{count} ticket marqué vu', other: '{count} tickets marqués vus' },
+  'done.hide': { one: '{count} ticket masqué', other: '{count} tickets masqués' },
+  'done.hide_repo': '{name} est masqué. Tu le retrouves dans Réglages > Dépôts.',
+  'done.show': {
+    one: '{count} ticket de nouveau montré',
+    other: '{count} tickets de nouveau montrés',
+  },
   'done.wake': {
     one: '{count} ticket remis dans les listes',
     other: '{count} tickets remis dans les listes',
@@ -265,7 +277,7 @@ export const fr = {
   'repo.ci_last_known': 'CI en échec (dernière valeur connue)',
 
   'next.title': 'À regarder ensuite',
-  'next.desc': 'En plus des dépôts de la liste À toi, les pannes d’abord',
+  'next.desc': 'En plus des dépôts de la liste À traiter, les pannes d’abord',
   'next.none': 'Aucun autre dépôt à regarder',
 
   'stock.title': 'Stock par dépôt',
@@ -456,7 +468,8 @@ export const fr = {
   'repos.forks.help':
     'Vaut pour le mode «\u00a0Tous les dépôts\u00a0» et pour les nouveaux dépôts.',
   'repos.archived': 'Suivre les dépôts archivés',
-  'repos.archived.help': 'Laissés de côté sinon.',
+  'repos.archived.help':
+    'Sinon, leurs tickets disparaissent aussi, sauf pour un dépôt que tu choisis de suivre.',
   'repos.newRepos': 'Suivre mes nouveaux dépôts',
   'repos.newRepos.help':
     'En mode «\u00a0Ce qui me concerne\u00a0», un nouveau dépôt que tu administres est suivi en entier.',

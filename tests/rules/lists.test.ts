@@ -3,8 +3,12 @@ import { place, type Placement } from '../../src/rules/lists.ts';
 import type { Mark, Repo } from '../../src/shared/model.ts';
 import { D, type ItemFields, mine, mk, NOW, OPT, other, pull } from './build.ts';
 
-const seen = (seenAt: number) => ({ snooze: null, seenAt });
-const snooze = (at: number, until: number | null) => ({ snooze: { at, until }, seenAt: null });
+const seen = (seenAt: number) => ({ snooze: null, seenAt, hiddenAt: null });
+const snooze = (at: number, until: number | null) => ({
+  snooze: { at, until },
+  seenAt: null,
+  hiddenAt: null,
+});
 const lastWord = (days: number): ItemFields => ({
   myLastAt: NOW - days * D,
   lastHuman: { at: NOW - days * D, byMe: true, kind: 'message' },

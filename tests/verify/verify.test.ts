@@ -166,6 +166,15 @@ describe('verify', () => {
     expect(code).toBe(0);
   });
 
+  test('counts what involves me in an archived repository as not followed', async () => {
+    given.items.push(item(4, 2, 'issue', { assignees: ['ann'] }));
+    await collect();
+    const { output, code } = await verify();
+
+    expect(figures(output, 'involves me: issues')).toEqual([2, 2, 0, 0, 1]);
+    expect(code).toBe(0);
+  });
+
   test('waits for the search allowance rather than failing', async () => {
     await collect();
     let refused = 0;

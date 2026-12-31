@@ -104,6 +104,8 @@ const MIGRATIONS = [
      DELETE FROM repos WHERE id = OLD.repo_id AND listed = 0
        AND NOT EXISTS (SELECT 1 FROM items WHERE repo_id = OLD.repo_id);
    END;`,
+
+  `ALTER TABLE marks ADD COLUMN hidden_at INTEGER; -- null: not hidden`,
 ];
 
 // Node does not wait at all by default: any write of another process (a backup,

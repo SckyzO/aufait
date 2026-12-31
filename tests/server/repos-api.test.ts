@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import type { Overview } from '../../src/shared/api.ts';
+import type { Inbox, Overview } from '../../src/shared/api.ts';
 import type { RepoSetting } from '../../src/shared/sources.ts';
 import { NOW, repo, TOKEN } from '../fake-forge/world.ts';
 import { produced, startApi } from './api-harness.ts';
@@ -128,6 +128,35 @@ test.each(['1', 'empty', 'late'])('DEMO=%s has those of its views, and more', as
   expect(new Set(found.map(({ follow }) => follow))).toEqual(
     new Set(['full', 'mine', 'elsewhere', null])
   );
+});
+
+test('a demonstration lets a repository be hidden and shown again, and nothing else', async () => {
+  const { send } = await startApi({ demo: '1', signedIn: false });
+  const todo = async () => (await send<Inbox>('GET', '/api/inbox')).body.todo;
+  const before = await todo();
+  const { repoId } = before[0]!;
+  const at = `/api/repos/${encodeURIComponent(repoId)}`;
+
+  expect(await send<RepoSetting>('PATCH', at, { follow: 'hidden' })).toMatchObject({
+    status: 200,
+    body: { follow: null, choice: { follow: 'hidden' } },
+  });
+  expect((await todo()).map((row) => row.repoId)).not.toContain(repoId);
+  expect((await send('PATCH', at, { follow: 'auto' })).status).toBe(200);
+  expect(await todo()).toEqual(before);
+
+  // What it would not show is refused, rather than saved to no effect.
+  const refused = [
+    { follow: 'full' },
+    { follow: 'mine' },
+    { pinned: true },
+    { follow: 'hidden', pinned: true },
+    {},
+  ];
+  for (const change of refused) {
+    expect(await send('PATCH', at, change)).toEqual({ status: 403, body: { error: 'demo' } });
+  }
+  expect((await send('PATCH', '/api/repos/nope', { follow: 'hidden' })).status).toBe(404);
 });
 
 // Last: it reads what all the tests above made the server say.

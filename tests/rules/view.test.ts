@@ -158,6 +158,7 @@ function randomInput(seed: number): Pick<Input, 'snapshot' | 'marks'> {
       itemId: id,
       snooze: chance(0.6) ? { at: past(5), until: pick([NOW + D, NOW - D, null]) } : null,
       seenAt: maybe(0.5, 5),
+      hiddenAt: maybe(0.15, 5),
     }));
   return { snapshot, marks };
 }
@@ -226,13 +227,13 @@ describe('every counter equals the rows it opens', () => {
     expect(sum(o.repos.map((r) => r.open))).toBe(o.boxes.tickets.count);
     expect(sum(o.repos.map((r) => r.bots))).toBe(o.boxes.bots.count);
 
-    for (const list of ['todo', 'waiting', 'new', 'snoozed'] as const) {
+    for (const list of ['todo', 'waiting', 'new', 'snoozed', 'hidden'] as const) {
       expect(v.select(list)).toEqual({ key: list, items: inbox[list], repos: [], bots: [] });
     }
     expect(o.todo).toEqual(inbox.todo.slice(0, 5));
 
     // One place each, and only the news tell of a return.
-    const listed = [...inbox.todo, ...inbox.waiting, ...inbox.new, ...inbox.snoozed];
+    const listed = Object.values(inbox).flat();
     expect(new Set(listed.map(({ id }) => id)).size).toBe(listed.length);
     const back = listed.filter(({ returnedAt }) => returnedAt !== null);
     expect(inbox.new).toEqual(expect.arrayContaining(back));
@@ -251,9 +252,9 @@ describe('every counter equals the rows it opens', () => {
       const listed = new Set([...todo, ...waiting, ...news].map(({ id }) => id));
       const repos = new Map(snapshot.repos.map((repo) => [repo.id, repo]));
       const items = new Map(snapshot.items.map((item) => [item.id, item]));
-      const due = marks.filter(({ itemId, snooze, seenAt }) => {
+      const due = marks.filter(({ itemId, snooze, seenAt, hiddenAt }) => {
         const item = items.get(itemId)!;
-        if (item.state !== 'open' || item.authorIsBot) return false;
+        if (item.state !== 'open' || item.authorIsBot || hiddenAt !== null) return false;
         if (repos.get(item.repoId)!.follow !== 'full' && !item.involvesMe) return false;
         return snooze?.until === NOW - D && (seenAt ?? 0) < NOW - D;
       });
@@ -265,12 +266,56 @@ describe('every counter equals the rows it opens', () => {
   });
 
   test('together, the random items reach every counter', () => {
-    const boxes = ['todo', 'waiting', 'nudge', 'new', 'snoozed', 'ci_failed', 'bots', 'tickets'];
+    const lists = ['todo', 'waiting', 'nudge', 'new', 'snoozed', 'hidden'];
+    const boxes = [...lists, 'ci_failed', 'bots', 'tickets'];
     const weeks = Array.from({ length: 12 }, (_, i) => [`opened:${i}`, `closed:${i}`]).flat();
     const keys = [...boxes, 'asleep', ...IDLE.map((bucket) => `idle:${bucket}`), ...weeks];
     const views = SEEDS.map(randomInput).map(({ snapshot, marks }) => viewOf(snapshot, { marks }));
     const empty = keys.filter((key) => views.every((v) => size(v, key as SubsetKey) === 0));
     expect(empty).toEqual([]);
+  });
+});
+
+describe('a hidden item', () => {
+  const hidden = (itemId: string, more: Partial<Mark> = {}): Mark => ({
+    itemId,
+    snooze: null,
+    seenAt: null,
+    hiddenAt: NOW - 3 * D,
+    ...more,
+  });
+  const { snapshot } = HAND_MADE;
+  const all = snapshot.items.map(({ id }) => hidden(id));
+  const open = snapshot.items.filter(({ state }) => state === 'open').map(({ id }) => id);
+
+  test('counts in no figure, and on no repository of the map', () => {
+    const without = viewOf({ ...snapshot, items: [] });
+    expect(viewOf(snapshot, { marks: all }).overview()).toEqual(without.overview());
+  });
+
+  test('is in no list but that of the hidden, and only while it is open', () => {
+    const v = viewOf(snapshot, { marks: all });
+    const { hidden: rows, ...others } = v.inbox();
+    expect(others).toEqual({ todo: [], waiting: [], new: [], snoozed: [] });
+    expect(rows.map(({ id }) => id).sort()).toEqual([...open].sort());
+    expect(v.select('hidden').items).toEqual(rows);
+    for (const { id } of snapshot.repos) {
+      expect(v.select(`repo:${id}`)).toMatchObject({ items: [], bots: [] });
+    }
+  });
+
+  // Unlike a snooze until the next activity.
+  test('never comes back by itself, not even when I am mentioned', () => {
+    const [item, repo] = mk({
+      mentionedAt: NOW,
+      updatedAt: NOW,
+      lastHuman: { at: NOW, byMe: false, kind: 'message' },
+    });
+    const marks = [hidden(item.id, { snooze: { at: NOW - 3 * D, until: null } })];
+    const v = viewOf({ repos: [repo], items: [item], spaces: [], sources: [] }, { marks });
+    const { hidden: rows, ...others } = v.inbox();
+    expect(others).toEqual({ todo: [], waiting: [], new: [], snoozed: [] });
+    expect(rows.map(({ id }) => id)).toEqual([item.id]);
   });
 });
 
@@ -280,7 +325,7 @@ describe('time slices', () => {
       {},
       [{ ...inReview(31), createdAt: NOW - 40 * D, updatedAt: NOW - 31 * D }],
     ]);
-    const marks = [{ itemId: snapshot.items[0]!.id, snooze: null, seenAt: NOW }];
+    const marks = [{ itemId: snapshot.items[0]!.id, snooze: null, seenAt: NOW, hiddenAt: null }];
     const v = viewOf(snapshot, { marks });
     expect(v.inbox().waiting[0]?.since).toBe(NOW);
     expect(v.select('idle:m1_3').items[0]?.since).toBe(NOW - 31 * D);
@@ -366,6 +411,7 @@ describe('what counts as stock', () => {
       itemId: id,
       snooze: { at: NOW, until: null },
       seenAt: null,
+      hiddenAt: null,
     }));
     const v = viewOf(snapshot, { marks });
     expect(viewOf(snapshot).overview().boxes.todo.count).toBe(2);
@@ -497,6 +543,7 @@ describe('order of the lists', () => {
       itemId: id,
       snooze: { at: NOW, until: until[i] ?? null },
       seenAt: null,
+      hiddenAt: null,
     }));
     const { snoozed } = viewOf(snapshot, { marks }).inbox();
     expect(snoozed.map((row) => [row.title, row.snoozedUntil])).toEqual([
@@ -631,7 +678,7 @@ test('an item that is back is one more news, and changes nothing else', () => {
   const quiet = { createdAt: NOW - 9 * D, updatedAt: NOW - 9 * D, ...mine };
   const snapshot = world([{}, [quiet, { createdAt: NOW - D / 2 }]]);
   const snooze = { at: NOW - 5 * D, until: NOW - D / 4 };
-  const marks = [{ itemId: 'forge.example/0#0', snooze, seenAt: null }];
+  const marks = [{ itemId: 'forge.example/0#0', snooze, seenAt: null, hiddenAt: null }];
   const before = viewOf(snapshot).overview();
   const v = viewOf(snapshot, { marks });
   expect(v.inbox().new.map((row) => [row.title, row.since, row.returnedAt])).toEqual([
@@ -644,7 +691,7 @@ test('an item that is back is one more news, and changes nothing else', () => {
 test('a snooze that has ended leaves no date on the row', () => {
   const snapshot = world([{}, [assigned(1)]]);
   const snooze = { at: NOW - D / 2, until: NOW };
-  const marks = [{ itemId: 'forge.example/0#0', snooze, seenAt: null }];
+  const marks = [{ itemId: 'forge.example/0#0', snooze, seenAt: null, hiddenAt: null }];
   expect(viewOf(snapshot, { marks }).inbox().todo).toMatchObject([{ snoozedUntil: null }]);
 });
 
@@ -661,6 +708,7 @@ describe('filter by space', () => {
       itemId: id,
       snooze: { at: NOW, until: NOW + D },
       seenAt: null,
+      hiddenAt: null,
     }));
     const v = viewOf(snapshot, { marks, spaceId: WORK.id });
     expect(titles(v, 'snoozed')).toEqual(['0/0', '0/1', '1/1', '2/1']);
@@ -682,7 +730,14 @@ describe('filter by space', () => {
   test('applies to every figure and every list', () => {
     const alone = world(content(PERSONAL.id));
     const both = world(content(PERSONAL.id), content(WORK.id));
-    const marks = [{ itemId: 'forge.example/1#2', snooze: { at: NOW, until: null }, seenAt: null }];
+    const marks = [
+      {
+        itemId: 'forge.example/1#2',
+        snooze: { at: NOW, until: null },
+        seenAt: null,
+        hiddenAt: null,
+      },
+    ];
     const filtered = viewOf(both, { marks, spaceId: PERSONAL.id });
     const expected = viewOf(alone);
     expect(size(viewOf(both, { marks }), 'todo')).toBe(2);
@@ -758,7 +813,7 @@ describe('nothing to show is not an error', () => {
       idle: IDLE.map((bucket) => ({ bucket, count: 0 })),
       asleep: 0,
     });
-    expect(v.inbox()).toEqual({ todo: [], waiting: [], new: [], snoozed: [] });
+    expect(v.inbox()).toEqual({ todo: [], waiting: [], new: [], snoozed: [], hidden: [] });
   });
 
   test.each([
@@ -779,7 +834,7 @@ describe('nothing to show is not an error', () => {
   test('an unknown space', () => {
     const v = viewOf(HAND_MADE.snapshot, { spaceId: 'nope' });
     expect(v.overview().repos).toEqual([]);
-    expect(v.inbox()).toEqual({ todo: [], waiting: [], new: [], snoozed: [] });
+    expect(v.inbox()).toEqual({ todo: [], waiting: [], new: [], snoozed: [], hidden: [] });
   });
 
   test('an item whose repository is gone, a repository whose source is gone', () => {

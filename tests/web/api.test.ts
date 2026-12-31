@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
-import { ApiError, mergeSettings, request, writeMarks } from '../../src/web/api.ts';
+import { ApiError, followRepo, mergeSettings, request, writeMarks } from '../../src/web/api.ts';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -84,6 +84,17 @@ test('a change to what is followed or to the alerts keeps the other sections', (
   });
 });
 
+// The settings of another page may have changed it since the row was drawn.
+test('a choice for a repository gives back the one it replaces, as it is now', async () => {
+  const sent: string[] = [];
+  vi.stubGlobal('fetch', async (path: string, { method, body }: RequestInit) => {
+    sent.push(`${method} ${path} ${String(body ?? '')}`);
+    return Response.json(method === 'GET' ? [{ id: 'f/1', choice: { follow: 'mine' } }] : {});
+  });
+  expect(await followRepo('f/1', 'hidden')).toBe('mine');
+  expect(sent).toEqual(['GET /api/repos ', 'PATCH /api/repos/f%2F1 {"follow":"hidden"}']);
+});
+
 describe('writeMarks', () => {
   const ids = Array.from({ length: 1001 }, (_, i) => `r#${i}`);
   const items = ids.map((id) => ({ id, eventAt: 1 }));
@@ -99,7 +110,12 @@ describe('writeMarks', () => {
         const asked = sent.ids ?? sent.items!.map(({ id }) => id);
         sizes.push(asked.length);
         if (sizes.length === failing) return Response.json({ error: 'internal' }, { status: 500 });
-        const previous = asked.map((itemId) => ({ itemId, snooze: null, seenAt: null }));
+        const previous = asked.map((itemId) => ({
+          itemId,
+          snooze: null,
+          seenAt: null,
+          hiddenAt: null,
+        }));
         return Response.json({ previous });
       }
     );

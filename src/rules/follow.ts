@@ -16,9 +16,11 @@ export function followOf(
 ): Repo['follow'] | null {
   if (choice.follow === 'hidden') return null;
   if (choice.follow !== 'auto') return choice.follow;
+  // A forge makes an archive read only: nothing there can be acted upon, whoever it involves.
+  if (repo.archived && !settings.archived) return null;
 
-  // Forks and archives left out are never followed in full by themselves.
-  const leftOut = (repo.archived && !settings.archived) || (repo.fork && !settings.forks);
+  // Forks left out are never followed in full by themselves.
+  const leftOut = repo.fork && !settings.forks;
   const elsewhere = involved ? 'elsewhere' : null;
   if (owner?.mode === 'all') return leftOut ? elsewhere : 'full';
   if (owner?.mode !== 'involved') return elsewhere;

@@ -1,5 +1,5 @@
 import { Button, Input, Menu, Modal } from '@sckyzo/cosmos-react';
-import { AlarmClock, CalendarDays, Coffee, Sunrise } from 'lucide-react';
+import { AlarmClock, CalendarDays, Coffee, EyeOff, FolderX, Sunrise } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import { useI18n } from '../i18n/index.ts';
 import { snoozeDays, snoozeUntil, snoozeUntilDay } from '../snooze.ts';
@@ -12,9 +12,15 @@ type SnoozeMenuProps = {
   note?: string;
   /** Null until the next activity. */
   onSnooze: (until: number | null) => void;
+  /** For good, and until I say otherwise: the ticket of the row, or those of a selection. */
+  onHide: () => void;
+  /** How many tickets that is. */
+  count: number;
+  /** The repository of the row. A selection may be of several: it has none. */
+  repo?: { name: string; onHide: () => void };
 };
 
-export function SnoozeMenu({ title, disabled, note, onSnooze }: SnoozeMenuProps) {
+export function SnoozeMenu({ title, disabled, note, onSnooze, ...hiding }: SnoozeMenuProps) {
   const { t } = useI18n();
   const [picking, setPicking] = useState(false);
   const label = t('act.snooze');
@@ -39,6 +45,8 @@ export function SnoozeMenu({ title, disabled, note, onSnooze }: SnoozeMenuProps)
         )}
         <Menu.Content width="w-72" aria-label={t('snooze.until')}>
           <Choices note={note} onSnooze={onSnooze} onPick={() => setPicking(true)} />
+          <Menu.Separator />
+          <Hiding {...hiding} />
         </Menu.Content>
       </Menu>
       <Modal open={picking} onClose={() => setPicking(false)} size="sm">
@@ -102,6 +110,22 @@ function Choices({ note, onSnooze, onPick }: ChoicesProps) {
         {t('snooze.nothing')}
       </Menu.Item>
     </Menu.Group>
+  );
+}
+
+function Hiding({ onHide, count, repo }: Pick<SnoozeMenuProps, 'onHide' | 'count' | 'repo'>) {
+  const { t } = useI18n();
+  return (
+    <>
+      <Menu.Item icon={EyeOff} onSelect={onHide}>
+        {t('act.hide', { count })}
+      </Menu.Item>
+      {repo && (
+        <Menu.Item icon={FolderX} description={repo.name} onSelect={repo.onHide}>
+          {t('act.hide_repo')}
+        </Menu.Item>
+      )}
+    </>
   );
 }
 

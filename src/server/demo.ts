@@ -19,16 +19,28 @@ export function startDemo(
   stores.visit.set(demo.visit);
   stores.atomic(() => fillSettings(stores, demo, startedAt));
 
-  // Only the sources follow the clock, as if they were still being read: otherwise they would all
-  // be late after two hours. An item whose dates moved would look active, and end its own snooze.
-  return () => ({
-    ...snapshot,
-    sources: snapshot.sources.map((source) =>
-      source.problem || source.lastSuccessAt === null
-        ? source
-        : { ...source, lastSuccessAt: source.lastSuccessAt + now() - startedAt }
-    ),
-  });
+  return () => {
+    // Hiding a repository is there to be tried, and the made-up data knows nothing of my choices.
+    const hidden = new Set(
+      stores.forge
+        .repos()
+        .filter(({ choice }) => choice.follow === 'hidden')
+        .map(({ id }) => id)
+    );
+    return {
+      ...snapshot,
+      repos: snapshot.repos.filter(({ id }) => !hidden.has(id)),
+      items: snapshot.items.filter(({ repoId }) => !hidden.has(repoId)),
+      // Only the sources follow the clock, as if they were still being read: otherwise they would
+      // all be late after two hours. An item whose dates moved would look active, and end its own
+      // snooze.
+      sources: snapshot.sources.map((source) =>
+        source.problem || source.lastSuccessAt === null
+          ? source
+          : { ...source, lastSuccessAt: source.lastSuccessAt + now() - startedAt }
+      ),
+    };
+  };
 }
 
 /** What the settings read from the database. The views do not: they have the snapshot. */

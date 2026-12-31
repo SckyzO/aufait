@@ -96,6 +96,19 @@ const SCREENS: Record<string, Screen> = {
   'what I wait for': { at: 'http://demo:8080/inbox?list=waiting' },
   'the news': { at: 'http://demo:8080/inbox?list=new' },
   'what I snoozed': { at: 'http://demo:8080/inbox?list=snoozed' },
+  // Nothing is hidden in the demonstration: the rows come from the answer, not from a write.
+  'what I hid': {
+    at: 'http://demo:8080/inbox?list=hidden',
+    act: async (page) => {
+      await page.route(/api\/inbox/, async (route) => {
+        const response = await route.fetch();
+        const lists = await response.json();
+        await route.fulfill({ response, json: { ...lists, hidden: lists.todo.slice(0, 3) } });
+      });
+      await page.reload();
+      await expect(page.locator('main li:has([data-row-main])')).toHaveCount(3);
+    },
+  },
   'an empty list': { at: 'http://empty:8080/inbox' },
   'a selection': {
     at: 'http://demo:8080/inbox?list=new',

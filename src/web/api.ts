@@ -311,10 +311,10 @@ export async function writeMarks({ change, items, shownAt }: MarksWrite): Promis
     for (const part of parts(items)) {
       const answer = await request<{ previous: Mark[] }>('POST', '/api/marks', {
         ...change,
-        // To wake is to undo my own choice: nothing that has happened since matters.
-        ...(change.action === 'wake'
-          ? { ids: part.map(({ id }) => id) }
-          : { items: part.map(({ id, eventAt }) => ({ id, eventAt })), shownAt }),
+        // To wake, hide or show is my own choice: nothing that has happened since matters.
+        ...(change.action === 'snooze' || change.action === 'seen'
+          ? { items: part.map(({ id, eventAt }) => ({ id, eventAt })), shownAt }
+          : { ids: part.map(({ id }) => id) }),
       });
       previous.push(...answer.previous);
     }
@@ -554,4 +554,31 @@ export function useOwnerModes(onError: (error: Error) => void) {
     onError,
   });
   return { pending, mutate };
+}
+
+/**
+ * A choice made away from the settings. Gives back the one it replaces, to undo: read just before,
+ * as the settings of another page may have changed it.
+ */
+export async function followRepo(
+  id: string,
+  follow: RepoChoice['follow']
+): Promise<RepoChoice['follow']> {
+  const repos = await request<RepoSetting[]>('GET', '/api/repos');
+  const previous = repos.find((repo) => repo.id === id)?.choice.follow ?? 'auto';
+  await request('PATCH', `/api/repos/${encodeURIComponent(id)}`, { follow });
+  return previous;
+}
+
+export function useFollowRepo() {
+  const client = useQueryClient();
+  return useMutation({
+    scope: { id: 'repos' }, // one at a time with the choices of the settings
+    mutationFn: ({ id, follow }: { id: string; follow: RepoChoice['follow'] }) =>
+      followRepo(id, follow),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: REPOS });
+      return refreshFigures(client);
+    },
+  });
 }

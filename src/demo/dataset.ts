@@ -902,7 +902,8 @@ export function createDemo(now: number, variant: Variant, size: Size = DEFAULT_S
     item.url = `${url}/${item.type === 'pr' ? pulls : 'issues'}/${number}`;
   }
   for (const { item, until } of snoozed) {
-    marks.push({ itemId: item.id, snooze: { at: item.updatedAt, until }, seenAt: null });
+    const snooze = { at: item.updatedAt, until };
+    marks.push({ itemId: item.id, snooze, seenAt: null, hiddenAt: null });
   }
 
   for (const source of statuses) {

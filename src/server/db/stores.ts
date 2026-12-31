@@ -80,6 +80,7 @@ type MarkRow = {
   snoozed_at: number | null;
   snoozed_until: number | null;
   seen_at: number | null;
+  hidden_at: number | null;
 };
 
 function toMark(row: MarkRow): Mark {
@@ -87,6 +88,7 @@ function toMark(row: MarkRow): Mark {
     itemId: row.item_id,
     snooze: row.snoozed_at === null ? null : { at: row.snoozed_at, until: row.snoozed_until },
     seenAt: row.seen_at,
+    hiddenAt: row.hidden_at,
   };
 }
 
@@ -94,26 +96,28 @@ function marksStore(db: Db, atomic: <T>(run: () => T) => T) {
   const selectAll = db.prepare('SELECT * FROM marks ORDER BY item_id');
   const select = db.prepare('SELECT * FROM marks WHERE item_id = ?');
   const upsert = db.prepare(
-    `INSERT INTO marks (item_id, snoozed_at, snoozed_until, seen_at) VALUES (?, ?, ?, ?)
+    `INSERT INTO marks (item_id, snoozed_at, snoozed_until, seen_at, hidden_at)
+     VALUES (?, ?, ?, ?, ?)
      ON CONFLICT DO UPDATE SET snoozed_at = excluded.snoozed_at,
-       snoozed_until = excluded.snoozed_until, seen_at = excluded.seen_at`
+       snoozed_until = excluded.snoozed_until, seen_at = excluded.seen_at,
+       hidden_at = excluded.hidden_at`
   );
   const remove = db.prepare('DELETE FROM marks WHERE item_id = ?');
 
-  function write({ itemId, snooze, seenAt }: Mark): void {
-    if (snooze || seenAt !== null) {
-      upsert.run(itemId, snooze?.at ?? null, snooze?.until ?? null, seenAt);
+  function write({ itemId, snooze, seenAt, hiddenAt }: Mark): void {
+    if (snooze || seenAt !== null || hiddenAt !== null) {
+      upsert.run(itemId, snooze?.at ?? null, snooze?.until ?? null, seenAt, hiddenAt);
     } else {
       remove.run(itemId);
     }
   }
 
   /** Returns the marks as they were, for `restore`. */
-  function change(dates: Map<string, number>, next: (mark: Mark, date: number) => Mark): Mark[] {
+  function change<T>(dates: Map<string, T>, next: (mark: Mark, date: T) => Mark): Mark[] {
     return atomic(() =>
       [...dates].map(([itemId, date]) => {
         const row = select.get(itemId) as MarkRow | undefined;
-        const previous = row ? toMark(row) : { itemId, snooze: null, seenAt: null };
+        const previous = row ? toMark(row) : { itemId, snooze: null, seenAt: null, hiddenAt: null };
         write(next(previous, date));
         return previous;
       })
@@ -134,6 +138,10 @@ function marksStore(db: Db, atomic: <T>(run: () => T) => T) {
         ...mark,
         snooze: snooze && { ...snooze, until },
       })),
+    hide: (ids: string[], now: number): Mark[] =>
+      change(new Map(ids.map((id) => [id, now])), (mark, hiddenAt) => ({ ...mark, hiddenAt })),
+    show: (ids: string[]): Mark[] =>
+      change(new Map(ids.map((id) => [id, null])), (mark, hiddenAt) => ({ ...mark, hiddenAt })),
     restore(marks: Mark[]): void {
       atomic(() => marks.forEach(write));
     },

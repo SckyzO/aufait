@@ -27,7 +27,7 @@ type Expected = [RepoState, [RepoReason, number][], { ciUnknown: boolean }?];
 
 function stateOf({ repo: fields = {}, tickets = [], bots = [], snooze = null }: Case) {
   const [, repo] = mk({}, fields);
-  const mark = { itemId: '', snooze, seenAt: null };
+  const mark = { itemId: '', snooze, seenAt: null, hiddenAt: null };
   const placed = tickets.map((ticket) => {
     const [item] = mk(ticket);
     return { item, placement: place(item, repo, mark, null, OPT) };

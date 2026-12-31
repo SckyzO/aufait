@@ -9,6 +9,7 @@ export type SubsetKey =
   | 'nudge'
   | 'new'
   | 'snoozed'
+  | 'hidden'
   | 'ci_failed'
   | 'bots'
   | 'tickets'
@@ -75,7 +76,13 @@ export type Overview = {
   idle: { bucket: (typeof IDLE)[number]; count: number }[];
   asleep: number;
 };
-export type Inbox = { todo: ItemRow[]; waiting: ItemRow[]; new: ItemRow[]; snoozed: ItemRow[] };
+export type Inbox = {
+  todo: ItemRow[];
+  waiting: ItemRow[];
+  new: ItemRow[];
+  snoozed: ItemRow[];
+  hidden: ItemRow[];
+};
 export type ViewContext = Pick<Overview, 'demo' | 'now' | 'visitRef' | 'sources' | 'spaces'>;
 export type InboxResponse = Inbox & { context: ViewContext };
 

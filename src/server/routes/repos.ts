@@ -1,9 +1,17 @@
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { Snapshot } from '../../shared/model.ts';
-import { repoChoiceBody, type RepoSetting } from '../../shared/sources.ts';
+import { repoChoiceBody, type RepoChoice, type RepoSetting } from '../../shared/sources.ts';
+import type { ErrorBody } from '../../shared/api.ts';
 import type { Stores } from '../db/stores.ts';
 import type { SourceAccess } from './sources.ts';
+
+/**
+ * To hide a repository and to show it again: all that a demonstration takes. It reads no forge, so
+ * the rest would be saved to no effect.
+ */
+const isForTrying = ({ follow, pinned }: Partial<RepoChoice>): boolean =>
+  pinned === undefined && (follow === 'hidden' || follow === 'auto');
 
 export function reposRoutes(deps: {
   stores: Stores;
@@ -30,18 +38,20 @@ export function reposRoutes(deps: {
   }
 
   const routes = new Hono().get('/repos', (c) => c.json<RepoSetting[]>(list()));
-  if (access === null) return routes;
 
   // An identifier contains a slash, which some proxies decode on the way.
   return routes.patch('/repos/:id{.+}', async (c) => {
     const choice = repoChoiceBody.safeParse(await c.req.json().catch(() => undefined));
     if (!choice.success) throw new HTTPException(400);
+    if (access === null && !isForTrying(choice.data)) {
+      return c.json<ErrorBody>({ error: 'demo' }, 403);
+    }
     const id = c.req.param('id');
     const find = () => list().find((repo) => repo.id === id);
     if (!find()) throw new HTTPException(404);
     stores.forge.choose(id, choice.data);
     const chosen = find()!;
-    if (choice.data.follow && chosen.follow === 'full' && !chosen.read) {
+    if (access && choice.data.follow && chosen.follow === 'full' && !chosen.read) {
       access.collector.request(chosen.sourceId);
     }
     return c.json<RepoSetting>(chosen);

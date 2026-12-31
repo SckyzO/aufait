@@ -28,6 +28,7 @@ const FIXED_KEYS: Record<FixedKey, true> = {
   nudge: true,
   new: true,
   snoozed: true,
+  hidden: true,
   ci_failed: true,
   bots: true,
   tickets: true,

@@ -20,6 +20,7 @@ type Row = [
 
 const NORMAL: Fields = {};
 const ARCHIVED: Fields = { archived: true };
+const WITH_ARCHIVED = { ...BY_DEFAULT, archived: true };
 const FORK: Fields = { fork: true };
 const NEW: Fields = { createdAt: ADDED + 1 };
 const OLD: Fields = { createdAt: ADDED - 1 };
@@ -32,19 +33,35 @@ const rows: Row[] = [
   ['forced to my items', 'all', NORMAL, 'mine', true, 'mine'],
   ['forced to my items, none', 'all', NORMAL, 'mine', false, 'mine'],
   ['all', 'all', NORMAL, 'auto', false, 'full'],
-  ['all, archived, involved', 'all', ARCHIVED, 'auto', true, 'elsewhere'],
+  // Read only on a forge: nothing there can be acted upon, whoever it involves.
+  ['all, archived, involved', 'all', ARCHIVED, 'auto', true, null],
+  ['no owner, archived, involved', null, ARCHIVED, 'auto', true, null],
+  ['involved, archived, involved', 'involved', { ...OLD, ...ARCHIVED }, 'auto', true, null],
+  ['by hand, archived, involved', 'manual', ARCHIVED, 'auto', true, null],
+  ['all, archived fork, involved', 'all', { ...ARCHIVED, ...FORK }, 'auto', true, null],
+  [
+    'no owner, archived, involved, wanted',
+    null,
+    ARCHIVED,
+    'auto',
+    true,
+    'elsewhere',
+    WITH_ARCHIVED,
+  ],
+  [
+    'involved, archived, involved, wanted',
+    'involved',
+    { ...OLD, ...ARCHIVED },
+    'auto',
+    true,
+    'mine',
+    WITH_ARCHIVED,
+  ],
+  ['no owner, archived, forced to my items', null, ARCHIVED, 'mine', true, 'mine'],
   ['all, archived, not involved', 'all', ARCHIVED, 'auto', false, null],
   ['all, fork, involved', 'all', FORK, 'auto', true, 'elsewhere'],
   ['all, fork, not involved', 'all', FORK, 'auto', false, null],
-  [
-    'all, archived, wanted',
-    'all',
-    ARCHIVED,
-    'auto',
-    false,
-    'full',
-    { ...BY_DEFAULT, archived: true },
-  ],
+  ['all, archived, wanted', 'all', ARCHIVED, 'auto', false, 'full', WITH_ARCHIVED],
   ['all, fork, wanted', 'all', FORK, 'auto', false, 'full', { ...BY_DEFAULT, forks: true }],
   [
     'all, archived fork, only forks wanted',
