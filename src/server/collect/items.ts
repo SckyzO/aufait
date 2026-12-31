@@ -8,6 +8,8 @@ import { involvesMe } from './snapshot.ts';
 
 /** Searches lag behind the forge, and its clock is not mine. */
 const OVERLAP = 15 * 60_000;
+/** What a forge gives in one answer: fewer would cost more calls, more would show later. */
+const AT_ONCE = 25;
 
 export async function readItems(cycle: Cycle): Promise<void> {
   const { deps, source, connection, startedAt } = cycle;
@@ -42,7 +44,8 @@ export async function readItems(cycle: Cycle): Promise<void> {
     );
   });
   const requested = new Set(wanted.map(({ ref }) => ref));
-  await saveItems(cycle, await connection.items([...requested]), mine);
+  // What is open first, as `mine` gives it.
+  await readAndSave(cycle, [...requested], mine);
   const mineNow = [...known.values()].filter(
     (item) =>
       !item.mine &&
@@ -62,7 +65,11 @@ export async function readItems(cycle: Cycle): Promise<void> {
   const left = stored().filter(
     (item) => item.mine && item.state === 'open' && !mine.has(item.ref) && readable.has(item.repoId)
   );
-  await saveItems(cycle, await connection.items(left.map(({ ref }) => ref)), mine);
+  await readAndSave(
+    cycle,
+    left.map(({ ref }) => ref),
+    mine
+  );
 }
 
 /** The owners of what has been read in full, and since when all of it is known. */
@@ -76,44 +83,45 @@ function ownersInFull(cycle: Cycle): { owner: Owner; readAt: number }[] {
   return [...owners.values()];
 }
 
-/** `read`: null for what is gone. What the token was refused is not in it, and stays as it is. */
-export async function saveItems(
+/**
+ * Stores each answer as it comes: a first collection is long, and its figures are worth showing
+ * before its end. What the token was refused is in none of them, and stays as it is.
+ */
+export async function readAndSave(
   cycle: Cycle,
-  read: Map<string, ForgeItem | null>,
+  refs: string[],
   mine: ReadonlySet<string>
 ): Promise<void> {
-  if (read.size === 0) return;
-  const { deps, source, full, hasLost } = cycle;
-  const { stores } = deps;
-  const confirmed = new Set<string>();
-  if (!hasLost && [...read.values()].includes(null)) {
-    const missing = new Set(
-      stores.forge
-        .items()
-        .filter((item) => read.get(item.ref) === null)
-        .map((item) => item.repoId)
+  const gone = new Set<string>();
+  for (let from = 0; from < refs.length; from += AT_ONCE) {
+    const read = await cycle.connection.items(refs.slice(from, from + AT_ONCE));
+    for (const [ref, item] of read) if (item === null) gone.add(ref);
+    saveItems(
+      cycle,
+      [...read.values()].filter((item) => item !== null),
+      mine
     );
-    for (const repo of readableRepos(cycle)) {
-      if (!missing.has(repo.id)) continue;
-      const access = await orUnreadable(cycle, repo, () => cycle.connection.confirmAccess(repo));
-      if (access !== null) confirmed.add(repo.id);
-    }
   }
+  // Last: a conversion gives the same number another reference, which another answer may hold.
+  // Erased before it is saved again, the item would lose its marks.
+  await forgetGone(cycle, gone);
+}
+
+function saveItems(cycle: Cycle, read: ForgeItem[], mine: ReadonlySet<string>): void {
+  if (read.length === 0) return;
+  const { deps, source, full } = cycle;
+  const { stores } = deps;
   stores.atomic(() => {
     if (!stores.sources.all().some(({ id }) => id === source.id)) return;
     const repos = new Map(stores.forge.repos().map((repo) => [repo.id, repo]));
     const known = new Map(stores.forge.items().map((item) => [item.id, item]));
-    const kept: ForgeItem[] = [];
-    for (const item of read.values()) {
-      if (item === null) continue;
+    const kept = read.filter((item) => {
       const repoId = repoIdOf(source.baseUrl, item.repo.forgeId);
       const repo = repos.get(repoId);
       // The other source reads it too.
-      if (repo && repo.sourceId !== source.id) continue;
-      if (mine.has(item.ref) || full.has(repoId) || known.has(itemId(repoId, item))) {
-        kept.push(item);
-      }
-    }
+      if (repo && repo.sourceId !== source.id) return false;
+      return mine.has(item.ref) || full.has(repoId) || known.has(itemId(repoId, item));
+    });
     // Leaves the listed ones as they are.
     stores.forge.saveOutside(
       source.id,
@@ -122,19 +130,28 @@ export async function saveItems(
     const items = toStored(cycle, kept, known, repos);
     stores.forge.saveItems(items.map((item) => ({ ...item, mine: mine.has(item.ref) })));
     wake(deps, items);
+  });
+}
 
-    // To a token that has lost an owner, what is private is gone too.
-    if (hasLost) return;
-    // Conversion replaces the node under the same repository and number.
-    const saved = new Set(items.map(({ id }) => id));
-    const gone = [...known.values()].filter(
-      (item) =>
-        read.get(item.ref) === null &&
-        !saved.has(item.id) &&
-        confirmed.has(item.repoId) &&
-        repos.get(item.repoId)?.sourceId === source.id
-    );
-    if (gone.length > 0) stores.forge.forgetItems(gone.map(({ id }) => id));
+/** What the forge no longer has, once it has said that the token still reads the repository. */
+async function forgetGone(cycle: Cycle, refs: ReadonlySet<string>): Promise<void> {
+  const { source, hasLost } = cycle;
+  const { stores } = cycle.deps;
+  // To a token that has lost an owner, what is private is gone too.
+  if (hasLost || refs.size === 0) return;
+  const gone = () => stores.forge.items().filter(({ ref }) => refs.has(ref));
+  const missing = new Set(gone().map(({ repoId }) => repoId));
+  const confirmed = new Set<string>();
+  for (const repo of readableRepos(cycle)) {
+    if (!missing.has(repo.id)) continue;
+    const access = await orUnreadable(cycle, repo, () => cycle.connection.confirmAccess(repo));
+    if (access !== null) confirmed.add(repo.id);
+  }
+  stores.atomic(() => {
+    const ids = gone()
+      .filter(({ repoId }) => confirmed.has(repoId) && stores.forge.belongsTo(repoId, source.id))
+      .map(({ id }) => id);
+    if (ids.length > 0) stores.forge.forgetItems(ids);
   });
 }
 

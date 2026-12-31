@@ -1115,6 +1115,168 @@ describe('one item', () => {
   });
 });
 
+describe('what is long to read', () => {
+  /** What each reading of items asks for, in order. */
+  function batches(before: (n: number) => ReturnType<World['fault']> | void = () => {}) {
+    const asked: string[][] = [];
+    given.fault = ({ operation }, { ids }) => {
+      if (operation !== 'Items') return null;
+      asked.push(ids as string[]);
+      return before(asked.length) ?? null;
+    };
+    return asked;
+  }
+  /** Mine and open, in a repository of which nothing else is read. The first one is the newest. */
+  const issues = (count: number) =>
+    Array.from({ length: count }, (_, n) =>
+      item(1, n + 1, 'issue', {
+        assignees: ['ann'],
+        createdAt: NOW - DAY - n * MINUTE,
+        events: [comment(NOW - HOUR, BOB)],
+      })
+    );
+  /** Closed by somebody else after a word of mine: it would be news, had I been there before. */
+  const over = (one: WorldItem): WorldItem => ({
+    ...one,
+    state: 'CLOSED',
+    closedAt: NOW - HOUR,
+    updatedAt: NOW - HOUR,
+    events: [comment(NOW - 2 * HOUR, ANN), closed(NOW - HOUR, BOB)],
+  });
+  const involved = () => addSource([owner('acme', { mode: 'involved' })]);
+
+  test('two thousand items show from the first answer on, what is open first', async () => {
+    given.repos = [repo(1), repo(2)];
+    given.items = Array.from({ length: 2000 }, (_, n) =>
+      item((n % 2) + 1, n + 1, 'issue', {
+        assignees: ['ann'],
+        createdAt: NOW - DAY - n * MINUTE,
+        ...(n % 4 === 0 && { state: 'CLOSED', closedAt: NOW - HOUR }),
+      })
+    );
+    involved();
+    const before: string[] = [];
+    let shown: string[] = [];
+    given.fault = ({ operation, path }) => {
+      clock += 3000; // or the searches of a minute would be spent
+      if (shown.length === 0) shown = snapshot().items.map(({ state }) => state);
+      if (shown.length === 0) before.push(operation ?? path);
+      return null;
+    };
+    await collect();
+    expect(before.filter((name) => name === 'Items')).toHaveLength(1);
+    expect(shown).toEqual(Array.from({ length: 25 }, () => 'open'));
+    expect(calls('Items')).toBe(80);
+    expect(storedItems()).toHaveLength(2000);
+  });
+
+  test('a first collection is no news at any moment of it', async () => {
+    given.repos = [repo(1), repo(2), repo(9, { owner: 'eve', private: false, permission: null })];
+    given.items = issues(90).map((one, n) => over({ ...one, repo: [1, 2, 9][n % 3]! }));
+    addSource([owner('acme')]);
+    stores.forge.choose(id(2), { follow: 'mine' });
+    const visit = clock;
+    const seen: number[] = [];
+    given.fault = () => {
+      expect(news(visit)).toEqual([]);
+      seen.push(stores.forge.items().length);
+      return null;
+    };
+    await collect();
+    expect(new Set(seen)).toEqual(new Set([0, 25, 50, 75, 90]));
+    expect(news(visit)).toEqual([]);
+  });
+
+  test.each(['stopped', 'down'] as const)(
+    'a first collection that is %s halfway goes on where it was',
+    async (how) => {
+      given.repos = [repo(1)];
+      given.items = issues(60).map((one, n) => (n < 30 ? one : over(one)));
+      involved();
+      const visit = clock;
+      const reason = new Error('stopping');
+      const controller = new AbortController();
+      const first = batches((n) => {
+        if (n < 2) return null;
+        if (how === 'down') return 'down';
+        controller.abort(reason);
+        return 'slow';
+      });
+      const cycle = collect('1', controller.signal);
+      if (how === 'stopped') await expect(cycle).rejects.toBe(reason);
+      else await cycle;
+      expect(storedItems()).toHaveLength(25);
+      expect(source()).toMatchObject({ readUntil: null, lastSuccessAt: null });
+      expect(news(visit)).toEqual([]);
+
+      const [changed] = first[0]!;
+      const next = batches();
+      given.items.find(({ number }) => `I_1_${number}` === changed)!.updatedAt = clock;
+      await collect();
+      const read = new Set(first[0]);
+      expect(next.flat().filter((ref) => read.has(ref))).toEqual([changed]);
+      expect(next.flat()).toHaveLength(36);
+      expect(storedItems()).toHaveLength(60);
+      expect(source()).toMatchObject({ readUntil: clock, lastSuccessAt: clock });
+      expect(news(visit)).toEqual([]);
+    }
+  );
+
+  test('a failure halfway erases nothing, not even what an answer said was gone', async () => {
+    given.repos = [repo(1)];
+    given.items = issues(60);
+    involved();
+    await collect();
+    const { readUntil } = source();
+    for (const { number } of given.items) happens(1, number, comment(clock, BOB));
+    // Gone since the search found them, one in each of two answers.
+    const gone = new Set<number>();
+    const remove = (ids: string[]) => {
+      gone.add(Number(ids[0]!.split('_')[2]));
+      given.items = given.items.filter(({ number }) => !gone.has(number));
+    };
+    const asked = batches((n) => {
+      if (n === 3) return 'down';
+      remove(asked[n - 1]!);
+      return null;
+    });
+    await collect();
+    expect(gone.size).toBe(2);
+    expect(storedItems()).toHaveLength(60);
+    expect(source()).toMatchObject({ problem: 'forge_error', readUntil });
+
+    given.fault = () => null;
+    await collect();
+    expect(storedItems()).toHaveLength(58);
+    expect(calls('Access')).toBe(1);
+  });
+
+  test('a conversion found under both references keeps its snooze, however far apart', async () => {
+    given.repos = [repo(1)];
+    given.items = issues(60);
+    involved();
+    await collect();
+    snooze(id(1, 1));
+    for (const { number } of given.items) happens(1, number, comment(clock - 20 * MINUTE, BOB));
+    let last = 0;
+    given.fault = ({ operation, path }, { ids }) => {
+      const q = new URL(path, forge.url).searchParams.get('q');
+      if (q === 'is:open is:pull-request involves:@me') inWorld(1, 1).type = 'pr';
+      if (operation === 'Items') {
+        last++;
+        const refs = ids as string[];
+        if (refs.includes('I_1_1')) expect(last).toBe(1);
+        if (refs.includes('PR_1_1')) expect(last).toBe(3);
+      }
+      return null;
+    };
+    await collect();
+    expect(last).toBe(3);
+    expect(itemOf(1, 1).type).toBe('pr');
+    expect(snoozed()).toEqual([id(1, 1)]);
+  });
+});
+
 test('a hidden repository is not read, and keeps its items and their snoozes', async () => {
   given.repos = [repo(1), repo(2)];
   given.items = [
@@ -1485,6 +1647,54 @@ describe('the default branch of a private repository', () => {
     given.repos[0]!.branch!.head = 'next';
     await collect();
     expect(ci(1)).toEqual({ state: 'failure', at: clock });
+  });
+
+  /** Four calls to know the branch of each: its runs, its workflows, the quiet one, its statuses. */
+  const costly = (count: number) =>
+    Array.from({ length: count }, (_, i) => {
+      const busy = Array.from({ length: 101 }, (_, k) =>
+        run(`old-${k}`, 'success', { at: NOW - (k + 1) * HOUR })
+      );
+      return repo(i + 1, {
+        runs: [...busy, run('older', 'success', { workflow: 2, at: NOW - 100 * DAY })],
+      });
+    });
+  const known = () => stores.forge.repos().filter(({ defaultCi }) => defaultCi !== null).length;
+  const branchCalls = () =>
+    forge.requests.filter((r) => /actions|commits/.test(r.path) && r.status !== 304).length;
+
+  test('those never read are read at once, and what changes next waits for its turn', async () => {
+    given.repos = costly(32);
+    addSource();
+    await collect();
+    expect(known()).toBe(32);
+    expect(branchCalls()).toBe(128);
+    await collect();
+    expect(branchCalls()).toBe(0);
+    for (const one of given.repos) one.runs.push(run('new', 'success', { at: clock }));
+    await collect();
+    // A sixth of half the hour, and the end of the repository that reaches it.
+    expect(branchCalls()).toBeGreaterThanOrEqual(80);
+    expect(branchCalls()).toBeLessThan(88);
+  });
+
+  test('too many of them stop at half the hour, and the source is well', async () => {
+    given.repos = costly(400);
+    addSource();
+    const rest = () => budgets.of(hostOf(forge.url), 'ann').used().rest.used;
+    await collect();
+    expect(source().problem).toBeNull();
+    expect(rest()).toBeGreaterThanOrEqual(500);
+    expect(rest()).toBeLessThan(504);
+    const first = known();
+    expect(first).toBeGreaterThan(120);
+    for (let n = 0; n < 5; n++) {
+      await collect();
+      expect(source().problem).toBeNull();
+      expect(branchCalls()).toBeLessThan(88);
+      expect(rest()).toBeLessThan(910);
+    }
+    expect(known()).toBeGreaterThan(first);
   });
 
   test('sixty that all change at each cycle leave room for the rest of the hour', async () => {
@@ -1863,6 +2073,7 @@ test('a hundred repositories are read within the hour, and an ordinary cycle cos
   for (const one of given.items.slice(0, 25)) happens(one.repo, one.number, comment(clock, BOB));
   await collect();
   const next = spent();
+  expect(calls('Items')).toBe(1);
   expect(next.graphql).toBeLessThan(10);
   expect(next.rest).toBeLessThan(30);
   expect(next.search).toBe(10);
