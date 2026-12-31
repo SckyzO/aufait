@@ -1235,8 +1235,9 @@ describe('what is long to read', () => {
       gone.add(Number(ids[0]!.split('_')[2]));
       given.items = given.items.filter(({ number }) => !gone.has(number));
     };
+    // It lasts: a page that fails once is read again in halves.
     const asked = batches((n) => {
-      if (n === 3) return 'down';
+      if (n >= 3) return 'down';
       remove(asked[n - 1]!);
       return null;
     });
@@ -1249,6 +1250,22 @@ describe('what is long to read', () => {
     await collect();
     expect(storedItems()).toHaveLength(58);
     expect(calls('Access')).toBe(1);
+  });
+
+  test('a page too heavy in the middle of a batch loses no item, and reads none twice', async () => {
+    given.repos = [repo(1)];
+    given.items = issues(60);
+    involved();
+    // Only the answer that holds these two together is too heavy.
+    const asked = batches((n) =>
+      asked[n - 1]!.includes('I_1_30') && asked[n - 1]!.includes('I_1_43') ? 'down' : null
+    );
+    await collect();
+    expect(asked.map((refs) => refs.length)).toEqual([25, 25, 12, 12, 1, 10]);
+    // But for the answer that failed, each one once, in the same order.
+    expect(asked.toSpliced(1, 1).flat()).toEqual(issues(60).map(({ number }) => `I_1_${number}`));
+    expect(storedItems()).toHaveLength(60);
+    expect(source()).toMatchObject({ problem: null, readUntil: clock });
   });
 
   test('a conversion found under both references keeps its snooze, however far apart', async () => {

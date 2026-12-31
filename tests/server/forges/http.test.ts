@@ -3,7 +3,7 @@ import { createServer, type AddressInfo } from 'node:net';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { ForgeError } from '../../../src/server/forges/connector.ts';
-import { createHttp, type Budget } from '../../../src/server/forges/http.ts';
+import { createHttp, TooHeavy, type Budget } from '../../../src/server/forges/http.ts';
 
 const NOW = Date.UTC(2026, 0, 15, 12);
 const RESET = NOW / 1000 + 1800;
@@ -192,6 +192,53 @@ describe('refusals', () => {
   });
 });
 
+describe('a query that asks too much', () => {
+  const QUERY = 'query Items($ids: [ID!]!) { x }';
+  const gaveUp = 'Something went wrong while executing your query. private words';
+  const limit = { type: 'RESOURCE_LIMITS_EXCEEDED', message: 'private words' };
+
+  test.each<[string, Response, string]>([
+    ['502', json({}, 502), 'Items: the forge answered 502'],
+    ['504', new Response('<p>private words</p>', { status: 504 }), 'Items: the forge answered 504'],
+    [
+      'resources spent, next to a part of the answer',
+      json({ data: { nodes: [null] }, errors: [limit] }),
+      'Items: the forge gave up on the query',
+    ],
+    [
+      'a timeout told with a 200',
+      json({ errors: [{ message: gaveUp }] }),
+      'Items: the forge gave up on the query',
+    ],
+  ])('is told apart from a failure: %s', async (_, answer, message) => {
+    const { http } = setup(answer);
+    const error = await failure(http.query(GRAPHQL, QUERY, {}, HEADERS));
+    expect(error).toBeInstanceOf(TooHeavy);
+    expect(error).toMatchObject({ problem: 'forge_error', resumeAt: null, message });
+  });
+
+  test.each<[string, Response]>([
+    ['500', json({}, 500)],
+    ['503', json({}, 503)],
+    ['a page instead of JSON', new Response('<p>private words</p>')],
+  ])('which %s is not', async (_, answer) => {
+    const { http } = setup(answer);
+    const error = await failure(http.query(GRAPHQL, QUERY, {}, HEADERS));
+    expect(error).not.toBeInstanceOf(TooHeavy);
+  });
+
+  test('nor an error that names its kind', async () => {
+    const internal = { errors: [{ type: 'INTERNAL', message: gaveUp }] };
+    const { http } = setup(json(internal));
+    expect((await http.query(GRAPHQL, QUERY, {}, HEADERS)).body).toEqual(internal);
+  });
+
+  test('nor a reading in REST', async () => {
+    const { http } = setup(json({}, 502));
+    expect(await failure(http.get(REPOS, HEADERS))).not.toBeInstanceOf(TooHeavy);
+  });
+});
+
 describe('network', () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
@@ -269,6 +316,23 @@ describe('the size of an answer', () => {
     expect(error.message).toBe('runs: the answer is larger than 32 MB');
     expect(state.cancelled).toBe(true);
     expect(state.given).toBeLessThan(40);
+  });
+
+  test('the limit can be lowered, and is too heavy for a query only', async () => {
+    const { budget, controller } = setup();
+    const http = createHttp({
+      fetch: async () => new Response(' '.repeat(MB)),
+      budget,
+      signal: controller.signal,
+      now: () => NOW,
+      maxMegabytes: 0.5,
+    });
+    const query = await failure(http.query(GRAPHQL, 'query A { x }', {}, HEADERS));
+    expect(query).toBeInstanceOf(TooHeavy);
+    expect(query.message).toBe('A: the answer is larger than 0.5 MB');
+    const read = await failure(http.get(REPOS, HEADERS));
+    expect(read).not.toBeInstanceOf(TooHeavy);
+    expect(read.message).toBe('runs: the answer is larger than 0.5 MB');
   });
 
   test('it is what comes out of a compressed answer that counts', async () => {
