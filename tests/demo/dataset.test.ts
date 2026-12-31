@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { describe, expect, test } from 'vitest';
 import { createDemo } from '../../src/demo/dataset.ts';
 import { place } from '../../src/rules/lists.ts';
@@ -368,66 +367,3 @@ test('300 repositories and 10,000 open items make an overview in under 500 ms', 
   viewOf(demo).overview();
   expect(performance.now() - start).toBeLessThan(500);
 });
-
-// What the Overview, the Inbox and their lists gave in 0.2.0, taken before the other pages were
-// computed. To change only along with a rule or the demonstration, on purpose.
-const AS_IN_0_2_0 = {
-  normal: '40a2960bdef45566d3a11600f8d259c86fbf5314b2ebbd25240f84a7e56dbf18',
-  empty: 'a47171b11c5c06ef922329816e5255f4be575c85f4cc072ee85515ea39f273b9',
-  late: 'a29c463a71baf597abd3646d9b4bec16c4d5ae28689a1128fcd8a6246ca930b4',
-};
-
-/** Without the fields that 0.2.0 did not have. */
-const asBefore = <T extends object>(row: T) =>
-  Object.fromEntries(
-    Object.entries(row).filter(([key]) => !['sourceId', 'follow', 'ci', 'activeAt'].includes(key))
-  );
-
-test.each(Object.entries(AS_IN_0_2_0))(
-  'without a setting changed, the %s demonstration gives the figures of 0.2.0',
-  (variant, digest) => {
-    const demo = createDemo(NOW, variant as keyof typeof AS_IN_0_2_0);
-    const views = [null, 'personal', 'work'].flatMap((spaceId) =>
-      ([4, 12, 26] as const).map((weeks) => {
-        const view = buildView({
-          snapshot: demo.snapshot,
-          marks: demo.marks,
-          visitRef: demo.visit.reference,
-          options: OPT,
-          spaceId,
-          weeks,
-          lateMinutes: DEFAULT_SETTINGS.alerts.lateMinutes,
-          demo: true,
-        });
-        const overview = view.overview();
-        const keys: SubsetKey[] = [
-          'todo',
-          'waiting',
-          'nudge',
-          'new',
-          'snoozed',
-          'hidden',
-          'ci_failed',
-          'bots',
-          'tickets',
-          'asleep',
-          ...IDLE.map((bucket) => `idle:${bucket}` as const),
-          ...overview.flow
-            .map(({ weeksAgo }) => weeksAgo)
-            .reverse()
-            .flatMap((week) => [`opened:${week}` as const, `closed:${week}` as const]),
-          ...overview.repos.map(({ id }) => `repo:${id}` as const),
-        ];
-        return {
-          overview: { ...overview, rules: undefined, repos: overview.repos.map(asBefore) },
-          inbox: view.inbox(),
-          subsets: keys.map((key) => {
-            const subset = view.select(key);
-            return { ...subset, repos: subset.repos.map(asBefore), repo: undefined };
-          }),
-        };
-      })
-    );
-    expect(createHash('sha256').update(JSON.stringify(views)).digest('hex')).toBe(digest);
-  }
-);

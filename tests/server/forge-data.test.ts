@@ -340,6 +340,38 @@ describe('items', () => {
 });
 
 describe('choices', () => {
+  const readAt = () => stores.forge.repos()[0]!.readAt;
+
+  test('what is shown again is read in full again, and keeps what it had', () => {
+    stores.forge.replaceItems('h/1', [item(1)], NOW);
+    stores.forge.choose('h/1', { follow: 'hidden' });
+    expect(readAt()).toBe(NOW);
+    stores.forge.choose('h/1', { follow: 'auto' });
+    expect(readAt()).toBeNull();
+    expect(itemIds()).toEqual(['h/1#1']);
+  });
+
+  test('a choice that shows nothing again forgets no reading', () => {
+    stores.forge.replaceItems('h/1', [], NOW);
+    stores.forge.choose('h/1', { pinned: true });
+    stores.forge.choose('h/1', { space: 'none' });
+    stores.forge.choose('h/1', { follow: 'mine' });
+    stores.forge.choose('h/1', { follow: 'hidden' });
+    stores.forge.choose('h/1', { pinned: false });
+    stores.forge.replaceChoices(stores.forge.choices());
+    expect(readAt()).toBe(NOW);
+  });
+
+  test.each([
+    ['says nothing of it', []],
+    ['follows it', [{ id: 'h/1', follow: 'full' as const, pinned: false, space: 'auto' }]],
+  ])('imported choices show a hidden one again when the file %s', (_, choices) => {
+    stores.forge.replaceItems('h/1', [], NOW);
+    stores.forge.choose('h/1', { follow: 'hidden' });
+    stores.forge.replaceChoices(choices);
+    expect(readAt()).toBeNull();
+  });
+
   test('my choice for a repository outlives the repository', () => {
     stores.forge.choose('h/1', { follow: 'hidden' });
     stores.forge.saveRepos('1', []);

@@ -134,6 +134,7 @@ export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { co
     'SELECT repo_id AS id, follow, pinned, space FROM repo_choices ORDER BY repo_id'
   );
   const removeChoices = db.prepare('DELETE FROM repo_choices');
+  const selectHidden = db.prepare("SELECT repo_id AS id FROM repo_choices WHERE follow = 'hidden'");
   // Their items go with them, and the marks of those.
   const removeReposOf = db.prepare('DELETE FROM repos WHERE source_id = ?');
 
@@ -172,6 +173,20 @@ export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { co
     const { id, repoId, ref, state, updatedAt, closedAt, ...rest } = item;
     const data = JSON.stringify({ ...rest, mine: undefined }); // it has its own column
     upsertItem.run(id, repoId, ref, state, updatedAt, closedAt, Number(mine), data);
+  }
+
+  /**
+   * Nothing is asked about what is hidden: shown again, it is read in full without waiting for its
+   * turn of the day, as one that never was.
+   */
+  function choosing(change: () => void): void {
+    write(() => {
+      const hidden = selectHidden.all() as { id: string }[];
+      change();
+      for (const { id } of hidden) {
+        if (selectChoice.get(id)?.follow !== 'hidden') forgetRead.run(id);
+      }
+    });
   }
 
   function repoIdsIn(sourceId: string): (repo: ForgeRepo) => string {
@@ -220,8 +235,9 @@ export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { co
       write(() => endFirstReading.run(sourceId, JSON.stringify(repoIds))),
     /** To be read in full again, as if it never had been. */
     forgetReading: (repoId: string): void => write(() => forgetRead.run(repoId)),
-    choose: (repoId: string, choice: Partial<RepoChoice>): void =>
-      write(() => {
+    /** `reread: false` for a demonstration, which has no forge to read it from again. */
+    choose: (repoId: string, choice: Partial<RepoChoice>, { reread = true } = {}): void =>
+      (reread ? choosing : write)(() => {
         const row = selectChoice.get(repoId);
         const before = { follow: 'auto', pinned: false, space: 'auto', ...row };
         const { follow, pinned, space } = { ...before, ...choice };
@@ -234,7 +250,7 @@ export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { co
         pinned: row.pinned === 1,
       })),
     replaceChoices: (choices: StoredChoice[]): void =>
-      write(() => {
+      choosing(() => {
         removeChoices.run();
         for (const { id, follow, pinned, space } of choices) {
           upsertChoice.run(id, follow, Number(pinned), space);

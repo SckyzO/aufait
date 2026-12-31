@@ -1486,6 +1486,35 @@ test('a hidden repository is not read, and keeps its items and their snoozes', a
   expect(snoozed()).toEqual([id(1, 1)]);
 });
 
+test('a repository shown again is read in full at the next cycle', async () => {
+  given.repos = [repo(1), repo(2)];
+  given.items = [item(1, 1, 'issue', { createdAt: NOW - DAY })];
+  addSource();
+  await collect();
+  stores.forge.choose(id(1), { follow: 'hidden' });
+  given.items.push(item(1, 2, 'issue', { createdAt: clock }));
+  happens(1, 1, comment(clock, BOB));
+  await collect();
+  const visit = clock;
+  clock += HOUR;
+  stores.forge.choose(id(1), { follow: 'auto' });
+  // Until then, what it had is shown as it was, and not as a first collection.
+  expect(snapshot().items.map((one) => one.id)).toEqual([id(1, 1)]);
+  expect(snapshot().sources[0]?.progress).toBeNull();
+
+  const read = readings();
+  await collect();
+  expect(read).toEqual(['widget-1']);
+  expect(storedItems()).toEqual([id(1, 1), id(1, 2)]);
+  // What was said on an item I had is news, as always. The history of the other is not.
+  expect(news(visit)).toEqual([id(1, 1)]);
+
+  happens(1, 2, comment(clock, BOB));
+  await collect();
+  expect(read).toEqual(['widget-1']);
+  expect(news(visit).sort()).toEqual([id(1, 1), id(1, 2)]);
+});
+
 describe('the state of a pull request', () => {
   beforeEach(async () => {
     given.repos = [repo(1)];
