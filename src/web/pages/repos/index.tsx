@@ -1,12 +1,16 @@
 import { Tabs } from '@sckyzo/cosmos-react';
-import { useLocation, useSearch } from 'wouter';
+import { Route, Switch, useLocation, useSearch } from 'wouter';
 import type { Settings } from '../../../shared/settings.ts';
 import { pageHref, type Weeks } from '../../filter.ts';
 import { useI18n } from '../../i18n/index.ts';
 import { StatePage } from './state.tsx';
+import { StockPage } from './stock.tsx';
 
 // A tab for each page that exists.
-const SECTIONS = [{ path: '/repos', label: 'park.tab.state' }] as const;
+const SECTIONS = [
+  { path: '/repos', label: 'park.tab.state' },
+  { path: '/repos/stock', label: 'backlog.title' },
+] as const;
 
 type RepositoriesPageProps = { defaultWeeks: Weeks; look: Settings['overview']['boxes'] };
 
@@ -30,5 +34,14 @@ export function RepositoriesPage(props: RepositoriesPageProps) {
       </Tabs.List>
     </Tabs>
   );
-  return <StatePage {...props} tabs={tabs} />;
+  return (
+    <Switch>
+      <Route path="/repos/stock">
+        <StockPage {...props} tabs={tabs} />
+      </Route>
+      <Route>
+        <StatePage {...props} tabs={tabs} />
+      </Route>
+    </Switch>
+  );
 }

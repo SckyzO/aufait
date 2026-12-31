@@ -25,7 +25,12 @@ const WEEK = 7 * 86_400_000;
 export const weekStart = (weeksAgo: number, now: number, { day }: I18n): string =>
   day(now - (weeksAgo + 1) * WEEK);
 
-export function FlowChart({ overview, onOpen }: { overview: Overview; onOpen: OpenSubset }) {
+type FlowChartProps = {
+  overview: Pick<Overview, 'flow' | 'now' | 'sources'>;
+  onOpen: OpenSubset;
+};
+
+export function FlowChart({ overview, onOpen }: FlowChartProps) {
   const i18n = useI18n();
   const { t, number } = i18n;
   const [mode, setMode] = useState<ViewMode>('chart');

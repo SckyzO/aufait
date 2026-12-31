@@ -77,7 +77,9 @@ type StockInput = {
   onMap: Entry[];
   stock: Item[]; // what counts in the backlog, closed tickets included
   flow: StockPage['flow'];
-  rowsOf: (key: 'asleep' | `repo:${string}` | `cell:${IdleBucket}:${string}`) => ItemRow[];
+  rowsOf: (
+    key: 'asleep' | 'snoozed' | `repo:${string}` | `cell:${IdleBucket}:${string}`
+  ) => ItemRow[];
   now: number;
 };
 
@@ -103,11 +105,15 @@ export function stockPage({ onMap, stock, flow, rowsOf, now }: StockInput): Stoc
       ) as Record<IdleBucket, number>,
     }));
   const asleep = rowsOf('asleep');
+  // Snoozing takes a ticket out of the lists, never out of the figures. Left out before the cut, or
+  // the list would empty while some are left.
+  const snoozed = new Set(rowsOf('snoozed').map(({ id }) => id));
+  const awake = asleep.filter(({ id }) => !snoozed.has(id));
   return {
     open: flow.map(({ weeksAgo: week }) => ({ weeksAgo: week, count: openAt(week) })),
     flow,
     grid,
-    asleep: { count: asleep.length, first: asleep.slice(0, ASLEEP_ON_STOCK) },
+    asleep: { count: asleep.length, first: awake.slice(0, ASLEEP_ON_STOCK) },
   };
 }
 

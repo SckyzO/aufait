@@ -112,6 +112,46 @@ const SCREENS: Record<string, Screen> = {
       await expect(drawer(page).getByText(say('Rien ici', 'Nothing here'))).toBeVisible();
     },
   },
+  'the stock': { at: 'http://demo:8080/repos/stock' },
+  'the stock with a threshold of its own': {
+    at: 'http://demo:8080/repos/stock',
+    // Answered here: `demo` keeps its settings for the other tests.
+    act: async (page) => {
+      await page.route(/api\/pages\/stock/, async (route) => {
+        const response = await route.fetch();
+        const stock = await response.json();
+        stock.context.rules.asleepDays = 90;
+        await route.fulfill({ response, json: stock });
+      });
+      await page.reload();
+      await expect(page.locator('main table').last()).toBeVisible();
+    },
+  },
+  'the stock as tables': {
+    at: 'http://demo:8080/repos/stock',
+    act: async (page, say) => {
+      for (const table of await page.getByRole('radio', { name: say('Tableau', 'Table') }).all()) {
+        await table.click();
+      }
+      await expect(page.locator('main table')).toHaveCount(3);
+    },
+  },
+  'the drawer of a cell': {
+    at: 'http://demo:8080/repos/stock',
+    act: async (page) => {
+      await page.locator('main table button').first().click();
+      await expect(drawer(page).getByRole('listitem').first()).toBeVisible();
+    },
+  },
+  'a selection of sleeping tickets': {
+    at: 'http://demo:8080/repos/stock',
+    act: async (page, say) => {
+      await page.locator('main li:has([data-row-main]) label').first().click();
+      await expect(page.getByText(say('1 sélectionné', '1 selected'))).toBeVisible();
+    },
+  },
+  'the menu of a sleeping ticket': { at: 'http://demo:8080/repos/stock', act: openSnooze },
+  'an empty stock': { at: 'http://empty:8080/repos/stock' },
   'what needs me': { at: 'http://demo:8080/inbox?list=todo' },
   'what I wait for': { at: 'http://demo:8080/inbox?list=waiting' },
   'the news': { at: 'http://demo:8080/inbox?list=new' },

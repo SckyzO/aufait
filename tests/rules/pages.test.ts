@@ -122,6 +122,22 @@ describe('the grid of the stock', () => {
     expect(asleep.count).toBe(60);
     expect(titlesOf(asleep.first)).toEqual(Array.from({ length: 50 }, (_, i) => `0/${59 - i}`));
   });
+
+  test('a snoozed ticket leaves the list of the asleep ones, and stays in their number', () => {
+    const items = Array.from({ length: 60 }, (_, i) => quiet((200 + i) * D));
+    // The two oldest: until a date, and until the next activity, which leaves no date on the row.
+    const marks = [59, 58].map((i): Mark => ({
+      itemId: `forge.example/0#${i}`,
+      snooze: { at: NOW, until: i === 59 ? NOW + D : null },
+      seenAt: null,
+      hiddenAt: null,
+    }));
+    const view = viewOf(world([{}, items]), { marks });
+    const { asleep } = view.stock();
+    expect(asleep.count).toBe(60);
+    expect(titlesOf(asleep.first)).toEqual(Array.from({ length: 50 }, (_, i) => `0/${57 - i}`));
+    expect(view.select('asleep').items).toHaveLength(60);
+  });
 });
 
 describe('the robot updates', () => {
