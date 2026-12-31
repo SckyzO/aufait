@@ -22,6 +22,16 @@ test('gives the lines of one source, the most recent first, 200 at most', async 
   expect(api.stores.cycles.of(other.id)).toEqual([line(999)]);
 });
 
+test('failure to trim rolls back the insertion too', async () => {
+  const { add, stores, db } = await startApi();
+  const { id } = await add();
+  for (let n = 0; n < 200; n++) stores.cycles.add(id, line(n));
+  const before = stores.cycles.of(id);
+  db.exec("CREATE TRIGGER fail BEFORE DELETE ON cycles BEGIN SELECT RAISE(ABORT, 'full'); END");
+  expect(() => stores.cycles.add(id, line(200))).toThrow('full');
+  expect(stores.cycles.of(id)).toEqual(before);
+});
+
 test.each(['?source=9', '?source=', ''])(
   'a source that is not there is not found: "%s"',
   async (query) => {

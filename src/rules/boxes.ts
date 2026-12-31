@@ -92,7 +92,9 @@ function history(stock: Item[], days: number, now: number): number[] {
   // What each day adds to the one before it, counting days back from now.
   const steps = new Array<number>(days + 1).fill(0);
   for (const { createdAt, closedAt, state } of stock) {
-    const from = state === 'open' || closedAt === null ? 0 : daysAgo(closedAt, now) + 1;
+    // As in the weekly stock, only a dated closure can put a ticket back in the past.
+    if (state !== 'open' && closedAt === null) continue;
+    const from = state === 'open' ? 0 : daysAgo(closedAt!, now) + 1;
     const to = Math.min(daysAgo(createdAt, now), days - 1);
     if (from > to) continue;
     steps[from]! += 1;

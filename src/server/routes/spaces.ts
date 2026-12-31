@@ -1,6 +1,7 @@
 import { type Context, Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { z } from 'zod';
+import { buildView } from '../../rules/view.ts';
 import type { Repo, Snapshot } from '../../shared/model.ts';
 import {
   spaceBody,
@@ -22,6 +23,7 @@ async function readBody<T>(c: Context, schema: z.ZodType<T>): Promise<T> {
 export function spacesRoutes(deps: {
   stores: Stores;
   snapshot: () => Snapshot;
+  now: () => number;
   /** Null for a demonstration, which has nothing to write. */
   sources: SourceAccess | null;
 }): Hono {
@@ -48,15 +50,26 @@ export function spacesRoutes(deps: {
 
   function list(): SpaceSetting[] {
     const snapshot = deps.snapshot();
-    const followed = snapshot.repos.filter(({ follow }) => follow !== 'elsewhere');
+    const { rules, general, alerts } = stores.settings.get();
+    // A repository followed for my items leaves the map with its last visible open ticket.
+    const { repos } = buildView({
+      snapshot,
+      marks: stores.marks.all(),
+      visitRef: stores.visit.get().reference,
+      options: { ...rules, now: deps.now() },
+      spaceId: null,
+      weeks: general.weeks,
+      lateMinutes: alerts.lateMinutes,
+      demo: deps.sources === null,
+    }).repos();
     const owners =
       deps.sources === null
-        ? demoOwners(followed)
+        ? demoOwners(snapshot.repos.filter(({ follow }) => follow !== 'elsewhere'))
         : new Map(stores.spaces.all().map((space) => [space.id, space.owners]));
     return snapshot.spaces.map(({ id, name }) => ({
       id,
       name,
-      repos: followed.filter(({ spaceId }) => spaceId === id).length,
+      repos: repos.filter(({ spaceId }) => spaceId === id).length,
       owners: owners.get(id) ?? [],
     }));
   }

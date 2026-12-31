@@ -99,7 +99,8 @@ describe('the answers of a search', () => {
       client,
       sent,
       stop,
-      type: (text: string) => observer.setOptions(searchOptions(wantedText(text), FILTER)),
+      type: (text: string, filter = FILTER) =>
+        observer.setOptions(searchOptions(wantedText(text), filter)),
       async answer(text: string, results: SearchResults) {
         waiting.get(text)!(results);
         await vi.waitFor(() =>
@@ -123,6 +124,18 @@ describe('the answers of a search', () => {
     const { sent, type, stop } = field();
     type('a&b #1');
     expect(sent).toEqual(['/api/search?space=home&weeks=4&q=a%26b+%231']);
+    stop();
+  });
+
+  test('changing space drops matches from the other space immediately', async () => {
+    const { type, answer, shown, stop } = field();
+    type('ab');
+    await answer('ab', found('at home'));
+    expect(shown()).toEqual(found('at home'));
+    type('ab', { ...FILTER, space: 'office' });
+    expect(shown()).toBeUndefined();
+    await answer('ab', found('at work'));
+    expect(shown()).toEqual(found('at work'));
     stop();
   });
 
@@ -161,11 +174,15 @@ describe('the answers of a search', () => {
 
   // Hidden from the results, a ticket has to leave them: what reads the figures again reads them.
   test('are read again with the figures', async () => {
-    const { client, sent, type, answer, stop } = field();
+    const { client, sent, type, answer, shown, stop } = field();
     type('ab');
     await answer('ab', found('hidden soon'));
-    void client.invalidateQueries({ queryKey: ['figures'] });
+    expect(shown()).toEqual(found('hidden soon'));
+    const refreshed = client.invalidateQueries({ queryKey: ['figures'] });
     expect(sent).toHaveLength(2);
+    await answer('ab', { repos: [], items: [] });
+    await refreshed;
+    expect(shown()).toEqual({ repos: [], items: [] });
     stop();
   });
 });

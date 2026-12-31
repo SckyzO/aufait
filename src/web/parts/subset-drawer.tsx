@@ -84,7 +84,8 @@ export function SubsetDrawer({
   if (subset !== null && subset !== last) setLast(subset);
   const query = useSubset(subset, filter, context);
   const id = last === null ? undefined : repoIdOf(last);
-  const repo = repos.find((row) => row.id === id) ?? query.data?.repo ?? undefined;
+  // Once the rows arrive even a null repository is an answer: it may have left the space.
+  const repo = query.data ? (query.data.repo ?? undefined) : repos.find((row) => row.id === id);
   // Nothing read is not zero.
   const isUnknown =
     repo?.readable === false && query.data?.items.length === 0 && query.data.bots.length === 0;
@@ -109,8 +110,9 @@ export function SubsetDrawer({
   );
 }
 
-function countOf({ items, repos, bots }: Subset, { t }: I18n): string {
-  if (repos.length > 0) return t('repos', { count: repos.length });
+function countOf({ key, items, repos, bots }: Subset, { t }: I18n): string {
+  if (key === 'ci_failed') return t('repos', { count: repos.length });
+  if (key === 'bots' || key.startsWith('bots_')) return t('repo.bots', { count: items.length });
   // "0 tickets" above a list of updates would read as a mistake.
   if (items.length === 0 && bots.length > 0) return t('repo.bots', { count: bots.length });
   return t('subset.count', { count: items.length });

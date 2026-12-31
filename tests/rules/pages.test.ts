@@ -67,6 +67,16 @@ describe('the stock of the past weeks', () => {
     expect(open).toEqual([3, 2, 1, 0].map((weeksAgo) => ({ weeksAgo, count: 0 })));
   });
 
+  test('a closure without a date never adds an open ticket to the overview', () => {
+    const view = viewOf(world([{}, [at(5), at(4, 0), closed(NOW, { closedAt: null })]]));
+    const { charts, boxes } = view.overview();
+    expect(boxes.tickets.count).toBe(1);
+    expect(charts.tickets.open.at(-1)).toBe(boxes.tickets.count);
+    for (const { weeksAgo, count } of view.stock().open) {
+      expect(charts.tickets.open.at(-1 - 7 * weeksAgo)).toBe(count);
+    }
+  });
+
   test('a hidden ticket, a robot and a repository elsewhere never counted', () => {
     const snapshot = world(
       [{}, [at(5, 2), bot(at(5))]],
@@ -315,8 +325,13 @@ describe('the search', () => {
 
   test('a number finds the tickets that have it, and no other', () => {
     const items = [titled('first', { number: 12 }), titled('about 12', { number: 3 })];
-    for (const text of ['12', '#12', ' #12 ']) expect(titles(text, items)).toEqual(['first']);
+    for (const text of ['12', '#12', ' #012 ']) expect(titles(text, items)).toEqual(['first']);
     expect(titles('#3', items)).toEqual(['about 12']);
+  });
+
+  test('a version range or inline code is not a ticket number', () => {
+    const items = [titled('other', { number: 12 }), titled('Use `12` or ^12')];
+    for (const text of ['^12', '`12`']) expect(titles(text, items)).toEqual(['Use `12` or ^12']);
   });
 
   test('a name and a number find one ticket', () => {
@@ -339,6 +354,23 @@ describe('the search', () => {
       [],
     ]);
     expect(found('lab', ...many).repos).toHaveLength(8);
+  });
+
+  test('hiding my only ticket elsewhere leaves nothing of it to find', () => {
+    const snapshot = world([{ follow: 'elsewhere', name: 'Lab.js' }, [involved({ number: 12 })]]);
+    const view = viewOf(snapshot, { marks: [hide('forge.example/0#0')] });
+    for (const text of ['  ACME/lab.js ', 'lab.js#12', 'acme/LAB.js#012']) {
+      expect(view.search(text)).toEqual({ repos: [], items: [] });
+    }
+    expect(viewOf(snapshot).search('acme/LAB.js#012').items).toHaveLength(1);
+  });
+
+  test('spaces inside a title and a pasted address are literal text', () => {
+    const address = 'https://example.org/a+b?q=x&lang=fr#notes';
+    const title = `À lire : ${address}`;
+    for (const text of ['  a lire  ', address]) {
+      expect(titles(text, [titled(title)])).toEqual([title]);
+    }
   });
 
   test('tickets come open first, then the latest ones, 20 at most', () => {

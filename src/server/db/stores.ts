@@ -12,12 +12,19 @@ type DeepPartial<T> = T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } 
 export type Stores = ReturnType<typeof createStores>;
 
 export function createStores(db: Db) {
+  const forgeChanges = { count: 0 };
   // A visit and its marks share one transaction. Let errors reach the outer caller.
   function atomic<T>(run: () => T): T {
-    return db.isTransaction ? run() : transaction(db, run);
+    if (db.isTransaction) return run();
+    try {
+      return transaction(db, run);
+    } catch (error) {
+      // Waking a snooze can cache a snapshot of a write that just rolled back.
+      forgeChanges.count++;
+      throw error;
+    }
   }
   const sessions = sessionsStore(db);
-  const forgeChanges = { count: 0 };
   return {
     atomic,
     settings: settingsStore(db),
