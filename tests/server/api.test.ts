@@ -11,6 +11,10 @@ import {
   type Inbox,
   type InboxResponse,
   type Overview,
+  type BotsResponse,
+  type ReposResponse,
+  type SearchResults,
+  type StockResponse,
   type Subset,
 } from '../../src/shared/api.ts';
 import type { Settings } from '../../src/shared/settings.ts';
@@ -153,6 +157,7 @@ describe('views', () => {
       items: [],
       repos: [],
       bots: [],
+      repo: null,
     });
   });
 
@@ -200,7 +205,8 @@ describe('subsets', () => {
     'opened:99999',
   ])('%s without anything in it is an empty list', async (key) => {
     const res = await start().get(`/api/subset/${encodeURIComponent(key)}`);
-    expect(res).toEqual({ status: 200, body: { key, items: [], repos: [], bots: [] } });
+    const body = { key, items: [], repos: [], bots: [], repo: null };
+    expect(res).toEqual({ status: 200, body });
   });
 
   test.each([
@@ -223,6 +229,133 @@ describe('subsets', () => {
       expect(body.items.map(({ id }) => id)).toEqual([B]);
     }
   );
+});
+
+describe('the other pages', () => {
+  const PAGES = ['/api/pages/repos', '/api/pages/stock', '/api/pages/bots'];
+
+  test('nothing is read without a session', async () => {
+    const { stores, get } = start({ data: twoSpaces(), signedIn: false });
+    for (const path of [...PAGES, '/api/search?q=gadget']) {
+      expect(await get(path)).toEqual({ status: 401, body: { error: 'unauthorized' } });
+    }
+    expect(stores.visit.get().lastRequestAt).toBeNull();
+  });
+
+  test('each page gives its figures, and what the inbox says of them', async () => {
+    const { get, inbox } = start({ data: twoSpaces() });
+    const { context } = await inbox();
+
+    const repos = await get<ReposResponse>('/api/pages/repos');
+    expect(repos.status).toBe(200);
+    expect(repos.body.context).toEqual(context);
+    expect(repos.body.repos.map(({ name }) => name)).toContain('gadget');
+    expect(repos.body.urgent).toHaveLength(2);
+    expect(repos.body.elsewhere).toEqual([]);
+
+    const stock = await get<StockResponse>('/api/pages/stock');
+    expect(stock.body.context).toEqual(context);
+    expect(stock.body.open).toHaveLength(12);
+    expect(stock.body.open.at(-1)).toEqual({ weeksAgo: 0, count: 2 });
+    expect(stock.body.grid).toHaveLength(2);
+
+    const bots = await get<BotsResponse>('/api/pages/bots');
+    expect(bots.body).toEqual({ repos: [], context });
+  });
+
+  test('a page keeps to its space and its period', async () => {
+    const { get } = start({ data: twoSpaces() });
+    const repos = await get<ReposResponse>('/api/pages/repos?space=office');
+    expect(repos.body.repos.map(({ name }) => name)).toEqual(['gadget']);
+    const stock = await get<StockResponse>('/api/pages/stock?space=office&weeks=4');
+    expect(stock.body.open).toHaveLength(4);
+    const found = await get<SearchResults>('/api/search?q=gadget&space=home');
+    expect(found.body).toEqual({ repos: [], items: [] });
+  });
+
+  test('a page counts with the thresholds of the settings', async () => {
+    const at = NOW - 30 * D;
+    const [item, repo] = mk({ createdAt: at, updatedAt: at });
+    const { stores, get } = start({ data: { ...EMPTY, repos: [repo], items: [item] } });
+    const stock = async () => (await get<StockResponse>('/api/pages/stock')).body;
+    const before = await stock();
+    expect([before.context.rules.asleepDays, before.asleep.count]).toEqual([180, 0]);
+    stores.settings.patch({ rules: { asleepDays: 14, nudgeDays: 7 } });
+    const after = await stock();
+    expect(after.context.rules).toMatchObject({ asleepDays: 14, nudgeDays: 7 });
+    expect(after.asleep.count).toBe(1);
+  });
+
+  test.each([...PAGES, '/api/search?q=gadget'])(
+    '%s is a visit, unless the page asks by itself or is refused',
+    async (path) => {
+      const { stores, get } = start({ data: twoSpaces() });
+      const and = (query: string) => `${path}${path.includes('?') ? '&' : '?'}${query}`;
+      for (const query of ['space=nowhere', 'weeks=5']) {
+        expect(await get(and(query))).toEqual({ status: 400, body: { error: 'invalid_input' } });
+      }
+      await get(path, { 'X-Background': '1' });
+      expect(stores.visit.get().lastRequestAt).toBeNull();
+      await get(path);
+      expect(stores.visit.get().lastRequestAt).toBe(NOW);
+    }
+  );
+
+  test.each(['', '/', '/overview', '/inbox', '/repos/', '/repos/x', '/Repos', '/toString'])(
+    'there is no /api/pages%s',
+    async (rest) => {
+      const res = await start().get(`/api/pages${rest}`);
+      expect(res).toEqual({ status: 404, body: { error: 'not_found' } });
+    }
+  );
+
+  test('the search finds tickets and repositories', async () => {
+    const { get } = start({ data: twoSpaces() });
+    const found = await get<SearchResults>('/api/search?q=gadget');
+    expect(found.status).toBe(200);
+    expect(found.body.repos.map(({ name }) => name)).toEqual(['gadget']);
+    const numbered = await get<SearchResults>(`/api/search?q=${encodeURIComponent('#7')}`);
+    expect(numbered.body.items.map(({ id }) => id)).toEqual([B]);
+  });
+
+  test('a short text, or one of 200 characters, is not refused', async () => {
+    const { get } = start({ data: twoSpaces() });
+    for (const q of ['', 'g', 'x'.repeat(200)]) {
+      const res = await get(`/api/search?q=${q}`);
+      expect(res).toEqual({ status: 200, body: { repos: [], items: [] } });
+    }
+  });
+
+  test.each([
+    ['without a text', ''],
+    ['with two texts', '?q=gadget&q=widget'],
+    ['with the same text twice', '?q=gadget&q=gadget'],
+    ['with more than 200 characters', `?q=${'x'.repeat(201)}`],
+  ])('the search is refused %s, and is not a visit', async (_, query) => {
+    const { stores, get } = start({ data: twoSpaces() });
+    const res = await get(`/api/search${query}`);
+    expect(res).toEqual({ status: 400, body: { error: 'invalid_input' } });
+    expect(stores.visit.get().lastRequestAt).toBeNull();
+  });
+
+  test('the text searched for is in no log, whatever fails', async () => {
+    const data = twoSpaces();
+    Object.defineProperty(data.items[0]!, 'title', {
+      get() {
+        throw new Error('the title cannot be read');
+      },
+    });
+    const { stores, written, get } = start({ data });
+    stores.visit.set = () => {
+      throw new Error('disk full');
+    };
+    const res = await get('/api/search?q=hushhush');
+    expect(res).toEqual({ status: 500, body: { error: 'internal' } });
+    const log = written.join('\n');
+    expect(log).toContain('visit_not_saved');
+    expect(log).toContain('request_failed');
+    expect(log).not.toContain('hushhush');
+  });
 });
 
 test('a cell lists what one repository holds of one age', async () => {

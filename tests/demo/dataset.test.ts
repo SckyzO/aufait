@@ -423,7 +423,7 @@ test.each(Object.entries(AS_IN_0_2_0))(
           inbox: view.inbox(),
           subsets: keys.map((key) => {
             const subset = view.select(key);
-            return { ...subset, repos: subset.repos.map(asBefore) };
+            return { ...subset, repos: subset.repos.map(asBefore), repo: undefined };
           }),
         };
       })

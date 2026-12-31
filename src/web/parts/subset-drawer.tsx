@@ -1,73 +1,109 @@
 import { AlertBanner, Drawer, EmptyState, ErrorState, LoadingState } from '@sckyzo/cosmos-react';
 import { ExternalLink, FolderGit2, Inbox } from 'lucide-react';
 import { useId, useState } from 'react';
-import type { Overview, Subset, SubsetKey } from '../../shared/api.ts';
+import type { IdleBucket, RepoRow, Subset, SubsetKey, ViewContext } from '../../shared/api.ts';
 import { useSubset } from '../api.ts';
 import { errorText } from '../error-text.ts';
 import type { Filter } from '../filter.ts';
-import { type I18n, useI18n } from '../i18n/index.ts';
+import { type I18n, type Key, useI18n } from '../i18n/index.ts';
 import { repoDetail } from './figures.ts';
 import { weekStart } from './flow-chart.tsx';
 import { ItemList } from './item-list.tsx';
 import { RepoList, StateBadge } from './repo-list.tsx';
 
+type Context = Pick<ViewContext, 'now' | 'visitRef' | 'rules'>;
+
 type SubsetDrawerProps = {
   /** Null when closed. */
   subset: SubsetKey | null;
-  overview: Overview;
+  context: Context;
+  /** Those the page already knows, for a title as the panel opens. */
+  repos: RepoRow[];
   stale: boolean;
   filter: Filter;
   onClose: () => void;
 };
 
-const repoOf = (subset: SubsetKey, { repos }: Overview) =>
-  repos.find(({ id }) => `repo:${id}` === subset);
+/** The repository of a list about one, or of one of its ages. */
+const repoIdOf = (subset: SubsetKey): string | undefined =>
+  /^(?:repo|cell:[^:]+):(.+)$/.exec(subset)?.[1];
 
-function titleOf(subset: SubsetKey, overview: Overview, i18n: I18n): string {
+// A record, so that a key added to the API without a title does not compile.
+const TITLES: Record<Exclude<SubsetKey, `${string}:${string}`>, Key> = {
+  todo: 'subset.todo',
+  waiting: 'inbox.waiting',
+  nudge: 'subset.nudge',
+  new: 'subset.new',
+  snoozed: 'inbox.snoozed',
+  hidden: 'inbox.hidden',
+  ci_failed: 'subset.ci_failed',
+  bots: 'subset.bots',
+  tickets: 'subset.tickets',
+  asleep: 'subset.asleep',
+  bots_ready: 'subset.bots_ready',
+  bots_failed: 'subset.bots_failed',
+  bots_waiting: 'subset.bots_waiting',
+};
+
+/** `repo` is unknown until the list comes, when the page did not have it. */
+export function titleOf(
+  subset: SubsetKey,
+  repo: RepoRow | undefined,
+  now: number,
+  i18n: I18n
+): string {
   const { t } = i18n;
-  if (subset.startsWith('repo:')) return repoOf(subset, overview)?.name ?? '';
-  if (subset.startsWith('idle:')) {
-    return t('subset.idle', {
-      age: t(`idle.${subset.slice(5) as Overview['idle'][number]['bucket']}`),
-    });
+  const [kind, value] = subset.split(':');
+  const name = repo?.name ?? t('subset.repo');
+  switch (kind) {
+    case 'repo':
+      return name;
+    case 'cell':
+      return t('subset.cell', { repo: name, age: t(`idle.${value as IdleBucket}`) });
+    case 'idle':
+      return t('subset.idle', { age: t(`idle.${value as IdleBucket}`) });
+    case 'opened':
+    case 'closed':
+      return t(`subset.${kind}`, { day: weekStart(Number(value), now, i18n) });
+    default:
+      return t(TITLES[subset as keyof typeof TITLES]);
   }
-  for (const flow of ['opened', 'closed'] as const) {
-    if (subset.startsWith(`${flow}:`)) {
-      const weeksAgo = Number(subset.slice(flow.length + 1));
-      return t(`subset.${flow}`, { day: weekStart(weeksAgo, overview.now, i18n) });
-    }
-  }
-  return t(`subset.${subset as keyof Overview['boxes'] | 'asleep'}`);
 }
 
-export function SubsetDrawer({ subset, overview, stale, filter, onClose }: SubsetDrawerProps) {
+export function SubsetDrawer({
+  subset,
+  context,
+  repos,
+  stale,
+  filter,
+  onClose,
+}: SubsetDrawerProps) {
   const i18n = useI18n();
   // The panel slides out with what it showed.
   const [last, setLast] = useState(subset);
   if (subset !== null && subset !== last) setLast(subset);
-  const query = useSubset(subset, filter, overview);
+  const query = useSubset(subset, filter, context);
+  const id = last === null ? undefined : repoIdOf(last);
+  const repo = repos.find((row) => row.id === id) ?? query.data?.repo ?? undefined;
   // Nothing read is not zero.
   const isUnknown =
-    last !== null &&
-    repoOf(last, overview)?.readable === false &&
-    query.data?.items.length === 0 &&
-    query.data.bots.length === 0;
+    repo?.readable === false && query.data?.items.length === 0 && query.data.bots.length === 0;
 
   return (
     <Drawer open={subset !== null} onClose={onClose} width="w-[40rem]" initialFocus="title">
       <Drawer.Header
-        title={last ? titleOf(last, overview, i18n) : ''}
-        icon={last?.startsWith('repo:') ? FolderGit2 : Inbox}
+        title={last ? titleOf(last, repo, context.now, i18n) : ''}
+        icon={id === undefined ? Inbox : FolderGit2}
         description={query.data && !isUnknown ? countOf(query.data, i18n) : undefined}
         onClose={onClose}
       />
       <Drawer.Body className="px-0">
         {stale && (
           <AlertBanner intent="warning">
-            {i18n.t('problem.refresh', { date: i18n.date(overview.now) })}
+            {i18n.t('problem.refresh', { date: i18n.date(context.now) })}
           </AlertBanner>
         )}
-        {last && <Content subset={last} query={query} overview={overview} />}
+        {last && <Content subset={last} repo={repo} query={query} context={context} />}
       </Drawer.Body>
     </Drawer>
   );
@@ -82,16 +118,16 @@ function countOf({ items, repos, bots }: Subset, { t }: I18n): string {
 
 type ContentProps = {
   subset: SubsetKey;
+  repo: RepoRow | undefined;
   query: ReturnType<typeof useSubset>;
-  overview: Overview;
+  context: Context;
 };
 
-function Content({ subset, query, overview }: ContentProps) {
+function Content({ subset, repo, query, context }: ContentProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { data, error, refetch } = query;
-  const repo = repoOf(subset, overview);
-  const firstVisit = subset === 'new' && overview.visitRef === null;
+  const firstVisit = subset === 'new' && context.visitRef === null;
   const botsTitle = useId();
 
   return (
@@ -115,13 +151,13 @@ function Content({ subset, query, overview }: ContentProps) {
       {data ? (
         data.items.length > 0 || data.bots.length > 0 ? (
           <>
-            {data.items.length > 0 && <ItemList items={data.items} now={overview.now} />}
+            {data.items.length > 0 && <ItemList items={data.items} now={context.now} />}
             {data.bots.length > 0 && (
               <section aria-labelledby={botsTitle} className="mt-4">
                 <h3 id={botsTitle} className="px-6 pb-1 text-sm font-semibold">
                   {t('subset.bots')}
                 </h3>
-                <ItemList items={data.bots} now={overview.now} />
+                <ItemList items={data.bots} now={context.now} />
               </section>
             )}
           </>

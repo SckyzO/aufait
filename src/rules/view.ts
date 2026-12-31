@@ -277,6 +277,13 @@ export function buildView(input: ViewInput): View {
     return { ...itemRow(item, repo, placement, mark, options), since: item.updatedAt };
   }
 
+  /** The line of the repository that a list is about, if it is about one that I may open. */
+  function repoOfKey(key: SubsetKey): RepoRow | null {
+    const id = /^(?:repo|cell:[^:]+):(.+)$/.exec(key)?.[1];
+    const entry = id === undefined ? undefined : repos.get(id);
+    return entry ? rowOf(entry) : null;
+  }
+
   return {
     overview() {
       const todo = rowsOf('todo');
@@ -338,6 +345,7 @@ export function buildView(input: ViewInput): View {
       items: listed(key),
       repos: key === 'ci_failed' ? redRepos : [],
       bots: key.startsWith('repo:') ? (repos.get(key.slice('repo:'.length))?.updateRows ?? []) : [],
+      repo: repoOfKey(key),
     }),
     repos() {
       const elsewhere = [...repos.values()].filter(
