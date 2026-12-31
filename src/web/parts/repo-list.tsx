@@ -25,8 +25,15 @@ export function StateBadge({ repo, size }: { repo: RepoRow; size?: 'sm' }) {
   );
 }
 
+type RepoListProps = {
+  repos: RepoRow[];
+  /** A reason names it. */
+  watchDays: number;
+  onOpen?: OpenSubset;
+};
+
 /** Each row opens the tickets of its repository, or the forge when there is no `onOpen`. */
-export function RepoList({ repos, onOpen }: { repos: RepoRow[]; onOpen?: OpenSubset }) {
+export function RepoList({ repos, watchDays, onOpen }: RepoListProps) {
   const i18n = useI18n();
   const { t } = i18n;
   return (
@@ -47,7 +54,7 @@ export function RepoList({ repos, onOpen }: { repos: RepoRow[]; onOpen?: OpenSub
               </>
             )
           }
-          details={[repoDetail(repo, i18n)]}
+          details={[repoDetail(repo, i18n, watchDays)]}
           badge={<StateBadge repo={repo} size="sm" />}
           {...(onOpen ? { onClick: () => onOpen(`repo:${repo.id}`) } : { href: repo.url })}
         />

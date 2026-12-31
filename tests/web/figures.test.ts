@@ -80,30 +80,37 @@ describe('nextRepos', () => {
 describe('repoText', () => {
   const i18n = createI18n('en');
 
+  test('names the threshold that was chosen, in both languages', () => {
+    const quiet = repo('a', 'watch', ['idle']);
+    expect(repoText(quiet, i18n, 30)).toBe('2 tickets idle for 30 days');
+    expect(repoText(quiet, createI18n('fr'), 30)).toBe('2 tickets sans activité depuis 30 jours');
+    expect(repoDetail(quiet, i18n, 30)).toBe('2 tickets idle for 30 days');
+  });
+
   test('gives every reason', () => {
-    expect(repoText(repo('a', 'watch', ['pr_blocked', 'idle']), i18n)).toBe(
-      '2 PRs blocked by CI, 2 tickets idle for 3 months'
+    expect(repoText(repo('a', 'watch', ['pr_blocked', 'idle']), i18n, 90)).toBe(
+      '2 PRs blocked by CI, 2 tickets idle for 90 days'
     );
   });
 
   test('a failure that can no longer be read is the last known one', () => {
-    const text = repoText(repo('a', 'ci_failed', ['ci_failed'], { ciUnknown: true }), i18n);
+    const text = repoText(repo('a', 'ci_failed', ['ci_failed'], { ciUnknown: true }), i18n, 90);
     expect(text).toBe('CI failing (last known result)');
   });
 
   test('an unknown CI is said, whatever the rest', () => {
-    expect(repoText(repo('a', 'calm', [], { ciUnknown: true }), i18n)).toBe(
+    expect(repoText(repo('a', 'calm', [], { ciUnknown: true }), i18n, 90)).toBe(
       'Nothing open, CI unknown'
     );
-    expect(repoText(repo('a', 'watch', ['idle'], { ciUnknown: true }), i18n)).toBe(
-      '2 tickets idle for 3 months, CI unknown'
+    expect(repoText(repo('a', 'watch', ['idle'], { ciUnknown: true }), i18n, 90)).toBe(
+      '2 tickets idle for 90 days, CI unknown'
     );
   });
 
   test('without a reason, what is open', () => {
-    expect(repoText(repo('a', 'open', [], { open: 1 }), i18n)).toBe('1 open ticket');
-    expect(repoText(repo('a', 'open', [], { bots: 3 }), i18n)).toBe('3 bot PRs');
-    expect(repoText(repo('a', 'calm'), i18n)).toBe('Nothing open');
+    expect(repoText(repo('a', 'open', [], { open: 1 }), i18n, 90)).toBe('1 open ticket');
+    expect(repoText(repo('a', 'open', [], { bots: 3 }), i18n, 90)).toBe('3 bot PRs');
+    expect(repoText(repo('a', 'calm'), i18n, 90)).toBe('Nothing open');
   });
 });
 
@@ -112,15 +119,15 @@ describe('repoDetail', () => {
 
   test('does not repeat the label of the state', () => {
     const red = repo('a', 'ci_failed', ['ci_failed'], { open: 4 });
-    expect(repoDetail(red, i18n)).toBe('4 open tickets');
-    expect(repoDetail(repo('a', 'calm'), i18n)).toBe('0 open tickets');
+    expect(repoDetail(red, i18n, 90)).toBe('4 open tickets');
+    expect(repoDetail(repo('a', 'calm'), i18n, 90)).toBe('0 open tickets');
   });
 
   test('keeps what the label does not say', () => {
-    expect(repoDetail(repo('a', 'ci_failed', ['ci_failed', 'idle']), i18n)).toBe(
-      'CI failing, 2 tickets idle for 3 months'
+    expect(repoDetail(repo('a', 'ci_failed', ['ci_failed', 'idle']), i18n, 90)).toBe(
+      'CI failing, 2 tickets idle for 90 days'
     );
-    expect(repoDetail(repo('a', 'calm', [], { ciUnknown: true }), i18n)).toBe(
+    expect(repoDetail(repo('a', 'calm', [], { ciUnknown: true }), i18n, 90)).toBe(
       'Nothing open, CI unknown'
     );
   });

@@ -182,6 +182,38 @@ const SCREENS: Record<string, Screen> = {
       await expect(page.getByRole('button', { name: say('Annuler', 'Undo') })).toBeVisible();
     },
   },
+  'the page of the repositories': { at: 'http://demo:8080/repos' },
+  'the repositories a box looks at': {
+    at: 'http://demo:8080/repos',
+    act: async (page) => {
+      await page.locator('main button:has([data-list="look"])').click();
+      await expect(drawer(page).getByRole('listitem').first()).toBeVisible();
+    },
+  },
+  'no repository matches': { at: 'http://demo:8080/repos?q=nothing+like+it' },
+  'the repositories of a day with nothing to do': { at: 'http://empty:8080/repos' },
+  'the panel of a repository, with what I decide': {
+    at: 'http://demo:8080/repos',
+    // As outside a demonstration, which offers to hide and nothing else.
+    act: async (page) => {
+      await page.route(/api\/pages\/repos/, async (route) => {
+        const response = await route.fetch();
+        const figures = await response.json();
+        await route.fulfill({
+          response,
+          json: { ...figures, context: { ...figures.context, demo: false } },
+        });
+      });
+      await page.route(/api\/repos$/, async (route) => {
+        const response = await route.fetch();
+        const repos = await response.json();
+        await route.fulfill({ response, json: repos });
+      });
+      await page.reload();
+      await page.getByRole('button', { name: /^quillfern, / }).click();
+      await expect(drawer(page).getByRole('combobox')).toBeVisible();
+    },
+  },
   'the alerts': { at: 'http://demo:8080/settings/alerts' },
   'the settings': {
     at: 'http://real:8080/settings',

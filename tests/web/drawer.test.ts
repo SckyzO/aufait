@@ -5,6 +5,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { IDLE, type RepoRow, type Subset, type SubsetKey } from '../../src/shared/api.ts';
 import { createI18n, I18nContext, LANGUAGES, type Lang } from '../../src/web/i18n/index.ts';
 import { SubsetDrawer, titleOf } from '../../src/web/parts/subset-drawer.tsx';
+import { MarksProvider } from '../../src/web/parts/undo-toast.tsx';
 import { bot, NOW, OPT, viewOf, world } from '../rules/build.ts';
 
 // Render the contents in place: the real drawer uses a portal into the browser document.
@@ -44,13 +45,17 @@ function render(subset: SubsetKey, result?: Subset | Error, repos: RepoRow[] = [
   const panel = h(SubsetDrawer, {
     subset,
     repos,
-    context: { now: NOW, visitRef: null, rules: OPT },
+    context: { demo: true, now: NOW, visitRef: null, spaces: [], rules: OPT },
     filter: { weeks: 4, space: null },
     stale: false,
     onClose: () => {},
   });
   return renderToStaticMarkup(
-    h(QueryClientProvider, { client }, h(I18nContext.Provider, { value: fr }, panel))
+    h(
+      QueryClientProvider,
+      { client },
+      h(I18nContext.Provider, { value: fr }, h(MarksProvider, null, panel))
+    )
   );
 }
 

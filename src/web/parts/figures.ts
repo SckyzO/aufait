@@ -21,10 +21,12 @@ export const stateOf = ({ state, ciUnknown }: RepoRow): RepoState | 'unknown' =>
   ciUnknown && state === 'calm' ? 'unknown' : state;
 
 /** Why the repository is in its state. A CI that could not be read is never left unsaid. */
-export function repoText(repo: RepoRow, { t }: I18n): string {
+export function repoText(repo: RepoRow, { t }: I18n, watchDays: number): string {
   const lastKnown = repo.ciUnknown && repo.reasons.some(({ code }) => code === 'ci_failed');
   const texts = repo.reasons.map(({ code, count }) =>
-    code === 'ci_failed' && lastKnown ? t('repo.ci_last_known') : t(`repoReason.${code}`, { count })
+    code === 'ci_failed' && lastKnown
+      ? t('repo.ci_last_known')
+      : t(`repoReason.${code}`, { count, days: watchDays })
   );
   if (texts.length === 0) {
     if (repo.open > 0) texts.push(t('repo.open', { count: repo.open }));
@@ -37,8 +39,8 @@ export function repoText(repo: RepoRow, { t }: I18n): string {
 }
 
 /** What to add beside the label of the state: how much is open, rather than the same words again. */
-export function repoDetail(repo: RepoRow, i18n: I18n): string {
-  const text = repoText(repo, i18n);
+export function repoDetail(repo: RepoRow, i18n: I18n, watchDays: number): string {
+  const text = repoText(repo, i18n, watchDays);
   const isLabel = text === i18n.t(`state.${repo.state}`);
   return isLabel ? i18n.t('repo.open', { count: repo.open }) : text;
 }

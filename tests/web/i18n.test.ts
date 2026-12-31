@@ -29,7 +29,7 @@ describe.each(LANGS)('%s', (lang) => {
     'the repository reason %s has a label, with its count',
     (code) => {
       for (const count of [1, 3]) {
-        const text = t(`repoReason.${code}`, { count });
+        const text = t(`repoReason.${code}`, { count, days: 90 });
         expect(text.trim()).not.toBe('');
         expect(text).not.toContain('{');
         if (code !== 'ci_failed') expect(text).toContain(String(count));

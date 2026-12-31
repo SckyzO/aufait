@@ -1,8 +1,16 @@
-import { AlertBanner, Drawer, EmptyState, ErrorState, LoadingState } from '@sckyzo/cosmos-react';
-import { ExternalLink, FolderGit2, Inbox } from 'lucide-react';
-import { useId, useState } from 'react';
+import {
+  AlertBanner,
+  Button,
+  Drawer,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  Select,
+} from '@sckyzo/cosmos-react';
+import { ExternalLink, EyeOff, FolderGit2, Inbox, Pin } from 'lucide-react';
+import { useEffect, useEffectEvent, useId, useState } from 'react';
 import type { IdleBucket, RepoRow, Subset, SubsetKey, ViewContext } from '../../shared/api.ts';
-import { useSubset } from '../api.ts';
+import { useChangeRepo, useRepos, useSubset } from '../api.ts';
 import { errorText } from '../error-text.ts';
 import type { Filter } from '../filter.ts';
 import { type I18n, type Key, useI18n } from '../i18n/index.ts';
@@ -10,8 +18,9 @@ import { repoDetail } from './figures.ts';
 import { weekStart } from './flow-chart.tsx';
 import { ItemList } from './item-list.tsx';
 import { RepoList, StateBadge } from './repo-list.tsx';
+import { useHideRepo } from './undo-toast.tsx';
 
-type Context = Pick<ViewContext, 'now' | 'visitRef' | 'rules'>;
+type Context = Pick<ViewContext, 'now' | 'visitRef' | 'rules' | 'demo' | 'spaces'>;
 
 type SubsetDrawerProps = {
   /** Null when closed. */
@@ -86,6 +95,14 @@ export function SubsetDrawer({
   const id = last === null ? undefined : repoIdOf(last);
   // Once the rows arrive even a null repository is an answer: it may have left the space.
   const repo = query.data ? (query.data.repo ?? undefined) : repos.find((row) => row.id === id);
+  const hideRepo = useHideRepo();
+
+  // An old bookmark, or a repository hidden meanwhile: there is nothing to show.
+  const isGone = subset?.startsWith('repo:') === true && query.data?.repo === null;
+  const leave = useEffectEvent(onClose);
+  useEffect(() => {
+    if (isGone) leave();
+  }, [isGone]);
   // Nothing read is not zero.
   const isUnknown =
     repo?.readable === false && query.data?.items.length === 0 && query.data.bots.length === 0;
@@ -104,6 +121,17 @@ export function SubsetDrawer({
             {i18n.t('problem.refresh', { date: i18n.date(context.now) })}
           </AlertBanner>
         )}
+        {repo && last?.startsWith('repo:') && (
+          <RepoActions
+            key={repo.id}
+            repo={repo}
+            context={context}
+            onHide={() => {
+              onClose();
+              hideRepo({ repoId: repo.id, repo: repo.name });
+            }}
+          />
+        )}
         {last && <Content subset={last} repo={repo} query={query} context={context} />}
       </Drawer.Body>
     </Drawer>
@@ -116,6 +144,74 @@ function countOf({ key, items, repos, bots }: Subset, { t }: I18n): string {
   // "0 tickets" above a list of updates would read as a mistake.
   if (items.length === 0 && bots.length > 0) return t('repo.bots', { count: bots.length });
   return t('subset.count', { count: items.length });
+}
+
+type RepoActionsProps = { repo: RepoRow; context: Context; onHide: () => void };
+
+/** What I decide about this repository. A demonstration only takes hiding. */
+function RepoActions({ repo, context, onHide }: RepoActionsProps) {
+  const { t } = useI18n();
+  return (
+    <div className="flex flex-wrap items-center gap-3 px-6 pb-4">
+      {!context.demo && <RepoChoices id={repo.id} spaces={context.spaces} />}
+      <Button variant="secondary" size="sm" icon={EyeOff} onClick={onHide}>
+        {t('park.hide')}
+      </Button>
+    </div>
+  );
+}
+
+function RepoChoices({ id, spaces }: { id: string; spaces: Context['spaces'] }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const repos = useRepos();
+  const [failure, setFailure] = useState<Error | null>(null);
+  const { mutate } = useChangeRepo(setFailure);
+  const choice = repos.data?.find((one) => one.id === id)?.choice;
+  const failed = failure ?? repos.error;
+  const change = (value: Parameters<typeof mutate>[0]['change']) => {
+    setFailure(null);
+    mutate({ id, change: value });
+  };
+
+  return (
+    <>
+      {choice && (
+        <>
+          <Button
+            variant={choice.pinned ? 'primary' : 'secondary'}
+            size="sm"
+            icon={Pin}
+            aria-pressed={choice.pinned}
+            onClick={() => change({ pinned: !choice.pinned })}
+          >
+            {t('park.pin')}
+          </Button>
+          {spaces.length > 0 && (
+            <label className="flex max-w-full items-center gap-2 text-sm">
+              {t('overview.space')}
+              <Select
+                size="sm"
+                fullWidth={false}
+                value={choice.space}
+                options={[
+                  { value: 'auto', label: t('park.space.auto') },
+                  { value: 'none', label: t('park.space.none') },
+                  ...spaces.map((space) => ({ value: space.id, label: space.name })),
+                ]}
+                onChange={({ target }) => change({ space: target.value })}
+              />
+            </label>
+          )}
+        </>
+      )}
+      {failed && (
+        <AlertBanner intent="danger" title={t('problem.change')} className="w-full">
+          {errorText(failed, i18n)}
+        </AlertBanner>
+      )}
+    </>
+  );
 }
 
 type ContentProps = {
@@ -137,7 +233,7 @@ function Content({ subset, repo, query, context }: ContentProps) {
       {repo && (
         <div className="flex flex-wrap items-center gap-3 px-6 pb-4 text-sm">
           <StateBadge repo={repo} />
-          <span>{repoDetail(repo, i18n)}</span>
+          <span>{repoDetail(repo, i18n, context.rules.watchDays)}</span>
           <a
             href={repo.url}
             target="_blank"
@@ -164,7 +260,7 @@ function Content({ subset, repo, query, context }: ContentProps) {
             )}
           </>
         ) : data.repos.length > 0 ? (
-          <RepoList repos={data.repos} />
+          <RepoList repos={data.repos} watchDays={context.rules.watchDays} />
         ) : (
           <EmptyState
             compact
