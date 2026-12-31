@@ -6,7 +6,7 @@
 # Then: docker compose up -d, and docker compose logs for the setup code.
 services:
   aufait:
-    image: ghcr.io/sckyzo/aufait:0.2.0
+    image: ghcr.io/sckyzo/aufait:0.3.0
     container_name: aufait
     restart: unless-stopped
     read_only: true
