@@ -193,7 +193,10 @@ describe('every counter equals the rows it opens', () => {
     expect(open.map((w) => w.weeksAgo)).toEqual(o.flow.map((w) => w.weeksAgo));
     expect(flow).toEqual(o.flow);
     expect(asleep.count).toBe(o.asleep);
-    expect(asleep.first).toEqual(v.select('asleep').items.slice(0, 50));
+    // The list leaves out what is snoozed, which the number and what it opens keep.
+    const snoozed = new Set(v.inbox().snoozed.map(({ id }) => id));
+    const awake = v.select('asleep').items.filter(({ id }) => !snoozed.has(id));
+    expect(asleep.first).toEqual(awake.slice(0, 50));
     for (const { weeksAgo, count } of open) {
       expect(o.charts.tickets.open.at(-1 - 7 * weeksAgo)).toBe(count);
     }

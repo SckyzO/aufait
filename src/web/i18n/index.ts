@@ -9,11 +9,13 @@ import { inbox as enInbox } from './en/inbox.ts';
 import { overview as enOverview } from './en/overview.ts';
 import { repos as enRepos } from './en/repos.ts';
 import { settings as enSettings } from './en/settings.ts';
+import { stock as enStock } from './en/stock.ts';
 import { common as frCommon } from './fr/common.ts';
 import { inbox as frInbox } from './fr/inbox.ts';
 import { overview as frOverview } from './fr/overview.ts';
 import { repos as frRepos } from './fr/repos.ts';
 import { settings as frSettings } from './fr/settings.ts';
+import { stock as frStock } from './fr/stock.ts';
 
 /** Every part, unless a key is already in one before it: its text would be lost without a word. */
 type Apart<Parts, Seen extends PropertyKey = never> = Parts extends [infer First, ...infer Rest]
@@ -24,8 +26,8 @@ type Joined<Parts> = Parts extends [infer First, ...infer Rest] ? First & Joined
 export const join = <Parts extends object[]>(...parts: Parts & Apart<Parts>): Joined<Parts> =>
   Object.assign({}, ...parts) as Joined<Parts>;
 
-const fr = join(frCommon, frOverview, frInbox, frSettings, frRepos);
-const en = join(enCommon, enOverview, enInbox, enSettings, enRepos);
+const fr = join(frCommon, frOverview, frInbox, frSettings, frStock, frRepos);
+const en = join(enCommon, enOverview, enInbox, enSettings, enStock, enRepos);
 
 /** French says which texts exist: each file of another language has to satisfy its twin. */
 type Dictionary = typeof fr;
