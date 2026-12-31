@@ -14,6 +14,7 @@ export function cyclesStore(db: Db, atomic: <T>(run: () => T) => T) {
     `DELETE FROM cycles WHERE source_id = ?1 AND id NOT IN
        (SELECT id FROM cycles WHERE source_id = ?1 ORDER BY id DESC LIMIT ?2)`
   );
+  const remove = db.prepare('DELETE FROM cycles WHERE source_id = ?');
   const select = db.prepare(
     `SELECT started_at AS startedAt, ended_at AS endedAt, problem, repos, items, graphql, rest,
        searches FROM cycles WHERE source_id = ? ORDER BY id DESC`
@@ -25,6 +26,9 @@ export function cyclesStore(db: Db, atomic: <T>(run: () => T) => T) {
         insert.run(sourceId, startedAt, endedAt, problem, repos, items, graphql, rest, searches);
         trim.run(sourceId, LINES_OF_A_SOURCE);
       });
+    },
+    erase(sourceId: string): void {
+      remove.run(sourceId);
     },
     /** The most recent first. */
     of: (sourceId: string): CycleRow[] => select.all(sourceId) as unknown as CycleRow[],

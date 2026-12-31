@@ -27,6 +27,8 @@ export type StoredItem = Omit<ForgeItem, 'repo' | 'acts' | 'pr'> & {
   pr: (PullState & { head: string }) | null;
 };
 export type StoredCheck = { id: string; head: string } & Pick<PullState, 'ci' | 'conflictSince'>;
+/** My choice for a repository, whether or not the database has it. */
+export type StoredChoice = RepoChoice & { id: string };
 
 /** What a repository is stored under. A rename or a transfer on its forge leaves it. */
 export const repoIdOf = (baseUrl: string, forgeId: string): string =>
@@ -128,6 +130,13 @@ export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { co
        space = excluded.space`
   );
 
+  const selectChoices = db.prepare(
+    'SELECT repo_id AS id, follow, pinned, space FROM repo_choices ORDER BY repo_id'
+  );
+  const removeChoices = db.prepare('DELETE FROM repo_choices');
+  // Their items go with them, and the marks of those.
+  const removeReposOf = db.prepare('DELETE FROM repos WHERE source_id = ?');
+
   const selectItems = db.prepare(
     `SELECT id, repo_id AS repoId, ref, state, updated_at AS updatedAt, closed_at AS closedAt,
        mine, data FROM items ORDER BY id`
@@ -176,6 +185,7 @@ export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { co
     version: (): number => changes.count,
 
     repos: (): StoredRepo[] => (selectRepos.all() as RepoRow[]).map(toRepo),
+    isHidden: (repoId: string): boolean => selectChoice.get(repoId)?.follow === 'hidden',
     belongsTo: (repoId: string, sourceId: string): boolean => !!belongs.get(repoId, sourceId),
     /**
      * `repos` is all that the forge lists for this source: a listed repository that is no longer
@@ -217,6 +227,21 @@ export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { co
         const { follow, pinned, space } = { ...before, ...choice };
         upsertChoice.run(repoId, follow, Number(pinned), space);
       }),
+
+    choices: (): StoredChoice[] =>
+      (selectChoices.all() as (Omit<StoredChoice, 'pinned'> & { pinned: number })[]).map((row) => ({
+        ...row,
+        pinned: row.pinned === 1,
+      })),
+    replaceChoices: (choices: StoredChoice[]): void =>
+      write(() => {
+        removeChoices.run();
+        for (const { id, follow, pinned, space } of choices) {
+          upsertChoice.run(id, follow, Number(pinned), space);
+        }
+      }),
+    /** All that was read of this source. My choices stay. */
+    erase: (sourceId: string): void => write(() => removeReposOf.run(sourceId)),
 
     items: (): StoredItem[] => (selectItems.all() as ItemRow[]).map(toItem),
     /**

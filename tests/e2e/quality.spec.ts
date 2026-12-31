@@ -360,6 +360,40 @@ const SCREENS: Record<string, Screen> = {
       await expect(page.getByText(say('Tout est masqué', 'Everything is hidden'))).toBeVisible();
     },
   },
+  'the data': { at: 'http://demo:8080/settings/data' },
+  // `real` has no source and `demo` collects nothing: both answers come from here.
+  'the log of the collections': {
+    at: 'http://real:8080/settings/data',
+    act: async (page) => {
+      const sources = await (await page.request.get('http://demo:8080/api/sources')).json();
+      await page.route(/api\/sources$/, (route) => route.fulfill({ json: sources }));
+      const line = { startedAt: 0, endedAt: 2000, repos: 41, items: 7, graphql: 12, rest: 30 };
+      await page.route(/api\/cycles/, (route) =>
+        route.fulfill({ json: [{ ...line, searches: 4, problem: 'rate_limited' }] })
+      );
+      await page.reload();
+      await expect(page.getByText('41', { exact: true }).filter({ visible: true })).toBeVisible();
+    },
+  },
+  // `real` is not a demonstration, and has no source: nothing is written before the answer.
+  'a file to import, to be confirmed': {
+    at: 'http://real:8080/settings/data',
+    act: async (page) => {
+      await page.locator('main input[type="file"]').setInputFiles({
+        name: 'a-file-with-a-rather-long-name-of-its-own.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from('{}'),
+      });
+      await expect(page.getByRole('alertdialog')).toBeVisible();
+    },
+  },
+  'what was collected, to be erased': {
+    at: 'http://real:8080/settings/data',
+    act: async (page, say) => {
+      await page.getByRole('button', { name: say('Effacer', 'Erase'), exact: true }).click();
+      await expect(page.getByRole('alertdialog')).toBeVisible();
+    },
+  },
   'the settings': {
     at: 'http://real:8080/settings',
     // A new browser shows the defaults until the saved settings arrive.
@@ -390,6 +424,28 @@ test('the navigation of a phone', async ({ page, viewport }) => {
   await page.locator('header button').first().click();
   await expect(page.getByRole('link', { name: /^Inbox/ })).toBeVisible();
   await check(page);
+});
+
+// Every section of the settings, those still to come included: the addresses are read from the tabs.
+test('the tab of a section is in sight as the settings open on it', async ({ page, viewport }) => {
+  test.skip(viewport!.width > 1000, 'the whole row is in sight on a desktop');
+  await open(page, 'http://demo:8080/settings');
+  const paths = await page
+    .locator('main [data-tab-link]')
+    .evaluateAll((links) => links.map((link) => link.getAttribute('href')!));
+  expect(paths.length).toBeGreaterThan(1);
+  for (const path of paths) {
+    await open(page, `http://demo:8080${path}`);
+    const active = page.locator('main [data-tab-link][aria-current="page"]');
+    await expect(active, path).toHaveAttribute('href', path);
+    await expect(active, path).toBeInViewport({ ratio: 1 });
+    // The row scrolled in its frame, and nothing else did.
+    const scrolled = await page.evaluate(() => [
+      document.querySelector('main')!.scrollTop,
+      document.documentElement.scrollTop,
+    ]);
+    expect(scrolled, path).toEqual([0, 0]);
+  }
 });
 
 test.describe('signed out', () => {

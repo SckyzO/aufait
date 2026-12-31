@@ -4,7 +4,7 @@ import { followOf } from '../../rules/follow.ts';
 import type { PullState } from '../../shared/model.ts';
 import { repoIdOf, type StoredCheck, type StoredItem, type StoredRepo } from '../db/forge-data.ts';
 import type { ForgeItem, ItemRef, Owner, PullCheck } from '../forges/connector.ts';
-import { type Cycle, fold, KEPT, orUnreadable, readableRepos, wake } from './context.ts';
+import { canSave, type Cycle, fold, KEPT, orUnreadable, readableRepos, wake } from './context.ts';
 import { involvesMe } from './snapshot.ts';
 
 /** Searches lag behind the forge, and its clock is not mine. */
@@ -61,7 +61,7 @@ export async function readItems(cycle: Cycle): Promise<void> {
       mine.has(item.ref) &&
       !requested.has(item.ref) &&
       readable.has(item.repoId) &&
-      stores.forge.belongsTo(item.repoId, source.id)
+      canSave(cycle, item.repoId)
   );
   if (mineNow.length > 0) {
     stores.forge.setMine(
@@ -129,6 +129,8 @@ function saveItems(cycle: Cycle, read: ForgeItem[], mine: ReadonlySet<string>): 
       const repo = repos.get(repoId);
       // The other source reads it too.
       if (repo && repo.sourceId !== source.id) return false;
+      // A search can bring the first item of a repository I hid before adding the source.
+      if (stores.forge.isHidden(repoId)) return false;
       return mine.has(item.ref) || full.has(repoId) || known.has(itemId(repoId, item));
     });
     // Leaves the listed ones as they are.
@@ -145,7 +147,7 @@ function saveItems(cycle: Cycle, read: ForgeItem[], mine: ReadonlySet<string>): 
 
 /** What the forge no longer has, once it has said that the token still reads the repository. */
 async function forgetGone(cycle: Cycle, refs: ReadonlySet<string>): Promise<void> {
-  const { source, hasLost } = cycle;
+  const { hasLost } = cycle;
   const { stores } = cycle.deps;
   // To a token that has lost an owner, what is private is gone too.
   if (hasLost || refs.size === 0) return;
@@ -159,7 +161,7 @@ async function forgetGone(cycle: Cycle, refs: ReadonlySet<string>): Promise<void
   }
   stores.atomic(() => {
     const ids = gone()
-      .filter(({ repoId }) => confirmed.has(repoId) && stores.forge.belongsTo(repoId, source.id))
+      .filter(({ repoId }) => confirmed.has(repoId) && canSave(cycle, repoId))
       .map(({ id }) => id);
     if (ids.length > 0) stores.forge.forgetItems(ids);
   });
@@ -179,6 +181,12 @@ export function toStored(
 ): Omit<StoredItem, 'mine'>[] {
   const { stores, now } = deps;
   const at = now();
+  // Erasing clears seen marks but keeps the visit: in the first reading of a source, even a recent
+  // act is history for that visit. Later, a repository can stay unread for long, and what happens
+  // there meanwhile is news. The date of the act itself stays, for the charts and the rules.
+  const { reference, lastRequestAt } = stores.visit.get();
+  const visit = source.readUntil === null ? (reference ?? lastRequestAt) : null;
+  const historyUntil = Math.min(at, visit ?? at);
   const marks = new Map(stores.marks.all().map((mark) => [mark.itemId, mark]));
   return read.map((item) => {
     const { repo, acts, pr, ...rest } = item;
@@ -191,7 +199,7 @@ export function toStored(
       : source.readUntil === null || repos.get(repoId)?.firstReading === true;
     const history = !before && first;
     const learnt = mergeActs(before?.acts ?? [], acts, history ? null : at);
-    if (history) for (const act of learnt) act.knownAt = Math.min(at, act.knownAt);
+    if (history) for (const act of learnt) act.knownAt = Math.min(historyUntil, act.knownAt);
 
     // Closed, then opened again since the last reading: nothing else would tell.
     const mark = marks.get(id);

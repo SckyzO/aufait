@@ -71,9 +71,15 @@ export const readableRepos = ({ deps, source, listed }: Cycle): StoredRepo[] =>
         repo.choice.follow !== 'hidden'
     );
 
+/** A transfer or an imported choice can make an answer obsolete while the forge is working. */
+export function canSave({ deps, source }: Cycle, repoId: string): boolean {
+  const { forge } = deps.stores;
+  return forge.belongsTo(repoId, source.id) && !forge.isHidden(repoId);
+}
+
 /** What fails for one repository only makes it unreadable. The rest is the same for all of them. */
 export async function orUnreadable<T>(
-  { deps: { stores, log } }: Cycle,
+  cycle: Cycle,
   repo: StoredRepo,
   read: () => Promise<T>
 ): Promise<T | null> {
@@ -82,8 +88,9 @@ export async function orUnreadable<T>(
   } catch (error) {
     if (!(error instanceof ForgeError)) throw error;
     if (error.problem !== 'no_access' && error.problem !== 'forge_error') throw error;
+    const { stores, log } = cycle.deps;
     log.warn('repo_unreadable', { repo: repo.id, error });
-    if (stores.forge.belongsTo(repo.id, repo.sourceId)) stores.forge.setReadable(repo.id, false);
+    if (canSave(cycle, repo.id)) stores.forge.setReadable(repo.id, false);
     return null;
   }
 }

@@ -417,6 +417,20 @@ describe('what was learnt, and when', () => {
     expect(news(visit)).toEqual([]);
   });
 
+  test('what happens in a repository still to be read in full is news all the same', async () => {
+    given.repos = [repo(1), repo(2)];
+    addSource();
+    given.fault = ({ operation }, { name }) =>
+      operation === 'RepositoryIssues' && name === 'widget-2' ? 'down' : null;
+    await collect();
+    const visit = clock;
+    stores.visit.set({ reference: visit, lastRequestAt: visit });
+    given.items = [item(2, 1, 'issue', { createdAt: visit + MINUTE })];
+    await collect();
+    expect(repoOf(2).readAt).toBeNull();
+    expect(news(visit)).toEqual([id(2, 1)]);
+  });
+
   test('a database of 0.2.0 turns nothing it had read back into history', async () => {
     given.repos = [repo(1)];
     given.items = [justOver(1, 1)];

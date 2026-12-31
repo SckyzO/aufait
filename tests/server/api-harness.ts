@@ -122,7 +122,8 @@ export async function startApi({ demo = 'off', signedIn = true } = {}) {
   };
   /** What a collection leaves: the repositories that this token reads. */
   async function collect(id: string, as = TOKEN) {
-    const connection = connectors.github!.connect({ baseUrl: forge.url, token: as }, http());
+    const { baseUrl } = stored(id);
+    const connection = connectors.github!.connect({ baseUrl, token: as }, http());
     stores.forge.saveRepos(id, await connection.repos());
   }
   const host = new URL(forge.url).host;

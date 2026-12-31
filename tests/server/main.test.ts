@@ -387,6 +387,36 @@ test('a first collection that was stopped goes on at the next start', async () =
   await terminate(second);
 }, 40_000);
 
+test('after erase a restart finishes the new reading from disk', async () => {
+  const { forge, added } = await startFilledForge();
+  const first = await launchReady(PROXY);
+  await send('POST', `${first.url}/api/sources`, added, signedIn);
+  await untilRead(first.url);
+  expect(await tickets(first.url)).toBe(2);
+
+  // Stop with only the first repository back. Its contents have changed since the first read.
+  forge.world.items.push(item(1, 2, 'issue', { createdAt: Date.now() - DAY }));
+  let held = false;
+  forge.world.fault = ({ operation }, { name }) => {
+    if (operation !== 'RepositoryIssues' || name !== 'widget-2') return null;
+    held = true;
+    return 'slow';
+  };
+  expect((await send('DELETE', `${first.url}/api/data`, {}, signedIn)).status).toBe(204);
+  await expect.poll(() => held, { timeout: 10_000 }).toBe(true);
+  expect(await readApi(first.url, 'repos')).toMatchObject([{ read: true }, { read: false }]);
+  expect(await readApi(first.url, 'cycles?source=1')).toEqual([]);
+  await terminate(first);
+
+  forge.world.fault = () => null;
+  const second = await launchReady(PROXY);
+  await untilRead(second.url);
+  expect(await tickets(second.url)).toBe(3);
+  expect(await readApi(second.url, 'repos')).toMatchObject([{ read: true }, { read: true }]);
+  expect(await readApi(second.url, 'cycles?source=1')).toMatchObject([{ problem: null }]);
+  await terminate(second);
+}, 40_000);
+
 async function startService() {
   const paths: string[] = [];
   const server = createHttpServer((request, response) => {

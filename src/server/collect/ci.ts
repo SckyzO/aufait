@@ -1,6 +1,6 @@
 /** The states of CI, of the open pull requests and of the default branches. */
 import type { StoredRepo } from '../db/forge-data.ts';
-import { type Cycle, fold, orUnreadable, readableRepos, wake } from './context.ts';
+import { canSave, type Cycle, fold, orUnreadable, readableRepos, wake } from './context.ts';
 import { dueReadings } from './full.ts';
 import { readAndSave, toCheck } from './items.ts';
 
@@ -29,7 +29,7 @@ export async function readChecks(cycle: Cycle): Promise<void> {
   deps.stores.atomic(() => {
     const updates = checks.flatMap(({ ref, ...check }) => {
       const { id, pr, repoId } = pulls.get(ref)!;
-      if (pr?.head !== check.head || !forge.belongsTo(repoId, cycle.source.id)) return [];
+      if (pr?.head !== check.head || !canSave(cycle, repoId)) return [];
       return { id, ...toCheck(pr, check, startedAt + cycle.clockOffset) };
     });
     forge.saveChecks(updates);
@@ -79,10 +79,11 @@ export async function readBranches(cycle: Cycle): Promise<Set<string>> {
     const owner = fold(repo.owner.login);
     if (!repo.branch || (!daily && !isBranchDue(repo, refused.has(owner)))) continue;
     const before = repo.defaultCi;
+    if (deps.stores.forge.isHidden(repo.id)) continue;
     const read = await orUnreadable(cycle, repo, () =>
       connection.branchCi(repo, daily ? null : before)
     );
-    if (!deps.stores.forge.belongsTo(repo.id, cycle.source.id)) continue;
+    if (!canSave(cycle, repo.id)) continue;
     if (read === null) {
       failed.add(repo.id);
       continue;

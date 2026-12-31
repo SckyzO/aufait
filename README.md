@@ -261,6 +261,18 @@ docker run --rm -i -v aufait-restored:/data ghcr.io/sckyzo/aufait:0.2.0 \
   tar -C /data -xf - < aufait-backup.tar
 ```
 
+## Erase
+
+**Settings > Data** erases what was collected: the repositories, the tickets, the snoozes, what you
+hid and the log of the collections. aufait then reads it all again. It keeps the sources and their
+tokens, the settings, the spaces, your choices for the repositories and the password.
+
+To erase everything, tokens and password included, remove the container and its volume:
+
+```bash
+docker compose down --volumes
+```
+
 ## Forgotten or stolen password
 
 If you know the password, change it in Settings > Security, also when someone else may have it: this

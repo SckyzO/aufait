@@ -22,6 +22,7 @@ export function spacesStore(db: Db, atomic: <T>(run: () => T) => T) {
      ON CONFLICT DO UPDATE SET login = excluded.login, space_id = excluded.space_id`
   );
   const removeOwner = db.prepare('DELETE FROM space_owners WHERE host = ? AND login = ?');
+  const removeAll = db.prepare('DELETE FROM spaces');
 
   const names = () => select.all() as { id: string; name: string }[];
   const taken = (name: string, except?: string): boolean =>
@@ -65,6 +66,21 @@ export function spacesStore(db: Db, atomic: <T>(run: () => T) => T) {
       atomic(() => {
         forgetChoices.run(id);
         removeSpace.run(id);
+      }),
+    /**
+     * All the spaces at once, in this order, their names and owners already checked. Returns the id
+     * of each by its name.
+     */
+    replace: (spaces: Omit<StoredSpace, 'id'>[]): Map<string, string> =>
+      atomic(() => {
+        removeAll.run();
+        return new Map(
+          spaces.map(({ name, owners }) => {
+            const { id } = insert.get(name) as { id: string };
+            for (const { host, login } of owners) upsertOwner.run(host, login, id);
+            return [name, id];
+          })
+        );
       }),
     setOwner({ host, login }: SpaceOwner, spaceId: string | null): void {
       if (spaceId === null) removeOwner.run(host, login);
