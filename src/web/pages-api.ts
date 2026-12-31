@@ -58,5 +58,10 @@ export function useSearchResults(text: string, filter: Filter) {
   const [asked, setAsked] = useState('');
   useEffect(() => later(wanted, setAsked), [wanted]);
   const query = useQuery(searchOptions(asked, filter));
-  return { ...query, data: (wanted !== '' && query.data) || undefined };
+  return {
+    ...query,
+    data: (wanted !== '' && query.data) || undefined,
+    // During the delay, what there is answers the question asked before.
+    isPlaceholderData: query.isPlaceholderData || asked !== wanted,
+  };
 }

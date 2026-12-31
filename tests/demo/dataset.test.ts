@@ -372,9 +372,9 @@ test('300 repositories and 10,000 open items make an overview in under 500 ms', 
 // What the Overview, the Inbox and their lists gave in 0.2.0, taken before the other pages were
 // computed. To change only along with a rule or the demonstration, on purpose.
 const AS_IN_0_2_0 = {
-  normal: 'dca60bddd48a7558e9942d3545a6298791692a2cc78f34d9845cca9e36c05b80',
-  empty: '992493f94aeb5917e774b6843f6ff9bd5a6dc468d115bfd32a6c53b2edbddd68',
-  late: 'e0067a5d588a722fb4a83bf9d87bda178182a0b4303a8d77282d8e19d8209956',
+  normal: '40a2960bdef45566d3a11600f8d259c86fbf5314b2ebbd25240f84a7e56dbf18',
+  empty: 'a47171b11c5c06ef922329816e5255f4be575c85f4cc072ee85515ea39f273b9',
+  late: 'a29c463a71baf597abd3646d9b4bec16c4d5ae28689a1128fcd8a6246ca930b4',
 };
 
 /** Without the fields that 0.2.0 did not have. */

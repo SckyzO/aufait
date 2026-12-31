@@ -4,16 +4,20 @@ import type { ChartLabelsInput } from '@sckyzo/cosmos-charts';
 import { frenchChartLabels } from '@sckyzo/cosmos-charts/locales/fr';
 import { frenchLabels } from '@sckyzo/cosmos-react/locales/fr';
 import type { Settings } from '../../shared/settings.ts';
+import { bots as enBots } from './en/bots.ts';
 import { common as enCommon } from './en/common.ts';
 import { inbox as enInbox } from './en/inbox.ts';
 import { overview as enOverview } from './en/overview.ts';
 import { repos as enRepos } from './en/repos.ts';
+import { search as enSearch } from './en/search.ts';
 import { settings as enSettings } from './en/settings.ts';
 import { stock as enStock } from './en/stock.ts';
+import { bots as frBots } from './fr/bots.ts';
 import { common as frCommon } from './fr/common.ts';
 import { inbox as frInbox } from './fr/inbox.ts';
 import { overview as frOverview } from './fr/overview.ts';
 import { repos as frRepos } from './fr/repos.ts';
+import { search as frSearch } from './fr/search.ts';
 import { settings as frSettings } from './fr/settings.ts';
 import { stock as frStock } from './fr/stock.ts';
 
@@ -26,8 +30,8 @@ type Joined<Parts> = Parts extends [infer First, ...infer Rest] ? First & Joined
 export const join = <Parts extends object[]>(...parts: Parts & Apart<Parts>): Joined<Parts> =>
   Object.assign({}, ...parts) as Joined<Parts>;
 
-const fr = join(frCommon, frOverview, frInbox, frSettings, frStock, frRepos);
-const en = join(enCommon, enOverview, enInbox, enSettings, enStock, enRepos);
+const fr = join(frCommon, frOverview, frInbox, frSettings, frStock, frRepos, frBots, frSearch);
+const en = join(enCommon, enOverview, enInbox, enSettings, enStock, enRepos, enBots, enSearch);
 
 /** French says which texts exist: each file of another language has to satisfy its twin. */
 type Dictionary = typeof fr;

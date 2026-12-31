@@ -192,3 +192,9 @@ test('a field under 2 characters shows nothing, not even what was read before', 
   client.setQueryData(searchOptions('', FILTER).queryKey, found('old'));
   expect(render(client, () => useSearchResults('a', FILTER)).data).toBeUndefined();
 });
+
+test('until a question is asked, what there is answers another one than the field', () => {
+  // The first render comes before the delay: nothing has been asked for "ab" yet.
+  const results = render(new QueryClient(), () => useSearchResults('ab', FILTER));
+  expect(results.isPlaceholderData).toBe(true);
+});
