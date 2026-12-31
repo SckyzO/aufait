@@ -2,7 +2,7 @@
 import type { StoredRepo } from '../db/forge-data.ts';
 import { type Cycle, fold, orUnreadable, readableRepos, wake } from './context.ts';
 import { dueReadings } from './full.ts';
-import { saveItems, toCheck } from './items.ts';
+import { readAndSave, toCheck } from './items.ts';
 
 export async function readChecks(cycle: Cycle): Promise<void> {
   const { deps, connection, startedAt } = cycle;
@@ -19,9 +19,12 @@ export async function readChecks(cycle: Cycle): Promise<void> {
   // A push between the search and the checks can also dismiss reviews and remove commits.
   const changed = checks.filter(({ ref, head }) => pulls.get(ref)?.pr?.head !== head);
   if (changed.length > 0) {
-    const read = await connection.items(changed.map(({ ref }) => ref));
     const mine = new Set(changed.filter(({ ref }) => pulls.get(ref)?.mine).map(({ ref }) => ref));
-    await saveItems(cycle, read, mine);
+    await readAndSave(
+      cycle,
+      changed.map(({ ref }) => ref),
+      mine
+    );
   }
   deps.stores.atomic(() => {
     const updates = checks.flatMap(({ ref, ...check }) => {
@@ -45,7 +48,8 @@ const KEPT_FREE = 1 / 10;
  *
  * Nothing tells that a private branch has moved. All are asked for, the oldest answer first: it is
  * free for those that have not changed, and the others are spread over the next cycles when there are
- * too many of them.
+ * too many of them. Those never read come first and do not wait for the share of a cycle: the screen
+ * has nothing to say of them until then.
  */
 export async function readBranches(cycle: Cycle): Promise<Set<string>> {
   const { deps, connection, budget, full, startedAt } = cycle;
@@ -59,14 +63,18 @@ export async function readBranches(cycle: Cycle): Promise<Set<string>> {
   ];
   const { used, limit } = budget.used().rest;
   const share = (limit * PRIVATE_SHARE * cycle.source.everyMinutes) / 60;
-  const most = Math.min(used + share, limit * (1 - KEPT_FREE));
+  const mostOf = ({ defaultCi }: StoredRepo) =>
+    Math.min(
+      Math.max(used + share, defaultCi === null ? limit * PRIVATE_SHARE : 0),
+      limit * (1 - KEPT_FREE)
+    );
   // A rerun of an older commit need not change the rollup of the branch head.
   const due = new Set(dueReadings(repos, cycle.source.everyMinutes, startedAt));
   // A right is missing for all the repositories of an owner: one that is still refused is enough to
   // know it, or each of them would cost a call in each cycle.
   const refused = new Set<string>();
   for (const repo of repos) {
-    if (isPrivate(repo) && budget.used().rest.used >= most) break;
+    if (isPrivate(repo) && budget.used().rest.used >= mostOf(repo)) continue;
     const daily = repo.readAt !== null && due.has(repo);
     const owner = fold(repo.owner.login);
     if (!repo.branch || (!daily && !isBranchDue(repo, refused.has(owner)))) continue;
