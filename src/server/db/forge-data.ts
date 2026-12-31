@@ -43,18 +43,19 @@ type RepoRow = {
   data: string;
   follow: RepoChoice['follow'] | null;
   pinned: number | null;
+  space: string | null;
 };
 type ItemColumns = 'id' | 'repoId' | 'ref' | 'state' | 'updatedAt' | 'closedAt';
 type ItemRow = Pick<StoredItem, ItemColumns> & { mine: number; data: string };
 
-const toRepo = ({ data, follow, pinned, firstReading, ...row }: RepoRow): StoredRepo => ({
+const toRepo = ({ data, follow, pinned, space, firstReading, ...row }: RepoRow): StoredRepo => ({
   ...(JSON.parse(data) as ForgeRepo),
   ...row,
   ...(firstReading === 1 && { firstReading: true }),
   listed: row.listed === 1,
   readable: row.readable === 1,
   defaultCi: row.defaultCi === null ? null : JSON.parse(row.defaultCi),
-  choice: { follow: follow ?? 'auto', pinned: pinned === 1 },
+  choice: { follow: follow ?? 'auto', pinned: pinned === 1, space: space ?? 'auto' },
 });
 const toItem = ({ data, ...row }: ItemRow): StoredItem => ({
   ...(JSON.parse(data) as Omit<StoredItem, ItemColumns | 'mine'>),
@@ -84,7 +85,7 @@ function repoData(repo: ForgeRepo): string {
 export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { count: number }) {
   const selectRepos = db.prepare(
     `SELECT id, CAST(source_id AS TEXT) AS sourceId, listed, read_at AS readAt, readable,
-       first_reading AS firstReading, default_ci AS defaultCi, data, follow, pinned
+       first_reading AS firstReading, default_ci AS defaultCi, data, follow, pinned, space
      FROM repos LEFT JOIN repo_choices ON repo_id = id ORDER BY id`
   );
   const selectBaseUrl = db.prepare('SELECT base_url AS baseUrl FROM sources WHERE id = ?');
@@ -118,10 +119,13 @@ export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { co
   const setBranchCi = db.prepare(
     "UPDATE repos SET default_ci = json_set(?, '$.branch', data -> '$.branch') WHERE id = ?"
   );
-  const selectChoice = db.prepare('SELECT follow, pinned FROM repo_choices WHERE repo_id = ?');
+  const selectChoice = db.prepare(
+    'SELECT follow, pinned, space FROM repo_choices WHERE repo_id = ?'
+  );
   const upsertChoice = db.prepare(
-    `INSERT INTO repo_choices (repo_id, follow, pinned) VALUES (?, ?, ?)
-     ON CONFLICT DO UPDATE SET follow = excluded.follow, pinned = excluded.pinned`
+    `INSERT INTO repo_choices (repo_id, follow, pinned, space) VALUES (?, ?, ?, ?)
+     ON CONFLICT DO UPDATE SET follow = excluded.follow, pinned = excluded.pinned,
+       space = excluded.space`
   );
 
   const selectItems = db.prepare(
@@ -209,8 +213,9 @@ export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { co
     choose: (repoId: string, choice: Partial<RepoChoice>): void =>
       write(() => {
         const row = selectChoice.get(repoId);
-        const { follow, pinned } = { follow: 'auto', pinned: false, ...row, ...choice };
-        upsertChoice.run(repoId, follow, Number(pinned));
+        const before = { follow: 'auto', pinned: false, space: 'auto', ...row };
+        const { follow, pinned, space } = { ...before, ...choice };
+        upsertChoice.run(repoId, follow, Number(pinned), space);
       }),
 
     items: (): StoredItem[] => (selectItems.all() as ItemRow[]).map(toItem),

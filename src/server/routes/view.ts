@@ -10,7 +10,7 @@ import {
   type SubsetKey,
 } from '../../shared/api.ts';
 import type { Snapshot, Visit } from '../../shared/model.ts';
-import { DEFAULT_SETTINGS, type Settings, settingsSchema } from '../../shared/settings.ts';
+import { type Settings, settingsSchema } from '../../shared/settings.ts';
 import type { Stores } from '../db/stores.ts';
 import type { Env } from '../env.ts';
 import type { Logger } from '../log.ts';
@@ -114,7 +114,7 @@ export function viewRoutes(deps: {
       snapshot,
       marks,
       visitRef: shown ? shown.visitRef : visit.reference,
-      options: { ...DEFAULT_SETTINGS.rules, now: shown?.now ?? now },
+      options: { ...stores.settings.get().rules, now: shown?.now ?? now },
       spaceId,
       weeks,
       lateMinutes: stores.settings.get().alerts.lateMinutes,

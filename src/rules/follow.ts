@@ -9,7 +9,7 @@ import type { OwnerMode, RepoChoice } from '../shared/sources.ts';
 export function followOf(
   repo: { archived: boolean; fork: boolean; createdAt: number; canAdmin: boolean },
   owner: { mode: OwnerMode } | null, // null: no source owns it
-  choice: RepoChoice,
+  choice: Omit<RepoChoice, 'space'>,
   settings: Settings['repos'],
   sourceAddedAt: number,
   involved: boolean

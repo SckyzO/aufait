@@ -8,7 +8,7 @@ import { DataDirError, type Db, openDatabase } from '../../src/server/db/databas
 import { createStores } from '../../src/server/db/stores.ts';
 import { recordVisit } from '../../src/server/routes/view.ts';
 import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
-import { LOT_1, LOT_2 } from './released.ts';
+import { LOT_1, LOT_2, V0_2_0 } from './released.ts';
 
 const NOW = Date.UTC(2026, 0, 15, 12);
 const D = 86_400_000;
@@ -95,7 +95,7 @@ test('a database from before the sources opens with all it holds', () => {
 test('a database of 0.1.0 keeps its marks, none of them hidden', () => {
   open(path, [LOT_1, LOT_2]).close();
   const db = open(path);
-  expect(pragma(db, 'user_version')).toBe(5);
+  expect(pragma(db, 'user_version')).toBe(6);
   const { marks } = createStores(db);
   expect(marks.all()).toEqual([
     { itemId: 'a#1', snooze: { at: 1, until: 2 }, seenAt: null, hiddenAt: null },
@@ -108,6 +108,57 @@ test('a database of 0.1.0 keeps its marks, none of them hidden', () => {
     seenAt: null,
     hiddenAt: NOW,
   });
+});
+
+// What a release leaves of a source in use: an owner, a repository pinned and chosen, two items.
+const IN_USE = `
+  INSERT INTO sources (kind, base_url, public_url, name, every_minutes, warn_days, added_at, token, me)
+    VALUES ('github', 'https://forge.example', 'https://forge.example', 'Work', 10, 30, 0, x'00', 'ann');
+  INSERT INTO owners VALUES ('forge.example', 'acme', 1, 'org', 'all');
+  INSERT INTO repos (id, source_id, listed, data) VALUES ('forge.example/1', 1, 1,
+    '{"owner":{"login":"Acme","kind":"org"},"name":"widget","branch":null}');
+  INSERT INTO repo_choices VALUES ('forge.example/1', 'full', 1);
+  INSERT INTO items VALUES
+    ('forge.example/1#1', 'forge.example/1', 'r1', 'open', 1, NULL, 0, '{}'),
+    ('forge.example/1#2', 'forge.example/1', 'r2', 'open', 1, NULL, 0, '{}');`;
+
+test.each([
+  // 0.1.0 could not hide a ticket yet: it is snoozed there.
+  ['0.1.0', [LOT_1, LOT_2], 'snoozed_at', { snooze: { at: 7, until: null }, hiddenAt: null }],
+  ['0.2.0', V0_2_0, 'hidden_at', { snooze: null, hiddenAt: 7 }],
+])('a database of %s keeps what I chose, and takes spaces', (_, release, column, mark) => {
+  const old = open(path, release);
+  old.exec(IN_USE);
+  old.exec(`INSERT INTO marks (item_id, ${column}) VALUES ('forge.example/1#2', 7)`);
+  old.close();
+
+  const stores = createStores(open(path));
+  expect(stores.forge.repos()).toMatchObject([
+    { id: 'forge.example/1', choice: { follow: 'full', pinned: true, space: 'auto' } },
+  ]);
+  expect(stores.forge.items().map(({ id }) => id)).toEqual([
+    'forge.example/1#1',
+    'forge.example/1#2',
+  ]);
+  expect(stores.marks.all()).toContainEqual({ itemId: 'forge.example/1#2', seenAt: null, ...mark });
+  expect(stores.spaces.all()).toEqual([]);
+  const id = stores.spaces.add('Office')!;
+  stores.spaces.setOwner({ host: 'forge.example', login: 'Acme' }, id);
+  stores.forge.choose('forge.example/1', { space: id });
+  expect(stores.forge.repos()[0]?.choice).toEqual({ follow: 'full', pinned: true, space: id });
+});
+
+test('a space takes its owners with it, and its repositories go back to theirs', () => {
+  const db = open(':memory:');
+  const stores = createStores(db);
+  const id = stores.spaces.add('Office')!;
+  stores.spaces.setOwner({ host: 'forge.example', login: 'acme' }, id);
+  stores.forge.choose('forge.example/1', { space: id, pinned: true });
+  stores.spaces.remove(id);
+  expect(db.prepare('SELECT * FROM space_owners').all()).toEqual([]);
+  expect(db.prepare('SELECT pinned, space FROM repo_choices').all()).toEqual([
+    { pinned: 1, space: 'auto' },
+  ]);
 });
 
 describe('data directory', () => {

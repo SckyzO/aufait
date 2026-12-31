@@ -190,7 +190,7 @@ async function manyRepos(page: Page, url: string) {
     readable: i !== 6,
     read: i !== 9,
     follow: i % 25 === 3 ? null : i % 3 === 1 ? 'mine' : 'full',
-    choice: { follow: i === 12 ? 'full' : 'auto', pinned: i === 12 },
+    choice: { follow: i === 12 ? 'full' : 'auto', pinned: i === 12, space: 'auto' },
   }));
   await page.route(`${url}/api/repos`, (route) => route.fulfill({ json: repos }));
   await page.route(`${url}/api/sources`, async (route) => {

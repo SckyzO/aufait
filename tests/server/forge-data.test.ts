@@ -97,7 +97,7 @@ describe('repositories', () => {
       readAt: null,
       readable: true,
       defaultCi: null,
-      choice: { follow: 'auto', pinned: false },
+      choice: { follow: 'auto', pinned: false, space: 'auto' },
     };
     expect(stores.forge.repos()).toEqual([
       { ...repo(1), ...unread, id: 'h/1' },
@@ -225,7 +225,11 @@ describe('repositories out of the list', () => {
     expect(repoIds()).toEqual(['h/1']);
     expect(markIds()).toEqual([]);
     stores.forge.saveOutside('1', [outside]);
-    expect(stores.forge.repos()[1]?.choice).toEqual({ follow: 'auto', pinned: true });
+    expect(stores.forge.repos()[1]?.choice).toEqual({
+      follow: 'auto',
+      pinned: true,
+      space: 'auto',
+    });
   });
 
   test('one in which a complete reading finds nothing leaves too', () => {
@@ -347,9 +351,19 @@ describe('choices', () => {
     const choice = () => stores.forge.repos()[0]?.choice;
     stores.forge.choose('h/1', { pinned: true });
     stores.forge.choose('h/1', { follow: 'mine' });
-    expect(choice()).toEqual({ follow: 'mine', pinned: true });
+    expect(choice()).toEqual({ follow: 'mine', pinned: true, space: 'auto' });
     stores.forge.choose('h/1', { follow: 'auto', pinned: false });
-    expect(choice()).toEqual({ follow: 'auto', pinned: false });
+    expect(choice()).toEqual({ follow: 'auto', pinned: false, space: 'auto' });
+  });
+
+  test('the space outlives a change of the rest, and the rest one of the space', () => {
+    const choice = () => stores.forge.repos()[0]?.choice;
+    stores.forge.choose('h/1', { space: '3' });
+    stores.forge.choose('h/1', { follow: 'mine' });
+    stores.forge.choose('h/1', { pinned: true });
+    expect(choice()).toEqual({ follow: 'mine', pinned: true, space: '3' });
+    stores.forge.choose('h/1', { space: 'none' });
+    expect(choice()).toEqual({ follow: 'mine', pinned: true, space: 'none' });
   });
 });
 

@@ -20,6 +20,7 @@ import { reposRoutes } from './routes/repos.ts';
 import { logoutRoute, signInRoutes } from './routes/session.ts';
 import { settingsRoutes } from './routes/settings.ts';
 import { type SourceAccess, sourcesRoutes } from './routes/sources.ts';
+import { spacesRoutes } from './routes/spaces.ts';
 import { viewRoutes } from './routes/view.ts';
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -150,12 +151,13 @@ export function createApp(deps: {
   app.route('/api', viewRoutes(deps));
   app.route('/api', marksRoutes(deps));
   if (sources === null) {
-    app.on(['POST', 'PUT', 'PATCH', 'DELETE'], '/api/sources/*', (c) =>
+    app.on(['POST', 'PUT', 'PATCH', 'DELETE'], ['/api/sources/*', '/api/spaces/*'], (c) =>
       c.json<ErrorBody>({ error: 'demo' }, 403)
     );
   }
   app.route('/api', sourcesRoutes({ ...deps, connectors: sources?.connectors ?? connectors }));
   app.route('/api', reposRoutes(deps));
+  app.route('/api', spacesRoutes(deps));
   app.route('/api', cyclesRoutes(stores));
   // The stored address, and no other: what is asked cannot make the server call anything.
   app.post('/api/heartbeat/try', async (c) => {

@@ -1,11 +1,11 @@
 /** From what is stored to what the rules read. It knows no forge. */
 import { lastActs } from '../../rules/acts.ts';
 import { followOf } from '../../rules/follow.ts';
+import { spaceOf } from '../../rules/spaces.ts';
 import { expiryOf } from '../../rules/tokens.ts';
 import type { HumanAct, Item, Repo, Snapshot, SourceStatus } from '../../shared/model.ts';
-import { DEFAULT_SETTINGS } from '../../shared/settings.ts';
 import type { StoredItem, StoredRepo } from '../db/forge-data.ts';
-import type { Source } from '../db/sources.ts';
+import { hostOf, type Source } from '../db/sources.ts';
 import type { Stores } from '../db/stores.ts';
 
 /** Forges do not tell logins apart by their case. */
@@ -29,7 +29,7 @@ export function involvesMe(item: StoredItem, me: string | null): boolean {
 /** What is elsewhere is shown for my items, and is not followed. */
 const isFollowed = ({ follow }: Pick<Repo, 'follow'>): boolean => follow !== 'elsewhere';
 
-function toItem(item: StoredItem, repoUrl: string, me: string | null): Item {
+function toItem(item: StoredItem, repoUrl: string, me: string | null, botNames: string[]): Item {
   const { author, pr } = item;
   return {
     id: item.id,
@@ -51,7 +51,7 @@ function toItem(item: StoredItem, repoUrl: string, me: string | null): Item {
     assignedAt: item.assignedAt,
     reviewRequest: item.reviewRequest,
     mentionedAt: item.mentionedAt,
-    ...lastActs(item.acts, me ?? '', DEFAULT_SETTINGS.rules.botNames),
+    ...lastActs(item.acts, me ?? '', botNames),
     pr: pr && {
       ci: pr.ci,
       conflictSince: pr.conflictSince,
@@ -121,14 +121,25 @@ export function createSnapshot(stores: Stores, now: () => number): () => Snapsho
   return () => {
     const { repos, items } = stored();
     const sources = new Map(
-      stores.sources.all().map((source) => [source.id, { source, shown: [] as Shown[] }])
+      stores.sources
+        .all()
+        .map((source) => [
+          source.id,
+          { source, host: hostOf(source.baseUrl), shown: [] as Shown[] },
+        ])
     );
-    const settings = stores.settings.get().repos;
-    const snapshot: Snapshot = { repos: [], items: [], spaces: [], sources: [] };
+    const { repos: settings, rules } = stores.settings.get();
+    const spaces = stores.spaces.all();
+    const snapshot: Snapshot = {
+      repos: [],
+      items: [],
+      spaces: spaces.map(({ id, name }) => ({ id, name })),
+      sources: [],
+    };
 
     for (const found of repos) {
       // Removing a source removes its repositories, and is a new version.
-      const { source, shown } = sources.get(found.sourceId)!;
+      const { source, host, shown } = sources.get(found.sourceId)!;
       const own = items.get(found.id) ?? [];
       const owner = source.owners.find(({ login }) => sameLogin(login, found.owner.login));
       const involved = own.some((item) => involvesMe(item, source.me));
@@ -150,7 +161,7 @@ export function createSnapshot(stores: Stores, now: () => number): () => Snapsho
         name: found.name,
         url,
         follow,
-        spaceId: null,
+        spaceId: spaceOf(found.choice.space, { host, login: found.owner.login }, spaces),
         pinned: found.choice.pinned,
         canAdmin: found.canAdmin,
         canMerge: found.canMerge,
@@ -158,7 +169,7 @@ export function createSnapshot(stores: Stores, now: () => number): () => Snapsho
         defaultCi: defaultCi(found),
       });
       shown.push({ follow, readable: found.readable, readAt: found.readAt });
-      for (const item of own) snapshot.items.push(toItem(item, url, source.me));
+      for (const item of own) snapshot.items.push(toItem(item, url, source.me, rules.botNames));
     }
 
     const at = now();

@@ -25,7 +25,7 @@ describe('the repositories', () => {
     stores.forge.choose(`${host}/2`, { pinned: true });
     const found = await list();
     const common = { sourceId: '1', archived: false, fork: false, readable: true, read: false };
-    const auto = { follow: 'auto', pinned: false };
+    const auto = { follow: 'auto', pinned: false, space: 'auto' };
     expect(found).toStrictEqual([
       {
         ...{ ...common, id: `${host}/1`, owner: 'acme', name: 'widget-1' },
@@ -33,7 +33,7 @@ describe('the repositories', () => {
       },
       {
         ...{ ...common, id: `${host}/2`, owner: 'acme', name: 'widget-2' },
-        ...{ readable: false, follow: 'full', choice: { follow: 'auto', pinned: true } },
+        ...{ readable: false, follow: 'full', choice: { ...auto, pinned: true } },
       },
       // Read by the token, and shown nowhere: this list is where to find it.
       {
@@ -73,7 +73,7 @@ describe('the repositories', () => {
     const again = await add();
     await collect(again.id);
     const repo = (await list()).find(({ name }) => name === 'widget-2');
-    expect(repo?.choice).toEqual({ pinned: true, follow: 'hidden' });
+    expect(repo?.choice).toEqual({ pinned: true, follow: 'hidden', space: 'auto' });
   });
 
   test('one that is followed from now on is read at once, unless it already was', async () => {

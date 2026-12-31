@@ -5,6 +5,7 @@ import { cyclesStore } from './cycles.ts';
 import { type Db, transaction } from './database.ts';
 import { forgeStore } from './forge-data.ts';
 import { sourcesStore } from './sources.ts';
+import { spacesStore } from './spaces.ts';
 
 type DeepPartial<T> = T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;
 
@@ -27,6 +28,7 @@ export function createStores(db: Db) {
     sources: sourcesStore(db, atomic, () => forgeChanges.count++),
     forge: forgeStore(db, atomic, forgeChanges),
     cycles: cyclesStore(db, atomic),
+    spaces: spacesStore(db, atomic),
   };
 }
 

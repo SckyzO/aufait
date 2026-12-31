@@ -21,11 +21,11 @@ const repo = (name: string, fields: Partial<RepoSetting> = {}): RepoSetting => (
   readable: true,
   read: true,
   follow: 'full',
-  choice: { follow: 'auto', pinned: false },
+  choice: { follow: 'auto', pinned: false, space: 'auto' },
   ...fields,
 });
 const chosen = (follow: RepoSetting['choice']['follow']) => ({
-  choice: { follow, pinned: false },
+  choice: { follow, pinned: false, space: 'auto' },
 });
 
 // Intl puts no-break spaces inside numbers and before some French signs.
@@ -121,7 +121,7 @@ test('a choice on its way is shown at once, on its repository only', () => {
       { id: a!.id, change: { pinned: true } },
     ]
   );
-  expect(shown[0]!.choice).toEqual({ follow: 'hidden', pinned: true });
+  expect(shown[0]!.choice).toEqual({ follow: 'hidden', pinned: true, space: 'auto' });
   // The same object: its row is not drawn again.
   expect(shown[1]).toBe(b);
 });

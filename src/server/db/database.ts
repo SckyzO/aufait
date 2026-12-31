@@ -123,6 +123,20 @@ const MIGRATIONS = [
      searches INTEGER NOT NULL
    ) STRICT;
    CREATE INDEX cycles_of_source ON cycles (source_id);`,
+
+  `CREATE TABLE spaces (
+     id INTEGER PRIMARY KEY AUTOINCREMENT, -- never given twice: an address may still name it
+     name TEXT NOT NULL,
+     rank INTEGER NOT NULL
+   ) STRICT;
+   -- No link to the owners of the sources: what I chose outlives the source.
+   CREATE TABLE space_owners (
+     host TEXT NOT NULL,
+     login TEXT NOT NULL COLLATE NOCASE,
+     space_id INTEGER NOT NULL REFERENCES spaces ON DELETE CASCADE,
+     PRIMARY KEY (host, login)
+   ) STRICT;
+   ALTER TABLE repo_choices ADD COLUMN space TEXT NOT NULL DEFAULT 'auto'; -- 'auto', 'none', or the id of a space`,
 ];
 
 // Node does not wait at all by default: any write of another process (a backup,
