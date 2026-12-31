@@ -114,6 +114,37 @@ test.each([
 });
 
 test.each([
+  [30 * SECOND, '1 min', '1 min'],
+  [59 * MINUTE, '59 min', '59 min'],
+  [23 * HOUR, '23 h', '23 h'],
+  [29 * DAY, '29 j', '29 d'],
+  [364 * DAY, '11 mois', '11 mo'],
+  [366 * DAY, '1 an', '1 y'],
+  [800 * DAY, '2 ans', '2 y'],
+])('the age of %i ms, as a tile writes it', (elapsed, french, english) => {
+  expect(plain(fr.age(NOW - elapsed, NOW))).toBe(french);
+  expect(plain(en.age(NOW - elapsed, NOW))).toBe(english);
+});
+
+// The demonstration and a last visit follow the clock: the year must not come back every 1st of
+// January, when the date of yesterday would take the room of the sentence.
+test('the date of a recent visit goes without its year, even across the new year', () => {
+  const now = new Date(2027, 0, 1, 9).getTime();
+  const eve = new Date(2026, 11, 31, 17, 53).getTime();
+  expect(plain(fr.lately(eve, now))).toBe('31 déc., 17:53');
+  expect(plain(en.lately(eve, now))).toBe('Dec 31, 5:53 PM');
+});
+
+test('after 300 days the day and the month no longer say which date: the year does', () => {
+  const now = new Date(2027, 11, 1, 12).getTime();
+  const before = (days: number) => now - days * DAY;
+  expect(plain(fr.lately(before(299), now))).not.toMatch(/202\d/);
+  expect(plain(en.lately(before(299), now))).not.toMatch(/202\d/);
+  expect(plain(fr.lately(before(301), now))).toContain('2027');
+  expect(plain(en.lately(before(301), now))).toContain('2027');
+});
+
+test.each([
   [1, 'dans 1 seconde', 'in 1 second'],
   [59, 'dans 59 secondes', 'in 59 seconds'],
   [61, 'dans 2 minutes', 'in 2 minutes'],

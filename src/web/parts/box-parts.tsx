@@ -68,10 +68,13 @@ export const Mark = ({ part, className }: { part: Part; className?: string }) =>
   />
 );
 
-/** One part to a line: the number of lines does not depend on the width of the box. */
+/** A part never breaks: its box puts each on a line, or one after the other. */
 export function Legend({ parts, number }: { parts: Part[]; number: I18n['number'] }) {
   return parts.map((part) => (
-    <span key={part.kind} className="flex items-center gap-1.5 whitespace-nowrap">
+    <span
+      key={part.kind}
+      className="flex items-center gap-1.5 whitespace-nowrap @max-[12em]:gap-[3px]"
+    >
       <Mark part={part} />
       <span className="min-w-0 truncate text-gray-600 dark:text-gray-400">{part.label}</span>
       <span className="font-semibold text-gray-900 tabular-nums dark:text-white">
@@ -106,14 +109,14 @@ export function ringShares(values: number[]): number[] {
 export function Ring({ parts }: { parts: Part[] }) {
   const shares = ringShares(parts.map(({ n }) => n));
   return (
-    <svg viewBox="0 0 56 56" className="size-14 -rotate-90 forced-color-adjust-none">
+    <svg viewBox="0 0 56 56" className="block size-full -rotate-90 forced-color-adjust-none">
       {parts.length === 0 && (
         <circle
           cx="28"
           cy="28"
-          r="23"
+          r="23.5"
           fill="none"
-          strokeWidth="8"
+          strokeWidth="9"
           className="stroke-gray-100 dark:stroke-gray-800"
         />
       )}
@@ -122,9 +125,9 @@ export function Ring({ parts }: { parts: Part[] }) {
           key={kind}
           cx="28"
           cy="28"
-          r="23"
+          r="23.5"
           fill="none"
-          strokeWidth="8"
+          strokeWidth="9"
           pathLength="100"
           strokeDasharray={`${shares[i]! - (parts.length > 1 ? GAP : 0)} 100`}
           strokeDashoffset={-shares.slice(0, i).reduce((a, b) => a + b, 0)}

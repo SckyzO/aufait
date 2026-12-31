@@ -186,9 +186,7 @@ test('titles and texts follow the number of days of the setting', async ({ page,
   const address = own(parallelIndex);
   const settings = `${address}/api/settings`;
   await open(page, `${address}/repos/stock`);
-  await expect(
-    page.getByText(say('sans activité depuis 180', 'without activity for 180')).first()
-  ).toBeVisible();
+  await expect(page.getByText(say('inactifs depuis 180', 'idle for 180')).first()).toBeVisible();
   const change = async (asleepDays: number) =>
     expect((await page.request.patch(settings, { data: { rules: { asleepDays } } })).ok()).toBe(
       true
@@ -197,7 +195,7 @@ test('titles and texts follow the number of days of the setting', async ({ page,
   try {
     await page.reload();
     for (const text of [
-      say('sans activité depuis 90 jours', 'without activity for 90 days'),
+      say('inactifs depuis 90', 'idle for 90'),
       say('après 90 jours sans activité', 'after 90 days without activity'),
     ]) {
       await expect(page.locator('main').getByText(text).first()).toBeVisible();

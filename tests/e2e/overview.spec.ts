@@ -469,10 +469,10 @@ const WIDTHS = [1920, 1440, 1024, 390];
 const LEVELS = {
   title: '.uppercase',
   figure: '.text-3xl',
+  sentence: '[data-box-sentence]',
   drawing: '[data-box-drawing]',
   words: '[data-box-words]',
   legend: '[data-box-legend]',
-  sentence: '[data-box-sentence]',
 };
 
 /** The tops of each level, the bottom of the drawings and the height of the boxes, row by row. */
@@ -489,20 +489,51 @@ const measure = (page: Page) =>
         const found = box.querySelector(selector)?.getBoundingClientRect();
         if (found) add(level, found.top - top);
         if (found && level === 'drawing') add('drawing bottom', found.bottom - top);
+        if (found && level === 'title') add('title bottom', found.bottom - top);
       }
     }
     return Object.values(rows);
   }, LEVELS);
 
+/** The lines of words under a drawing that are cut, or whose words are under 4 px apart. */
+const cutWords = (page: Page) =>
+  page.locator('main [data-box-words]').evaluateAll((all) =>
+    all
+      .filter((line) => {
+        const words = [...line.children].map((word) => word.getBoundingClientRect());
+        return (
+          line.scrollWidth > line.clientWidth ||
+          words.slice(1).some((word, i) => word.left - words[i]!.right < 3.9)
+        );
+      })
+      .map((line) => line.textContent)
+  );
+
 async function expectAligned(page: Page, where: string) {
   const rows = await measure(page);
   expect(rows.flatMap(({ height }) => height!)).toHaveLength(6);
-  for (const row of rows) {
+  for (const { 'title bottom': titles, ...row } of rows) {
+    // No line is kept for a title that none of the row takes.
+    const empty = Math.min(...row['figure']!) - Math.max(...titles!);
+    expect(empty, `${where}, room between the titles and the figures`).toBeLessThan(5);
     for (const [level, values] of Object.entries(row)) {
       const spread = Math.max(...values) - Math.min(...values);
       expect(spread, `${where}, ${level}: ${values.join(' ')}`).toBeLessThan(0.5);
     }
   }
+  // Nothing of a legend is cut, and no part of it is in two pieces.
+  const broken = await page.locator('main [data-box-legend] > *').evaluateAll((parts) =>
+    parts
+      .filter((part) => {
+        const inside = [part, ...part.querySelectorAll('*')];
+        const lines =
+          part.getBoundingClientRect().height / parseFloat(getComputedStyle(part).lineHeight);
+        return lines > 1.5 || inside.some((one) => one.scrollWidth > one.clientWidth);
+      })
+      .map((part) => part.textContent)
+  );
+  expect(broken, `${where}, parts of a legend`).toEqual([]);
+  expect(await cutWords(page), `${where}, words under a drawing`).toEqual([]);
   // Nothing of a box is wider than the box.
   const tooWide = await page
     .locator('main button:has([data-box-drawing])')
@@ -542,6 +573,122 @@ test('the boxes of a row line up, whatever they draw and however large the text'
     }
   } finally {
     await keepLook(page, address, 'charts');
+  }
+});
+
+// Two thirds of what this row took at 1440 when the sentence stood last and the legend under a ring:
+// 303, 254 and 298 px.
+const HIGHEST = { charts: 202, bars: 169, rings: 198 };
+
+test('the boxes stay low, and everything in them has its place', async ({
+  page,
+  viewport,
+}, testInfo) => {
+  test.skip(viewport!.width < 1000, 'measured at the width of a desktop');
+  const address = own(testInfo.parallelIndex);
+  try {
+    for (const look of LOOKS) {
+      await keepLook(page, address, look);
+      await open(page, `${address}/`);
+      const tiles = await page.locator('main button:has([data-box-drawing])').evaluateAll((all) =>
+        all.map((tile) => {
+          // As plain objects: a DOMRect does not cross over.
+          const rect = (selector: string): DOMRect | undefined =>
+            tile.querySelector(selector)?.getBoundingClientRect().toJSON();
+          const parts = [...tile.querySelectorAll('[data-box-legend] > *')].map((part) => {
+            const [mark, label] = [...part.children].map((one) => one.getBoundingClientRect());
+            const { top, left, right } = part.getBoundingClientRect();
+            return { top: Math.round(top), left, right, inside: label!.left - mark!.right };
+          });
+          return {
+            box: tile.getBoundingClientRect().toJSON() as DOMRect,
+            title: rect('.uppercase')!,
+            // The chip of the icon, the only square of its size in a box.
+            icon: rect(':scope > span:first-child > span:last-child')!,
+            figure: rect('.text-3xl')!,
+            sentence: rect('[data-box-sentence]')!,
+            drawing: rect('[data-box-drawing]')!,
+            words: rect('[data-box-words]'),
+            legend: rect('[data-box-legend]')!,
+            parts,
+          };
+        })
+      );
+      expect(tiles).toHaveLength(6);
+      for (const { box, title, icon, figure, sentence, drawing, words, legend, parts } of tiles) {
+        expect(box.height, look).toBeLessThanOrEqual(HIGHEST[look]);
+        expect(sentence.bottom, look).toBeLessThanOrEqual(drawing.top);
+
+        // The icon is in sight, beside the figure: it takes no room of the title.
+        expect(icon.width, look).toBeGreaterThanOrEqual(28);
+        expect(icon.top, look).toBeGreaterThanOrEqual(title.bottom);
+        expect(icon.bottom, look).toBeLessThanOrEqual(sentence.top);
+        expect(box.right - icon.right, look).toBeLessThan(20);
+        expect(icon.left, look).toBeGreaterThan(figure.left);
+
+        if (look === 'charts') {
+          // The room for the mark under the days not seen yet, and the edges of the drawing.
+          expect(words!.top - drawing.bottom, look).toBeGreaterThanOrEqual(4);
+          expect(Math.abs(words!.left - drawing.left), look).toBeLessThan(0.5);
+          expect(Math.abs(words!.right - drawing.right), look).toBeLessThan(0.5);
+        }
+        if (look !== 'rings') {
+          expect(legend.top, look).toBeGreaterThanOrEqual(drawing.bottom);
+          expect(new Set(parts.map(({ top }) => top)).size, look).toBeLessThanOrEqual(2);
+          // Two parts on a line are further apart than a mark and its word.
+          for (const [i, part] of parts.entries()) {
+            const next = parts[i + 1];
+            if (next?.top !== part.top) continue;
+            expect(next.left - part.right, look).toBeGreaterThanOrEqual(2 * part.inside - 0.5);
+          }
+          continue;
+        }
+        expect(drawing.width, look).toBeGreaterThanOrEqual(56);
+        expect(legend.left, look).toBeGreaterThanOrEqual(drawing.right);
+        const middle = (of: DOMRect) => of.top + of.height / 2;
+        expect(Math.abs(middle(legend) - middle(drawing)), look).toBeLessThan(1);
+      }
+    }
+  } finally {
+    await keepLook(page, address, 'charts');
+  }
+});
+
+const TILED = ['/overview', '/repos', '/repos/stock', '/bots'];
+// A sentence that ends on the name of a repository can lose the end of that name, and nothing else.
+const NAMING = /^(dépôts?, dont |dépôt\s: |repos?, incl\. |repo: )/;
+
+test('the sentences of the boxes are whole', async ({ page }) => {
+  for (const address of TILED) {
+    await open(page, address);
+    const cut = await page.locator('main [data-box-sentence]').evaluateAll((all, naming) => {
+      return all
+        .filter((line) => line.scrollWidth > line.clientWidth)
+        .filter((line) => {
+          const text = line.querySelector('bdi')!.firstChild!;
+          const lead = new RegExp(naming).exec(text.textContent!)?.[0];
+          if (!lead) return true;
+          const range = document.createRange();
+          range.setStart(text, 0);
+          range.setEnd(text, lead.length);
+          return range.getBoundingClientRect().right > line.getBoundingClientRect().right;
+        })
+        .map((line) => line.textContent);
+    }, NAMING.source);
+    expect(cut, address).toEqual([]);
+  }
+});
+
+test('the five ages of the sleeping tickets hold at the largest text', async ({
+  page,
+  viewport,
+}) => {
+  test.skip(viewport!.width < 1000, 'one browser for each language goes through every width');
+  await open(page, '/repos');
+  await page.evaluate(() => (document.documentElement.dataset['textSize'] = 'xl'));
+  for (const width of [368, 374, 390, 690, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await cutWords(page), `at ${width}`).toEqual([]);
   }
 });
 

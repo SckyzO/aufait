@@ -1,4 +1,4 @@
-import { Button, Drawer, EmptyState, KpiGrid, SectionCard } from '@sckyzo/cosmos-react';
+import { Button, Drawer, EmptyState, SectionCard } from '@sckyzo/cosmos-react';
 import { Archive, Bot, FolderGit2, TriangleAlert } from 'lucide-react';
 import { type ComponentProps, type ReactNode, useState } from 'react';
 import { useSearch, useSearchParams } from 'wouter';
@@ -8,7 +8,7 @@ import { useOverview } from '../../api.ts';
 import { changedRepoQuery, readRepoQuery, type RepoQuery, type Weeks } from '../../filter.ts';
 import { useI18n } from '../../i18n/index.ts';
 import { useReposPage } from '../../pages-api.ts';
-import { BoxCard } from '../../parts/box-card.tsx';
+import { BoxCard, BoxRow } from '../../parts/box-card.tsx';
 import { Columns, Marks } from '../../parts/box-drawings.tsx';
 import { Bar, type Part, partsOf, Ring, spoken } from '../../parts/box-parts.tsx';
 import { CiBySource } from '../../parts/ci-by-source.tsx';
@@ -250,6 +250,7 @@ function Boxes({ repos, overview, context, complete, look, onOpen, onShow }: Box
     <BoxCard
       {...card}
       legendLines={3}
+      longParts
       look={look}
       parts={parts}
       words={look === 'charts' && words}
@@ -266,7 +267,7 @@ function Boxes({ repos, overview, context, complete, look, onOpen, onShow }: Box
     />
   );
   /** Zero never means "not read yet". */
-  const unlessUnread = (count: number, sentence: ReactNode) =>
+  const unlessUnread = (count: number, sentence: string) =>
     count === 0 && !complete ? t('box.todo.unknown') : sentence;
 
   const toLook = repos.filter(({ state }) => TO_LOOK_AT.some(([known]) => known === state));
@@ -305,7 +306,7 @@ function Boxes({ repos, overview, context, complete, look, onOpen, onShow }: Box
 
   const perRepo = <span>{t('box.per_repo')}</span>;
   return (
-    <KpiGrid minCardWidth="9rem">
+    <BoxRow minCardWidth="9rem">
       {box({
         label: t('park.box.look'),
         icon: FolderGit2,
@@ -353,7 +354,7 @@ function Boxes({ repos, overview, context, complete, look, onOpen, onShow }: Box
         parts: ages,
         drawing: <Columns columns={idle} numbers />,
         words: idle.map(({ bucket }) => (
-          <span key={bucket} className="flex-1 text-center">
+          <span key={bucket} className="flex-auto text-center">
             {t(`park.idle.${bucket}.short`)}
           </span>
         )),
@@ -374,6 +375,6 @@ function Boxes({ repos, overview, context, complete, look, onOpen, onShow }: Box
           updates.length === 0 &&
           unlessUnread(boxes.bots.count, t('box.bots', { count: boxes.bots.failed })),
       })}
-    </KpiGrid>
+    </BoxRow>
   );
 }

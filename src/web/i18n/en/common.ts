@@ -110,6 +110,11 @@ export const common: typeof french = {
   'subset.error': 'List not loaded',
   'subset.forge': 'Open on the forge',
 
+  'age.minute': '{count}\u00a0min',
+  'age.hour': '{count}\u00a0h',
+  'age.day': '{count}\u00a0d',
+  'age.month': '{count}\u00a0mo',
+  'age.year': { one: '{count}\u00a0y', other: '{count}\u00a0y' },
   'box.todo.oldest': 'oldest: {ago}',
   'box.new.first': 'first visit: starts with the next one',
 

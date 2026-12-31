@@ -75,6 +75,29 @@ describe.each(['charts', 'bars', 'rings'] as const)('the boxes drawn as %s', (lo
     expect(empty.text).toContain('all done');
   });
 
+  test('put the sentence under the figure, whole on hover, then the drawing and its legend', () => {
+    const tiles = boxes(look).html.split('<button').slice(1);
+    expect(tiles).toHaveLength(6);
+    for (const tile of tiles) {
+      const at = ['sentence', 'drawing', 'legend'].map((level) =>
+        tile.indexOf(`data-box-${level}`)
+      );
+      expect(at[0]).toBeGreaterThan(-1);
+      expect(at).toEqual([...at].sort((a, b) => a - b));
+      // The line is cut with an ellipsis where the tile is narrow.
+      const [, title, sentence] =
+        /data-box-sentence="true"(?: title="([^"]*)")?[^>]*><bdi>(.*?)<\/bdi>/.exec(tile)!;
+      expect(title ?? '').toBe(sentence);
+    }
+  });
+
+  test('say their sentences in the few words that a narrow tile holds', () => {
+    const { overview, text } = boxes(look);
+    expect(text).toContain('oldest: 12 d');
+    expect(text).toMatch(/since Jan \d+, \d+:\d+ [AP]M/);
+    expect(text).toContain(`repos, incl. ${overview.boxes.ci_failed.first}`);
+  });
+
   test('do not say twice how many updates of robots are failing', () => {
     const { overview, text } = boxes(look);
     const { failed } = overview.charts.bots.parts;

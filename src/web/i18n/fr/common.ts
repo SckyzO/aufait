@@ -107,6 +107,11 @@ export const common = {
   'subset.error': 'Liste non chargée',
   'subset.forge': 'Ouvrir sur la forge',
 
+  'age.minute': '{count}\u00a0min',
+  'age.hour': '{count}\u00a0h',
+  'age.day': '{count}\u00a0j',
+  'age.month': '{count}\u00a0mois',
+  'age.year': { one: '{count}\u00a0an', other: '{count}\u00a0ans' },
   'box.todo.oldest': 'la plus ancienne\u00a0: {ago}',
   'box.new.first': 'première visite\u00a0: à partir de la prochaine',
 

@@ -11,8 +11,8 @@ export const stock = {
   'backlog.part.active': 'Actifs',
   'backlog.part.asleep': 'Endormis',
   'backlog.asleep.since': {
-    one: 'sans activité depuis {count} jour',
-    other: 'sans activité depuis {count} jours',
+    one: 'inactifs depuis {count}\u00a0j',
+    other: 'inactifs depuis {count}\u00a0j',
   },
 
   'backlog.line.title': 'Évolution du stock',
