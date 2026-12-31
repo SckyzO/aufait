@@ -19,6 +19,7 @@ import { OverviewSettings } from './overview.tsx';
 import { ReposPage } from './repos.tsx';
 import { RulesPage } from './rules.tsx';
 import { Section } from './section.tsx';
+import { SecurityPage } from './security.tsx';
 import { SourcesPage } from './sources.tsx';
 
 // A tab for each page that exists, and its line in the `Switch`.
@@ -29,6 +30,11 @@ const SECTIONS = [
   { path: '/settings/rules', label: 'settings.tab.rules', description: 'rules.description' },
   { path: '/settings/overview', label: 'overview.title', description: 'show.description' },
   { path: '/settings/alerts', label: 'settings.tab.alerts', description: 'alerts.description' },
+  {
+    path: '/settings/security',
+    label: 'settings.tab.security',
+    description: 'security.description',
+  },
 ] as const;
 
 const WEEKS = [4, 12, 26] as const satisfies Settings['general']['weeks'][];
@@ -83,6 +89,9 @@ export function SettingsPage({ settings, onChange }: SettingsPageProps) {
         </Route>
         <Route path="/settings/alerts">
           <AlertsPage settings={settings.alerts} onChange={(alerts) => onChange({ alerts })} />
+        </Route>
+        <Route path="/settings/security">
+          <SecurityPage />
         </Route>
         <Route>
           <GeneralPage settings={settings} onChange={onChange} />

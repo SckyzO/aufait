@@ -300,6 +300,31 @@ const SCREENS: Record<string, Screen> = {
       await expect(page.locator('[aria-invalid="true"]')).toBeVisible();
     },
   },
+  'the password, with a mistake': {
+    at: 'http://real:8080/settings/security',
+    act: async (page) => {
+      const [current, next, again] = await page.locator('input[type="password"]').all();
+      await current!.fill('the current password');
+      await next!.fill('another long password');
+      await again!.fill('another long passwort');
+      await page.locator('main button[type="submit"]').click();
+      await expect(page.locator('[aria-invalid="true"]')).toBeFocused();
+    },
+  },
+  'the other sessions to close': {
+    at: 'http://real:8080/settings/security',
+    act: async (page, say) => {
+      await page.route(/api\/session\/others/, (route) => route.fulfill({ json: { count: 2 } }));
+      await page.reload();
+      await page
+        .getByRole('button', {
+          name: say('Fermer les autres sessions', 'Close the other sessions'),
+        })
+        .click();
+      await expect(page.getByRole('alertdialog')).toBeVisible();
+    },
+  },
+  'no password in a demonstration': { at: 'http://demo:8080/settings/security' },
   'what the overview shows': { at: 'http://demo:8080/settings/overview' },
   'an overview with everything hidden': {
     at: 'http://demo:8080/settings/overview',

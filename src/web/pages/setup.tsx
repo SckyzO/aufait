@@ -2,13 +2,12 @@ import { AlertBanner, AuthLayout, Button, Input, PasswordInput } from '@sckyzo/c
 import { Layers } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
 import { useLocation } from 'wouter';
+import { PASSWORD_MIN } from '../../shared/api.ts';
 import type { Settings } from '../../shared/settings.ts';
 import { ApiError, usePreviewSettings, useSetup } from '../api.ts';
 import { errorText } from '../error-text.ts';
 import { useI18n } from '../i18n/index.ts';
 import { LanguageSelect } from '../parts/language-select.tsx';
-
-const MIN_PASSWORD = 12; // the server refuses a shorter one
 
 type Problem = { field: 'code' | 'password' | null; text: string };
 
@@ -36,8 +35,8 @@ export function SetupPage({ language }: { language: Settings['general']['languag
     }
     if (!submitted) return null;
     if (!code.trim()) return { field: 'code', text: t('setup.code.missing') };
-    if (password.length < MIN_PASSWORD) {
-      return { field: 'password', text: t('setup.password.short', { min: MIN_PASSWORD }) };
+    if (password.length < PASSWORD_MIN) {
+      return { field: 'password', text: t('setup.password.short', { min: PASSWORD_MIN }) };
     }
     return null;
   })();
@@ -50,7 +49,7 @@ export function SetupPage({ language }: { language: Settings['general']['languag
     setup.reset();
     setSubmitted(true);
     if (!code.trim()) return codeField.current?.focus();
-    if (password.length < MIN_PASSWORD) return passwordField.current?.focus();
+    if (password.length < PASSWORD_MIN) return passwordField.current?.focus();
     // Not a callback of `mutate`: this page is gone by the time the session is read again.
     void setup.mutateAsync({ code: code.trim(), password, language }).then(
       // A new instance has nothing to show until it has a source.
@@ -96,7 +95,7 @@ export function SetupPage({ language }: { language: Settings['general']['languag
           <PasswordInput
             ref={passwordField}
             label={t('password')}
-            description={t('setup.password.help', { min: MIN_PASSWORD })}
+            description={t('setup.password.help', { min: PASSWORD_MIN })}
             name="password"
             autoComplete="new-password"
             required

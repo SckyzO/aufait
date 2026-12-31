@@ -17,7 +17,7 @@ import type { Logger } from './log.ts';
 import { cyclesRoutes } from './routes/cycles.ts';
 import { marksRoutes } from './routes/marks.ts';
 import { reposRoutes } from './routes/repos.ts';
-import { logoutRoute, signInRoutes } from './routes/session.ts';
+import { sessionRoutes } from './routes/session.ts';
 import { settingsRoutes } from './routes/settings.ts';
 import { type SourceAccess, sourcesRoutes } from './routes/sources.ts';
 import { spacesRoutes } from './routes/spaces.ts';
@@ -132,12 +132,10 @@ export function createApp(deps: {
     });
   });
 
-  if (mode === 'password') {
-    const clientOf = createClientAddress(env.trustedProxies);
-    const clientAddress = (c: Context) =>
-      clientOf(remoteAddress(c), c.req.header('X-Forwarded-For'));
-    app.route('/api', signInRoutes({ ...deps, clientAddress }));
-  }
+  const clientOf = createClientAddress(env.trustedProxies);
+  const clientAddress = (c: Context) => clientOf(remoteAddress(c), c.req.header('X-Forwarded-For'));
+  const session = mode === 'password' ? sessionRoutes({ ...deps, clientAddress }) : null;
+  if (session) app.route('/api', session.signedOut);
 
   // The rest of the API needs to be signed in. The interface does not: it has no
   // data, and holds the form, or explains why the proxy is refused.
@@ -146,7 +144,7 @@ export function createApp(deps: {
     await next();
   });
 
-  if (mode === 'password') app.route('/api', logoutRoute(stores));
+  if (session) app.route('/api', session.signedIn);
   app.route('/api', settingsRoutes(stores));
   app.route('/api', viewRoutes(deps));
   app.route('/api', marksRoutes(deps));

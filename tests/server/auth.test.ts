@@ -65,6 +65,32 @@ function start({
   return { app, db, stores, written, state, send, login, setup, session };
 }
 
+/** A request whose body only leaves when told to: it has passed the first checks by then. */
+function hold({ app }: ReturnType<typeof start>, path: string, body: unknown, Cookie: string) {
+  let end!: () => void;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      end = () => {
+        controller.enqueue(new TextEncoder().encode(JSON.stringify(body)));
+        controller.close();
+      };
+    },
+  });
+  const init = {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Content-Length': '1', Cookie },
+    body: stream,
+    duplex: 'half',
+  };
+  const answer = Promise.resolve(app.request(new Request(`http://localhost${path}`, init)));
+  return {
+    release() {
+      end();
+      return answer;
+    },
+  };
+}
+
 const cookieOf = (res: Response) => (res.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
 
 describe('password', () => {
@@ -413,6 +439,318 @@ test('after a logout, the cookie is worth nothing', async () => {
   expect((await send('GET', '/api/settings', undefined, { Cookie: other })).status).toBe(200);
 });
 
+describe('changing the password', () => {
+  const NEXT = 'another long password';
+  const WRONG = 'not the password at all';
+
+  async function signedIn() {
+    const server = start({ hash: passwordHash });
+    const open = async () => cookieOf(await server.login(PASSWORD));
+    const change = (Cookie: string, body: unknown = { current: PASSWORD, next: NEXT }) =>
+      server.send('POST', '/api/session/password', body, { Cookie });
+    const settings = async (Cookie: string) =>
+      (await server.send('GET', '/api/settings', undefined, { Cookie })).status;
+    const matches = (password: string) => verifyPassword(password, server.stores.auth.hash());
+    const events = () => server.written.map((line) => JSON.parse(line).event);
+    /** Runs once a change has read the password to check, long before it has hashed the new one. */
+    const whileHashing = <T>(run: () => T): Promise<T> => {
+      const { hash } = server.stores.auth;
+      return new Promise((resolve) => {
+        server.stores.auth.hash = () => {
+          server.stores.auth.hash = hash;
+          setImmediate(() => resolve(run()));
+          return hash();
+        };
+      });
+    };
+    const mine = await open();
+    return { ...server, open, change, settings, matches, events, whileHashing, mine };
+  }
+
+  test('gives a new session, and ends all those opened before', async () => {
+    const { open, change, settings, matches, login, mine } = await signedIn();
+    const other = await open();
+    const res = await change(mine);
+    expect(res.status).toBe(204);
+    expect(res.headers.get('set-cookie')).toMatch(/; Max-Age=2592000; Path=\/; HttpOnly/);
+    const renewed = cookieOf(res);
+    expect(renewed).not.toBe(mine);
+    expect(await Promise.all([other, mine, renewed].map(settings))).toEqual([401, 401, 200]);
+    expect(await matches(NEXT)).toBe(true);
+    expect((await login(PASSWORD)).status).toBe(401);
+    expect((await login(NEXT)).status).toBe(204);
+  });
+
+  // `unauthorized` would tell the interface that the session is over.
+  test('a wrong current password is refused, and the session goes on', async () => {
+    const { change, settings, matches, mine } = await signedIn();
+    const res = await change(mine, { current: WRONG, next: NEXT });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({ error: 'wrong_password' });
+    expect(res.headers.has('set-cookie')).toBe(false);
+    expect(await settings(mine)).toBe(200);
+    expect(await matches(PASSWORD)).toBe(true);
+  });
+
+  test('it needs a session', async () => {
+    const { change, matches } = await signedIn();
+    expect((await change('aufait_session=abc')).status).toBe(401);
+    expect(await matches(PASSWORD)).toBe(true);
+  });
+
+  test.each([
+    [{ current: PASSWORD, next: 'elevenchars' }],
+    [{ current: PASSWORD, next: 123456789012 }],
+    [{ current: PASSWORD }],
+    [{ next: NEXT }],
+    [null],
+  ])('%o is an invalid input, and no attempt', async (body) => {
+    const { change, mine } = await signedIn();
+    for (let i = 0; i < 6; i++) expect((await change(mine, body)).status).toBe(400);
+  });
+
+  // Otherwise a stolen session would give five more attempts.
+  test('its failures and those of the sign-in count together', async () => {
+    const { state, login, change, settings, mine } = await signedIn();
+    for (let i = 0; i < 3; i++) expect((await login(WRONG)).status).toBe(401);
+    for (let i = 0; i < 2; i++) {
+      expect((await change(mine, { current: WRONG, next: NEXT })).status).toBe(422);
+    }
+    for (const blocked of [await login(PASSWORD), await change(mine)]) {
+      expect(blocked.status).toBe(429);
+      expect(blocked.headers.get('retry-after')).toBe('30');
+      expect(await blocked.json()).toEqual({ error: 'throttled', retryAfter: 30 });
+    }
+    expect(await settings(mine)).toBe(200);
+    state.now += 30 * S;
+    expect((await change(mine)).status).toBe(204);
+    // A success starts again from nothing.
+    for (let i = 0; i < 5; i++) expect((await login(WRONG)).status).toBe(401);
+  }, 20_000);
+
+  test('what a blocked address sends is not read', async () => {
+    const { app, login, mine } = await signedIn();
+    for (let i = 0; i < 5; i++) await login(WRONG);
+    const request = new Request('http://localhost/api/session/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': '1', Cookie: mine },
+      body: '{',
+    });
+    expect((await app.request(request)).status).toBe(429);
+    expect(request.bodyUsed).toBe(false);
+  }, 20_000);
+
+  test('a burst on both routes waits in a single queue', async () => {
+    const { login, change, events, mine } = await signedIn();
+    const all = await Promise.all(
+      Array.from({ length: 10 }, (_, i) =>
+        i % 2 ? login(WRONG) : change(mine, { current: WRONG, next: NEXT })
+      )
+    );
+    const tried = all.filter((res) => res.status !== 429);
+    // The room of one: two queues would take twice the memory.
+    expect(tried).toHaveLength(4);
+    expect(events()).toHaveLength(tried.length);
+  }, 20_000);
+
+  // Nothing waits in the queue here: the limit alone stops them.
+  test.each(['/api/login', '/api/session/password'])(
+    '%s: bodies held back, then sent one by one, get five attempts at most',
+    async (path) => {
+      const server = await signedIn();
+      const body = { password: WRONG, current: WRONG, next: NEXT };
+      const all = Array.from({ length: 10 }, () => hold(server, path, body, server.mine));
+      const statuses: number[] = [];
+      for (const { release } of all) statuses.push((await release()).status);
+      const wrong = path === '/api/login' ? 401 : 422;
+      expect(statuses).toEqual([...Array<number>(5).fill(wrong), ...Array<number>(5).fill(429)]);
+      expect(server.events()).toHaveLength(5);
+    },
+    20_000
+  );
+
+  test('a sign-in with the old password, sent meanwhile, is refused', async () => {
+    const { db, login, change, whileHashing, mine } = await signedIn();
+    const late = whileHashing(() => login(PASSWORD));
+    expect((await change(mine)).status).toBe(204);
+    expect((await late).status).toBe(401);
+    expect(db.prepare('SELECT count(*) AS count FROM sessions').get()).toEqual({ count: 1 });
+  });
+
+  test('two at the same time: one wins, the other is refused', async () => {
+    const { change, matches, settings, mine } = await signedIn();
+    const passwords = [NEXT, 'yet another long password'];
+    const all = await Promise.all(
+      passwords.map((next) => change(mine, { current: PASSWORD, next }))
+    );
+    expect(all.map((res) => res.status).sort()).toEqual([204, 422]);
+    const winner = all.findIndex((res) => res.status === 204);
+    expect(await matches(passwords[winner]!)).toBe(true);
+    expect(await settings(cookieOf(all[winner]!))).toBe(200);
+    expect(all[1 - winner]!.headers.has('set-cookie')).toBe(false);
+  });
+
+  test('a password that changed since it was checked is not written over', async () => {
+    const { stores, change, events, whileHashing, mine } = await signedIn();
+    const { hash, setHash } = stores.auth;
+    void whileHashing(() => setHash('written meanwhile'));
+    const res = await change(mine);
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({ error: 'wrong_password' });
+    expect(res.headers.has('set-cookie')).toBe(false);
+    expect(hash()).toBe('written meanwhile');
+    expect(events()).toEqual(['password_change_failed']);
+  });
+
+  // Otherwise it would come back to life, with a new cookie of 30 days.
+  test('a session that signs out meanwhile stays closed, and changes nothing', async () => {
+    const { send, change, settings, matches, events, whileHashing, mine } = await signedIn();
+    const out = whileHashing(() => send('POST', '/api/logout', {}, { Cookie: mine }));
+    const res = await change(mine);
+    expect((await out).status).toBe(204);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: 'unauthorized' });
+    expect(res.headers.has('set-cookie')).toBe(false);
+    expect(await matches(PASSWORD)).toBe(true);
+    expect(await settings(mine)).toBe(401);
+    expect(events()).toEqual([]);
+  });
+
+  test.each(['the hashing', 'its body'])(
+    'a session closed by another one during %s does not shut that one out',
+    async (moment) => {
+      const server = await signedIn();
+      const { open, send, change, settings, matches, whileHashing, mine } = server;
+      const theirs = await open();
+      const close = () => send('DELETE', '/api/session/others', {}, { Cookie: mine });
+      let res: Response;
+      if (moment === 'the hashing') {
+        const closed = whileHashing(close);
+        res = await change(theirs);
+        expect((await closed).status).toBe(204);
+      } else {
+        const body = { current: PASSWORD, next: NEXT };
+        const { release } = hold(server, '/api/session/password', body, theirs);
+        expect((await close()).status).toBe(204);
+        res = await release();
+      }
+      expect(res.status).toBe(401);
+      expect(res.headers.has('set-cookie')).toBe(false);
+      expect(await matches(PASSWORD)).toBe(true);
+      expect(await Promise.all([mine, theirs].map(settings))).toEqual([200, 401]);
+    }
+  );
+
+  // The last write, then the very end, once all of them seem done.
+  test.each(['sessions', 'COMMIT'])('a disk full at %s changes nothing', async (at) => {
+    const { db, open, change, settings, matches, mine } = await signedIn();
+    const other = await open();
+    const exec = db.exec.bind(db);
+    if (at === 'COMMIT') {
+      db.exec = (sql) => {
+        if (sql === 'COMMIT') throw new Error('database or disk is full');
+        exec(sql);
+      };
+    } else {
+      exec(`CREATE TRIGGER full BEFORE INSERT ON ${at} BEGIN SELECT RAISE(ABORT, 'full'); END`);
+    }
+    const res = await change(mine);
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'internal' });
+    expect(res.headers.has('set-cookie')).toBe(false);
+    expect(await matches(PASSWORD)).toBe(true);
+    expect(await Promise.all([mine, other].map(settings))).toEqual([200, 200]);
+  });
+
+  // As at the sign-in: whoever knows the password must not be kept out by a full disk.
+  test('the right password starts the count again, even if nothing can be written', async () => {
+    const { db, login, change, mine } = await signedIn();
+    db.exec("CREATE TRIGGER full BEFORE INSERT ON auth BEGIN SELECT RAISE(ABORT, 'full'); END");
+    for (let i = 0; i < 6; i++) expect((await change(mine)).status).toBe(500);
+    db.exec('DROP TRIGGER full');
+    expect((await login(PASSWORD)).status).toBe(204);
+  }, 20_000);
+
+  test('the log says who tried and who changed it, never what was typed', async () => {
+    const { app, db, state, written, login, change, mine } = await signedIn();
+    state.address = '::ffff:192.0.2.7';
+    await login(WRONG);
+    await change(mine, { current: WRONG, next: NEXT });
+    await change(mine, { current: PASSWORD, next: 'tooshort' });
+    await app.request('/api/session/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: mine },
+      body: 'hunter2hunter2',
+    });
+    db.exec("CREATE TRIGGER full BEFORE INSERT ON auth BEGIN SELECT RAISE(ABORT, 'full'); END");
+    await change(mine);
+    db.exec('DROP TRIGGER full');
+    const Cookie = cookieOf(await change(mine));
+    expect(written.map((line) => JSON.parse(line))).toMatchObject([
+      { level: 'warn', event: 'login_failed', address: '192.0.2.7' },
+      { level: 'warn', event: 'password_change_failed', address: '192.0.2.7' },
+      { level: 'error', event: 'request_failed' },
+      { level: 'info', event: 'password_changed', address: '192.0.2.7' },
+    ]);
+    const ids = [mine, Cookie].map((cookie) => cookie.split('=')[1]!);
+    for (const secret of [WRONG, PASSWORD, NEXT, 'tooshort', 'hunter2', 'scrypt$', ...ids]) {
+      expect(written.join('\n')).not.toContain(secret);
+    }
+  });
+});
+
+describe('the other sessions', () => {
+  const others = async (server: ReturnType<typeof start>, Cookie: string) =>
+    (await server.send('GET', '/api/session/others', undefined, { Cookie })).json();
+  const close = (server: ReturnType<typeof start>, Cookie: string) =>
+    server.send('DELETE', '/api/session/others', {}, { Cookie });
+
+  test('are counted without this one, nor those that have expired', async () => {
+    const server = start({ hash: passwordHash });
+    const { state, login } = server;
+    await login(PASSWORD);
+    state.now += D;
+    const mine = cookieOf(await login(PASSWORD));
+    expect(await others(server, mine)).toEqual({ count: 1 });
+    await login(PASSWORD);
+    expect(await others(server, mine)).toEqual({ count: 2 });
+    // The first one expires, and nothing has erased it yet.
+    state.now = NOW + 30 * D;
+    expect(await others(server, mine)).toEqual({ count: 1 });
+  });
+
+  test('are closed together, and this one goes on', async () => {
+    const server = start({ hash: passwordHash });
+    const { login, session } = server;
+    const theirs = [cookieOf(await login(PASSWORD)), cookieOf(await login(PASSWORD))];
+    const mine = cookieOf(await login(PASSWORD));
+    const res = await close(server, mine);
+    expect(res.status).toBe(204);
+    expect(res.headers.has('set-cookie')).toBe(false);
+    for (const Cookie of theirs)
+      expect(await session({ Cookie })).toMatchObject({ state: 'login' });
+    expect(await session({ Cookie: mine })).toMatchObject({ state: 'open' });
+    expect(await others(server, mine)).toEqual({ count: 0 });
+  });
+
+  test('need a session to be counted or closed', async () => {
+    const server = start({ hash: passwordHash });
+    const mine = cookieOf(await server.login(PASSWORD));
+    const made = 'aufait_session=abc';
+    expect(await others(server, made)).toEqual({ error: 'unauthorized' });
+    expect((await close(server, made)).status).toBe(401);
+    expect(await server.session({ Cookie: mine })).toMatchObject({ state: 'open' });
+  });
+});
+
+test('a demonstration has no password to change, and no sessions', async () => {
+  const { send } = start({ env: { DEMO: '1' } });
+  const body = { current: PASSWORD, next: 'another long password' };
+  expect((await send('POST', '/api/session/password', body)).status).toBe(404);
+  expect((await send('GET', '/api/session/others')).status).toBe(404);
+  expect((await send('DELETE', '/api/session/others', {})).status).toBe(404);
+});
+
 test('the log names the address of a failure, never what was typed', async () => {
   const { app, state, written, setup, login } = start();
   state.address = '::ffff:192.0.2.1';
@@ -573,6 +911,8 @@ describe('behind an authentication proxy', () => {
       if (user !== undefined) req.setHeader('Remote-User', user);
       req.setHeader('Content-Type', 'application/json');
       req.setHeader('Cookie', 'aufait_session=abc');
+      // Node does it by itself for a POST, not for a DELETE.
+      if (method !== 'GET') req.setHeader('Transfer-Encoding', 'chunked');
       req.end(method === 'GET' ? undefined : '{}');
       const [res] = (await once(req, 'response')) as [IncomingMessage];
       let body = '';
@@ -642,8 +982,11 @@ describe('behind an authentication proxy', () => {
 
   test('there is no password to set or to give', async () => {
     const { send } = await open('10.0.0.2');
-    for (const path of ['/api/setup', '/api/login', '/api/logout']) {
+    for (const path of ['/api/setup', '/api/login', '/api/logout', '/api/session/password']) {
       expect((await send(path, 'someone', 'POST')).status).toBe(404);
+    }
+    for (const method of ['GET', 'DELETE']) {
+      expect((await send('/api/session/others', 'someone', method)).status).toBe(404);
     }
   });
 });
