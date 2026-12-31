@@ -58,6 +58,14 @@ describe('the repositories', () => {
     expect((await list()).map(({ follow }) => follow)).toEqual(['full', 'full', null]);
   });
 
+  test('one followed in full that is shown again is read at once', async () => {
+    const { choose, collector, stores, host } = await start();
+    stores.forge.replaceItems(`${host}/1`, [], NOW);
+    await choose(1, { follow: 'hidden' });
+    await choose(1, { follow: 'auto' });
+    expect(collector.requested).toEqual(['1']);
+  });
+
   test('a choice keeps the other one', async () => {
     const { choose } = await start();
     await choose(1, { pinned: true });
@@ -142,7 +150,8 @@ test('a demonstration lets a repository be hidden and shown again, and nothing e
     body: { follow: null, choice: { follow: 'hidden' } },
   });
   expect((await todo()).map((row) => row.repoId)).not.toContain(repoId);
-  expect((await send('PATCH', at, { follow: 'auto' })).status).toBe(200);
+  // Nobody would ever read it again: it must not wait for that.
+  expect(await send('PATCH', at, { follow: 'auto' })).toMatchObject({ body: { read: true } });
   expect(await todo()).toEqual(before);
 
   // What it would not show is refused, rather than saved to no effect.

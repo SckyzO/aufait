@@ -52,7 +52,7 @@ export function reposRoutes(deps: {
     const { space = 'auto' } = choice.data;
     const known = () => stores.spaces.all().some((one) => one.id === space);
     if (space !== 'auto' && space !== 'none' && !known()) throw new HTTPException(400);
-    stores.forge.choose(id, choice.data);
+    stores.forge.choose(id, choice.data, { reread: access !== null });
     const chosen = find()!;
     if (access && choice.data.follow && chosen.follow === 'full' && !chosen.read) {
       access.collector.request(chosen.sourceId);
