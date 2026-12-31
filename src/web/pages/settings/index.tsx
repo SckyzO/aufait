@@ -1,23 +1,24 @@
 import {
   AppearanceSettings,
-  Button,
   COSMOS_SYSTEM_THEME,
   COSMOS_THEMES,
   FormRow,
   PageHeader,
-  SectionCard,
   SegmentedControl,
+  Select,
   Tabs,
 } from '@sckyzo/cosmos-react';
-import type { ReactNode } from 'react';
 import { Route, Switch, useLocation, useSearch } from 'wouter';
 import { DEFAULT_SETTINGS, type Settings } from '../../../shared/settings.ts';
 import type { SettingsChange } from '../../api.ts';
 import { pageHref } from '../../filter.ts';
-import { useI18n } from '../../i18n/index.ts';
+import { type Key, useI18n } from '../../i18n/index.ts';
 import { LanguageSelect } from '../../parts/language-select.tsx';
 import { AlertsPage } from './alerts.tsx';
+import { OverviewSettings } from './overview.tsx';
 import { ReposPage } from './repos.tsx';
+import { RulesPage } from './rules.tsx';
+import { Section } from './section.tsx';
 import { SourcesPage } from './sources.tsx';
 
 // A tab for each page that exists, and its line in the `Switch`.
@@ -25,10 +26,20 @@ const SECTIONS = [
   { path: '/settings', label: 'settings.general', description: 'settings.description' },
   { path: '/settings/sources', label: 'settings.tab.sources', description: 'sources.description' },
   { path: '/settings/repos', label: 'settings.tab.repos', description: 'repos.description' },
+  { path: '/settings/rules', label: 'settings.tab.rules', description: 'rules.description' },
+  { path: '/settings/overview', label: 'overview.title', description: 'show.description' },
   { path: '/settings/alerts', label: 'settings.tab.alerts', description: 'alerts.description' },
 ] as const;
 
 const WEEKS = [4, 12, 26] as const satisfies Settings['general']['weeks'][];
+
+const HOMES: { value: Settings['general']['home']; label: Key }[] = [
+  { value: 'overview', label: 'overview.title' },
+  { value: 'inbox', label: 'inbox.title' },
+  { value: 'repos', label: 'repos.title' },
+  { value: 'stock', label: 'backlog.title' },
+  { value: 'bots', label: 'bots.title' },
+];
 
 type SettingsPageProps = { settings: Settings; onChange: (change: SettingsChange) => void };
 
@@ -61,6 +72,15 @@ export function SettingsPage({ settings, onChange }: SettingsPageProps) {
         <Route path="/settings/repos">
           <ReposPage settings={settings.repos} onChange={(repos) => onChange({ repos })} />
         </Route>
+        <Route path="/settings/rules">
+          <RulesPage settings={settings.rules} onChange={(rules) => onChange({ rules })} />
+        </Route>
+        <Route path="/settings/overview">
+          <OverviewSettings
+            settings={settings.overview}
+            onChange={(overview) => onChange({ overview })}
+          />
+        </Route>
         <Route path="/settings/alerts">
           <AlertsPage settings={settings.alerts} onChange={(alerts) => onChange({ alerts })} />
         </Route>
@@ -90,6 +110,22 @@ function GeneralPage({ settings, onChange }: SettingsPageProps) {
             value={general.language}
             onChange={(language) => changeGeneral({ language })}
           />
+        </FormRow>
+        <FormRow label={t('settings.home')} description={t('settings.home.help')}>
+          {({ labelId, descriptionId }) => (
+            <Select
+              fullWidth={false}
+              aria-labelledby={labelId}
+              aria-describedby={descriptionId}
+              value={general.home}
+              options={HOMES.map(({ value, label }) => ({ value, label: t(label) }))}
+              onChange={(event) =>
+                changeGeneral({
+                  home: HOMES.find((one) => one.value === event.target.value)?.value,
+                })
+              }
+            />
+          )}
         </FormRow>
         <FormRow label={t('settings.weeks')} description={t('settings.weeks.help')}>
           <SegmentedControl
@@ -133,29 +169,5 @@ function GeneralPage({ settings, onChange }: SettingsPageProps) {
         </FormRow>
       </Section>
     </>
-  );
-}
-
-type SectionProps = { title: string; onReset: () => void; children: ReactNode };
-
-function Section({ title, onReset, children }: SectionProps) {
-  const { t } = useI18n();
-  return (
-    <SectionCard
-      as="h2"
-      title={title}
-      action={
-        <Button
-          variant="link"
-          size="sm"
-          aria-label={t('settings.reset.label', { section: title })}
-          onClick={onReset}
-        >
-          {t('settings.reset')}
-        </Button>
-      }
-    >
-      <div className="grid gap-6">{children}</div>
-    </SectionCard>
   );
 }

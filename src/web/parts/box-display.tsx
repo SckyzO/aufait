@@ -16,8 +16,26 @@ const TRIGGER =
 
 type DisplayButtonProps = { look: Look; onLook: (look: Look) => void };
 
+/** The choices themselves, here and in the settings. */
+export function LookPicker({ look, onLook }: DisplayButtonProps) {
+  const { t } = useI18n();
+  return (
+    <OptionPicker
+      aria-label={t('display.title')}
+      cols={3}
+      options={LOOKS.map(({ id, icon: Icon }) => ({
+        id,
+        label: t(`display.${id}`),
+        preview: <Icon aria-hidden="true" className="size-6" />,
+      }))}
+      value={look}
+      onChange={(id) => onLook(LOOKS.find((one) => one.id === id)!.id)}
+    />
+  );
+}
+
 /** What the boxes draw. The change shows at once, and is kept with the other settings. */
-export function DisplayButton({ look, onLook }: DisplayButtonProps) {
+export function DisplayButton(props: DisplayButtonProps) {
   const { t } = useI18n();
   return (
     <Popover>
@@ -29,17 +47,7 @@ export function DisplayButton({ look, onLook }: DisplayButtonProps) {
         <p aria-hidden="true" className="mb-2 text-sm font-medium">
           {t('display.title')}
         </p>
-        <OptionPicker
-          aria-label={t('display.title')}
-          cols={3}
-          options={LOOKS.map(({ id, icon: Icon }) => ({
-            id,
-            label: t(`display.${id}`),
-            preview: <Icon aria-hidden="true" className="size-6" />,
-          }))}
-          value={look}
-          onChange={(id) => onLook(LOOKS.find((one) => one.id === id)!.id)}
-        />
+        <LookPicker {...props} />
       </Popover.Content>
     </Popover>
   );

@@ -45,6 +45,14 @@ import { Search } from './parts/search.tsx';
 import { MarksProvider } from './parts/undo-toast.tsx';
 import { rememberSettings } from './remembered.ts';
 
+const HOMES = {
+  overview: '/overview',
+  inbox: '/inbox',
+  repos: '/repos',
+  stock: '/repos/stock',
+  bots: '/bots',
+} as const satisfies Record<Settings['general']['home'], string>;
+
 // What leaves the dashboard opens beside it, and does not learn the address of the instance.
 const AppLink = (props: LinkComponentProps) =>
   /^https?:/.test(props.href) ? (
@@ -76,7 +84,12 @@ export function App() {
         <ChartLabelsProvider labels={LANGUAGES[lang].charts}>
           <LinkProvider component={AppLink}>
             {session.data ? (
-              <Screen session={session.data} settings={settings.data} loadError={settings.error} />
+              <Screen
+                session={session.data}
+                settings={settings.data}
+                isRead={settings.isRead}
+                loadError={settings.error}
+              />
             ) : (
               <main className="grid min-h-screen place-items-center">
                 <h1 className="sr-only">aufait</h1>
@@ -98,7 +111,12 @@ export function App() {
   );
 }
 
-type ScreenProps = { session: Session; settings: Settings; loadError: Error | null };
+type ScreenProps = {
+  session: Session;
+  settings: Settings;
+  isRead: boolean;
+  loadError: Error | null;
+};
 
 function Screen(props: ScreenProps) {
   switch (props.session.state) {
@@ -111,7 +129,7 @@ function Screen(props: ScreenProps) {
   }
 }
 
-function Dashboard({ session, settings, loadError }: ScreenProps) {
+function Dashboard({ session, settings, isRead, loadError }: ScreenProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const [path] = useLocation();
@@ -122,14 +140,15 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
   const [onSettings] = useRoute('/settings/*?');
   const [onInbox] = useRoute('/inbox');
   const filter = readFilter(search, settings.general.weeks);
-  const overview = useOverview(filter, !onInbox);
+  const isAt = (page: string) => path === page || path.startsWith(`${page}/`);
   const lists = useInbox(filter, onInbox);
+  // On the way to the home page, nothing is read yet: the page asks when it is there.
+  const overview = useOverview(filter, !onInbox && PAGES.some((page) => isAt(page.path)));
   // Each page reads its own figures. Until they are there, the badge keeps the number of the other.
   const listed = lists.data?.todo.length;
   const counted = overview.data?.boxes.todo.count;
   const todo = (onInbox ? (listed ?? counted) : (counted ?? listed)) ?? 0;
-  const isAt = (page: string) => path === page || path.startsWith(`${page}/`);
-  // An unknown address is on its way to the overview, the first of the pages.
+  // An unknown address is on its way to the home page: until then, the first of the pages.
   const current = PAGES.find((page) => isAt(page.path)) ?? PAGES[0]!;
 
   const problems = [
@@ -207,6 +226,7 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
                 <OverviewPage
                   defaultWeeks={settings.general.weeks}
                   look={settings.overview.boxes}
+                  hidden={settings.overview.hidden}
                   onLook={(boxes) => save.mutate({ overview: { boxes } })}
                 />
               </Route>
@@ -226,7 +246,11 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
                 <SettingsPage settings={settings} onChange={save.mutate} />
               </Route>
               <Route>
-                <Redirect to={pageHref('/overview', search)} replace />
+                {isRead ? (
+                  <Redirect to={pageHref(HOMES[settings.general.home], search)} replace />
+                ) : (
+                  <LoadingState />
+                )}
               </Route>
             </Switch>
           </MarksProvider>

@@ -4,7 +4,10 @@ export const inbox = {
   'inbox.waiting': 'J’attends',
   'inbox.snoozed': 'Reportés',
   'inbox.hidden': 'Masqués',
-  'inbox.waiting.desc': 'La prochaine action est de leur côté. Relance conseillée après 14 jours.',
+  'inbox.waiting.desc': {
+    one: 'La prochaine action est de leur côté. Relance conseillée après {count} jour.',
+    other: 'La prochaine action est de leur côté. Relance conseillée après {count} jours.',
+  },
   'inbox.new.desc': 'Depuis le {date}',
   'inbox.snoozed.desc': 'Reviennent à leur date, ou plus tôt si quelque chose t’y attend',
   'inbox.hidden.desc': 'Ils ne reviennent jamais d’eux-mêmes',

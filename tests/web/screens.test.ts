@@ -5,7 +5,7 @@ import { expect, test } from 'vitest';
 import { Router } from 'wouter';
 import { createDemo } from '../../src/demo/dataset.ts';
 import { buildView } from '../../src/rules/view.ts';
-import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
+import { DEFAULT_SETTINGS, type Settings } from '../../src/shared/settings.ts';
 import { createClient } from '../../src/web/api.ts';
 import { App } from '../../src/web/app.tsx';
 import { createI18n, I18nContext } from '../../src/web/i18n/index.ts';
@@ -35,13 +35,14 @@ function screen(
   data: ReturnType<typeof view>,
   failed = false,
   context = data.overview(),
-  ssrContext: { redirectTo?: string } = {}
+  ssrContext: { redirectTo?: string } = {},
+  home: Settings['general']['home'] = 'overview'
 ) {
   const client = createClient();
   client.setQueryData(['session'], { state: 'open', demo: true, mode: 'demo' });
   client.setQueryData(['settings'], {
     ...DEFAULT_SETTINGS,
-    general: { language: 'en', weeks: 12 },
+    general: { ...DEFAULT_SETTINGS.general, language: 'en', weeks: 12, home },
   });
   const received = { updatedAt: NOW + 5 * 60_000 };
   client.setQueryData(['figures', '/api/overview?weeks=12'], data.overview(), received);
@@ -299,6 +300,24 @@ test('the reason of a quiet repository names the threshold chosen', () => {
   const html = screen('/overview', { ...data, overview: () => figures });
   expect(html).toContain('idle for 30 days');
   expect(html).not.toContain('idle for 90 days');
+});
+
+// A home without a page would send the address back to itself, for ever.
+test.each([
+  ['overview', '/overview'],
+  ['inbox', '/inbox'],
+  ['repos', '/repos'],
+  ['stock', '/repos/stock'],
+  ['bots', '/bots'],
+] as const)('the home page %s is %s, and stays there', (home, path) => {
+  const data = view('normal');
+  const leads = (from: string) => {
+    const context: { redirectTo?: string } = {};
+    screen(from, data, false, data.overview(), context, home);
+    return context.redirectTo;
+  };
+  expect(leads('/')).toBe(path);
+  expect(leads(path)).toBeUndefined();
 });
 
 test('the sidebar and the title of the bar follow the list of pages', () => {

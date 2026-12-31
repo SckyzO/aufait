@@ -49,7 +49,7 @@ function boxes(look: Settings['overview']['boxes'], variant: 'normal' | 'empty' 
     lateMinutes: 120,
     demo: true,
   }).overview();
-  const props = { overview, look, onOpen: () => {}, complete: true };
+  const props = { overview, look, onOpen: () => {}, complete: true, hidden: [] };
   const html = renderToStaticMarkup(
     h(I18nContext, { value: createI18n('en'), children: h(Boxes, props) })
   );

@@ -1,9 +1,9 @@
 import { EmptyState, Link, SectionCard } from '@sckyzo/cosmos-react';
-import { Check, CircleHelp } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { Check, CircleHelp, EyeOff } from 'lucide-react';
+import { Children, type ReactNode, useState } from 'react';
 import { useSearch } from 'wouter';
 import type { Overview, SubsetKey } from '../../shared/api.ts';
-import type { Settings } from '../../shared/settings.ts';
+import { OVERVIEW_BLOCKS, type OverviewBlock, type Settings } from '../../shared/settings.ts';
 import { useOverview } from '../api.ts';
 import { type Filter, pageHref, type Weeks } from '../filter.ts';
 import { type I18n, useI18n } from '../i18n/index.ts';
@@ -23,10 +23,11 @@ import { WeeksSwitch } from '../parts/weeks-switch.tsx';
 type OverviewPageProps = {
   defaultWeeks: Weeks;
   look: Settings['overview']['boxes'];
+  hidden: Settings['overview']['hidden'];
   onLook: (look: Settings['overview']['boxes']) => void;
 };
 
-export function OverviewPage({ defaultWeeks, look, onLook }: OverviewPageProps) {
+export function OverviewPage({ defaultWeeks, look, hidden, onLook }: OverviewPageProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const [open, setOpen] = useState<SubsetKey | null>(null);
@@ -68,7 +69,13 @@ export function OverviewPage({ defaultWeeks, look, onLook }: OverviewPageProps) 
     >
       {overview && (
         <>
-          <Figures overview={overview} onOpen={setOpen} complete={complete} look={look} />
+          <Figures
+            overview={overview}
+            onOpen={setOpen}
+            complete={complete}
+            look={look}
+            hidden={hidden}
+          />
           <SubsetDrawer
             subset={open}
             context={overview}
@@ -94,36 +101,75 @@ type FiguresProps = {
   onOpen: OpenSubset;
   complete: boolean;
   look: Settings['overview']['boxes'];
+  hidden: Settings['overview']['hidden'];
 };
 
-function Figures({ overview, onOpen, complete, look }: FiguresProps) {
+function Figures({ overview, onOpen, complete, look, hidden }: FiguresProps) {
+  const shows = (block: OverviewBlock) => !hidden.includes(block);
+  if (!OVERVIEW_BLOCKS.some(shows)) return <NothingShown />;
+  const boxes = (['todo', 'new', 'nudge', 'ci_failed', 'bots', 'tickets'] as const).some(shows);
+
   return (
     <>
-      <Boxes overview={overview} onOpen={onOpen} complete={complete} look={look} />
-      <Row columns="lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
-        <Todo overview={overview} calm={complete && isCalm(overview)} />
-        <FlowChart overview={overview} onOpen={onOpen} />
-      </Row>
-      <Row columns="lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <RepoMap overview={overview} onOpen={onOpen} complete={complete} />
-        <NextRepos
-          repos={overview.repos}
-          watchDays={overview.rules.watchDays}
+      {boxes && (
+        <Boxes
+          overview={overview}
           onOpen={onOpen}
           complete={complete}
+          look={look}
+          hidden={hidden}
         />
+      )}
+      <Row columns="lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+        {shows('todo_list') && <Todo overview={overview} calm={complete && isCalm(overview)} />}
+        {shows('flow') && <FlowChart overview={overview} onOpen={onOpen} />}
+      </Row>
+      <Row columns="lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+        {shows('map') && <RepoMap overview={overview} onOpen={onOpen} complete={complete} />}
+        {shows('next') && (
+          <NextRepos
+            repos={overview.repos}
+            watchDays={overview.rules.watchDays}
+            onOpen={onOpen}
+            complete={complete}
+          />
+        )}
       </Row>
       <Row columns="lg:grid-cols-2">
-        <StockByRepo overview={overview} onOpen={onOpen} complete={complete} />
-        <StockByAge overview={overview} onOpen={onOpen} />
+        {shows('stock_repo') && (
+          <StockByRepo overview={overview} onOpen={onOpen} complete={complete} />
+        )}
+        {shows('stock_age') && <StockByAge overview={overview} onOpen={onOpen} />}
       </Row>
     </>
   );
 }
 
-const Row = ({ columns, children }: { columns: string; children: ReactNode }) => (
-  <div className={`grid grid-cols-[minmax(0,1fr)] items-stretch gap-6 ${columns}`}>{children}</div>
-);
+/** No row without a block, and a block left alone takes the width. */
+function Row({ columns, children }: { columns: string; children: ReactNode }) {
+  const { length } = Children.toArray(children);
+  if (length === 0) return null;
+  return (
+    <div
+      data-overview-row
+      className={`grid grid-cols-[minmax(0,1fr)] items-stretch gap-6 ${length > 1 ? columns : ''}`}
+    >
+      {children}
+    </div>
+  );
+}
+
+function NothingShown() {
+  const { t } = useI18n();
+  const search = useSearch();
+  return (
+    <EmptyState
+      icon={EyeOff}
+      title={t('show.none')}
+      action={<Link href={pageHref('/settings/overview', search)}>{t('show.none.link')}</Link>}
+    />
+  );
+}
 
 function Todo({ overview, calm }: { overview: Overview; calm: boolean }) {
   const { t } = useI18n();

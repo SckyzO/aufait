@@ -4,7 +4,7 @@ import type axe from 'axe-core';
 import { type Page, expect } from '@playwright/test';
 import { drawer, open, test } from './fixtures.ts';
 import { FORGE, TOKEN } from './forge.ts';
-import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
+import { DEFAULT_SETTINGS, OVERVIEW_BLOCKS } from '../../src/shared/settings.ts';
 
 // The console, the requests that leave and the dialogs are checked by the fixtures, on every test.
 
@@ -68,7 +68,9 @@ const openSnooze = async (page: Page, say: Say) => {
 const drawAs =
   (boxes: 'bars' | 'rings', fr: string, en: string) => async (page: Page, say: Say) => {
     await page.route(/api\/settings/, (route) =>
-      route.fulfill({ json: { ...DEFAULT_SETTINGS, overview: { boxes } } })
+      route.fulfill({
+        json: { ...DEFAULT_SETTINGS, overview: { ...DEFAULT_SETTINGS.overview, boxes } },
+      })
     );
     await page.getByRole('button', { name: say('Affichage', 'Display') }).click();
     await page.getByRole('radio', { name: say(fr, en) }).click();
@@ -279,6 +281,38 @@ const SCREENS: Record<string, Screen> = {
     },
   },
   'the alerts': { at: 'http://demo:8080/settings/alerts' },
+  'the rules, with a name and a refused delay': {
+    at: 'http://demo:8080/settings/rules',
+    // Nothing is saved: the refused delay is not sent, and the answer about the name is made here.
+    act: async (page) => {
+      await page.route(/api\/settings/, (route) =>
+        route.fulfill({
+          json: {
+            ...DEFAULT_SETTINGS,
+            rules: { ...DEFAULT_SETTINGS.rules, botNames: ['a-robot-with-a-long-name'] },
+          },
+        })
+      );
+      await page.reload();
+      await expect(page.getByText('a-robot-with-a-long-name').first()).toBeVisible();
+      await page.getByRole('spinbutton').first().fill('0');
+      await page.getByRole('spinbutton').first().blur();
+      await expect(page.locator('[aria-invalid="true"]')).toBeVisible();
+    },
+  },
+  'what the overview shows': { at: 'http://demo:8080/settings/overview' },
+  'an overview with everything hidden': {
+    at: 'http://demo:8080/settings/overview',
+    act: async (page, say) => {
+      await page.route(/api\/settings/, (route) =>
+        route.fulfill({
+          json: { ...DEFAULT_SETTINGS, overview: { boxes: 'charts', hidden: OVERVIEW_BLOCKS } },
+        })
+      );
+      await page.goto('http://demo:8080/overview');
+      await expect(page.getByText(say('Tout est masqué', 'Everything is hidden'))).toBeVisible();
+    },
+  },
   'the settings': {
     at: 'http://real:8080/settings',
     // A new browser shows the defaults until the saved settings arrive.
