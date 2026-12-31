@@ -8,7 +8,7 @@ export const repos = {
   'park.box.look.of': 'sur {total}',
   'park.asleep': 'Endormis',
   'park.active': 'Actifs',
-  'park.asleep.since': 'sans activité depuis {days} jours',
+  'park.asleep.since': 'inactifs depuis {days}\u00a0j',
   'park.ages': 'Tickets selon leur dernière activité\u00a0: {ages}',
   // Under five narrow columns: where each age ends. The column says the whole range.
   'park.idle.lt_1w.short': '<1s',

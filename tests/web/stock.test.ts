@@ -65,8 +65,8 @@ describe.each(['charts', 'bars', 'rings'] as const)('the boxes drawn as %s', (lo
 });
 
 test('the sentence of the asleep tickets follows the setting', () => {
-  expect(boxes(stock()).text).toContain('without activity for 180 days');
-  expect(boxes(stock(90)).text).toContain('without activity for 90 days');
+  expect(boxes(stock()).text).toContain('idle for 180 days');
+  expect(boxes(stock(90)).text).toContain('idle for 90 days');
 });
 
 const grid = (data: ReturnType<typeof stock>, total = data.open.at(-1)!.count) =>

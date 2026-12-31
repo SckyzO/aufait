@@ -1,4 +1,4 @@
-import { KpiGrid, SectionCard } from '@sckyzo/cosmos-react';
+import { SectionCard } from '@sckyzo/cosmos-react';
 import { CircleCheck, Hourglass, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import type { BotsPage as Figures, BotState, SubsetKey } from '../../shared/api.ts';
@@ -7,7 +7,7 @@ import type { Weeks } from '../filter.ts';
 import { useI18n } from '../i18n/index.ts';
 import { useBotsPage } from '../pages-api.ts';
 import { BotsTable } from '../parts/bots-table.tsx';
-import { BoxCard } from '../parts/box-card.tsx';
+import { BoxCard, BoxRow } from '../parts/box-card.tsx';
 import { Columns } from '../parts/box-drawings.tsx';
 import { Bar, type Part, partsOf, Ring } from '../parts/box-parts.tsx';
 import { Count } from '../parts/count.tsx';
@@ -89,7 +89,7 @@ function Boxes({ repos, complete, look, onOpen }: BoxesProps) {
   };
 
   return (
-    <KpiGrid minCardWidth="12rem">
+    <BoxRow minCardWidth="12rem">
       {BOXES.map(({ state, icon, kind, help }) => {
         const n = countOf(state);
         const parts: Part[] = partsOf({ [kind]: n, other: total - n }, t).map((part) =>
@@ -129,6 +129,6 @@ function Boxes({ repos, complete, look, onOpen }: BoxesProps) {
           />
         );
       })}
-    </KpiGrid>
+    </BoxRow>
   );
 }

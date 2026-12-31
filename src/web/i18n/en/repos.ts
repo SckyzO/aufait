@@ -10,7 +10,7 @@ export const repos: typeof french = {
   'park.box.look.of': 'out of {total}',
   'park.asleep': 'Asleep',
   'park.active': 'Active',
-  'park.asleep.since': 'no activity for {days} days',
+  'park.asleep.since': 'idle for {days} days',
   'park.ages': 'Tickets by their last activity: {ages}',
   // Under five narrow columns: where each age ends. The column says the whole range.
   'park.idle.lt_1w.short': '<1w',

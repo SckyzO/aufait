@@ -12,10 +12,7 @@ export const stock: typeof fr = {
   'backlog.share': 'share of the backlog',
   'backlog.part.active': 'Active',
   'backlog.part.asleep': 'Sleeping',
-  'backlog.asleep.since': {
-    one: 'without activity for {count} day',
-    other: 'without activity for {count} days',
-  },
+  'backlog.asleep.since': { one: 'idle for {count} day', other: 'idle for {count} days' },
 
   'backlog.line.title': 'Backlog over time',
   'backlog.line.desc': 'Open tickets at the end of each week, without bots',

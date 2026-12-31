@@ -1,4 +1,4 @@
-import { BarList, KpiGrid, Link, SectionCard } from '@sckyzo/cosmos-react';
+import { BarList, Link, SectionCard } from '@sckyzo/cosmos-react';
 import { Archive, CircleCheck, CircleDot, CirclePlus } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
 import { useSearch } from 'wouter';
@@ -6,7 +6,7 @@ import type { Overview, StockPage, SubsetKey, ViewContext } from '../../shared/a
 import type { Settings } from '../../shared/settings.ts';
 import { pageHref } from '../filter.ts';
 import { useI18n } from '../i18n/index.ts';
-import { BoxCard } from './box-card.tsx';
+import { BoxCard, BoxRow } from './box-card.tsx';
 import { Columns, Curve } from './box-drawings.tsx';
 import { Bar, type Part, partsOf, Ring } from './box-parts.tsx';
 import { Count, CountButton, type OpenSubset } from './count.tsx';
@@ -147,6 +147,7 @@ export function StockBoxes({ data, onOpen, complete, look }: StockBoxesProps) {
     <BoxCard
       {...card}
       legendLines={2}
+      longParts
       look={look}
       parts={parts}
       words={look === 'charts' && words}
@@ -190,7 +191,7 @@ export function StockBoxes({ data, onOpen, complete, look }: StockBoxesProps) {
   const history = t('box.history', { count: weeks, from: open[0]?.count ?? 0, to: total });
 
   return (
-    <KpiGrid minCardWidth="9rem">
+    <BoxRow minCardWidth="9rem">
       {box({
         icon: CircleDot,
         label: t('backlog.box.open'),
@@ -219,6 +220,6 @@ export function StockBoxes({ data, onOpen, complete, look }: StockBoxesProps) {
         words: <span>{t('backlog.share')}</span>,
         sentence: sentence(t('backlog.asleep.since', { count: context.rules.asleepDays })),
       })}
-    </KpiGrid>
+    </BoxRow>
   );
 }

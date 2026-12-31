@@ -123,6 +123,12 @@ export function createI18n(lang: Lang) {
   const numbers = new Intl.NumberFormat(locale);
   const dates = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' });
   const days = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' });
+  const yearless = new Intl.DateTimeFormat(locale, {
+    day: 'numeric',
+    month: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
   const fullDays = new Intl.DateTimeFormat(locale, {
     weekday: 'long',
     day: 'numeric',
@@ -140,6 +146,20 @@ export function createI18n(lang: Lang) {
 
   const number = (n: number) => numbers.format(n);
 
+  const t = <K extends Key>(key: K, params: Params = {}): string => {
+    const entry: string | { one: string; other: string } = dictionary[key];
+    const text =
+      typeof entry === 'string'
+        ? entry
+        : plural.select(Number(params.count)) === 'one'
+          ? entry.one
+          : entry.other;
+    return text.replace(/\{(\w+)\}/g, (placeholder, name: string) => {
+      const value = params[name] ?? placeholder;
+      return typeof value === 'number' ? number(value) : value;
+    });
+  };
+
   return {
     lang,
     number,
@@ -154,19 +174,7 @@ export function createI18n(lang: Lang) {
       return text.charAt(0).toLocaleUpperCase(locale) + text.slice(1);
     },
 
-    t<K extends Key>(key: K, params: Params = {}): string {
-      const entry: string | { one: string; other: string } = dictionary[key];
-      const text =
-        typeof entry === 'string'
-          ? entry
-          : plural.select(Number(params.count)) === 'one'
-            ? entry.one
-            : entry.other;
-      return text.replace(/\{(\w+)\}/g, (placeholder, name: string) => {
-        const value = params[name] ?? placeholder;
-        return typeof value === 'number' ? number(value) : value;
-      });
-    },
+    t,
 
     /** How long before `now` the moment `ms` was: "3 days ago". */
     ago(ms: number, now: number): string {
@@ -174,6 +182,22 @@ export function createI18n(lang: Lang) {
       const unit = UNITS.find(([, length]) => elapsed >= length);
       return unit ? relative.format(-Math.floor(elapsed / unit[1]), unit[0]) : justNow;
     },
+
+    /** The same in as little room as a tile has: "3 d". Never under a minute. */
+    age(ms: number, now: number): string {
+      const elapsed = now - ms;
+      const [unit, length] =
+        UNITS.find(([, length]) => elapsed >= length) ?? (['minute', MINUTE] as const);
+      const count = Math.max(1, Math.floor(elapsed / length));
+      return t(`age.${unit}`, { count });
+    },
+
+    /**
+     * "Dec 28, 8:00 AM", with its year once the day and the month no longer say which date it is.
+     * Not by the calendar year: every January, yesterday would take the room of a year.
+     */
+    lately: (ms: number, now: number) =>
+      now - ms < 300 * DAY ? yearless.format(ms) : dates.format(ms),
 
     /** When to try again, never too early: "in 2 minutes". */
     wait: (seconds: number) =>

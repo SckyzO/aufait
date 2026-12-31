@@ -1,10 +1,9 @@
-import { KpiGrid } from '@sckyzo/cosmos-react';
 import { Bot, CircleDot, Hourglass, Inbox, Sparkles, TriangleAlert } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
 import type { Overview } from '../../shared/api.ts';
 import type { Settings } from '../../shared/settings.ts';
 import { useI18n } from '../i18n/index.ts';
-import { BoxCard } from './box-card.tsx';
+import { BoxCard, BoxRow } from './box-card.tsx';
 import { Columns, Curve, Marks } from './box-drawings.tsx';
 import { Bar, type Part, partsOf, Ring, spoken } from './box-parts.tsx';
 import { Count, type OpenSubset } from './count.tsx';
@@ -32,7 +31,7 @@ type Box = Pick<ComponentProps<typeof BoxCard>, 'icon' | 'intent' | 'iconIntent'
 const STRONG = 'bg-gray-900 dark:bg-white forced-colors:bg-[CanvasText]';
 
 export function Boxes({ overview, onOpen, complete, look, hidden }: BoxesProps) {
-  const { t, ago, date, day, number } = useI18n();
+  const { t, age, lately, day, number } = useI18n();
   const { boxes, charts, now, visitRef } = overview;
   const { todo, nudge, ci_failed: red, bots } = boxes;
 
@@ -78,7 +77,7 @@ export function Boxes({ overview, onOpen, complete, look, hidden }: BoxesProps) 
     return {
       drawing: <Columns columns={columns} numbers />,
       words: AGES.map((i) => (
-        <span key={i} className="flex-1 text-center">
+        <span key={i} className="flex-auto text-center">
           {t(`box.${of}.${i}.short`)}
         </span>
       )),
@@ -124,7 +123,7 @@ export function Boxes({ overview, onOpen, complete, look, hidden }: BoxesProps) 
   const failing = partsOf(charts.ci_failed.parts, t);
   const updates = partsOf(charts.bots.parts, t);
   return (
-    <KpiGrid minCardWidth="9rem">
+    <BoxRow minCardWidth="9rem">
       {box('todo', {
         icon: Inbox,
         intent: 'brand',
@@ -133,7 +132,7 @@ export function Boxes({ overview, onOpen, complete, look, hidden }: BoxesProps) 
         sentence:
           todo.oldest === null
             ? empty('box.todo.none')
-            : t('box.todo.oldest', { ago: ago(todo.oldest, now) }),
+            : t('box.todo.oldest', { ago: age(todo.oldest, now) }),
       })}
       {/* On the first visit there is nothing to compare with: a zero would say that nothing happened. */}
       {box('new', {
@@ -146,7 +145,8 @@ export function Boxes({ overview, onOpen, complete, look, hidden }: BoxesProps) 
           count: sumOf(days),
           unseen: sumOf(days.slice(days.length - unseen)),
         }),
-        sentence: visitRef === null ? t('box.new.first') : t('box.new', { date: date(visitRef) }),
+        sentence:
+          visitRef === null ? t('box.first') : t('box.new', { date: lately(visitRef, now) }),
       })}
       {box('nudge', {
         icon: Hourglass,
@@ -185,6 +185,6 @@ export function Boxes({ overview, onOpen, complete, look, hidden }: BoxesProps) 
         said: history,
         sentence: t('box.tickets'),
       })}
-    </KpiGrid>
+    </BoxRow>
   );
 }
