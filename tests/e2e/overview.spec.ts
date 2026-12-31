@@ -179,7 +179,30 @@ test('the space and the period survive a visit to the settings', async ({
   await follow(say('Réglages', 'Settings'));
   await expect(page).toHaveURL(/\/settings\?space=work&weeks=4$/);
   await follow(say('Vue d’ensemble', 'Overview'));
-  await expect(page).toHaveURL(/\/\?space=work&weeks=4$/);
+  await expect(page).toHaveURL(/\/overview\?space=work&weeks=4$/);
+});
+
+test('an old address of the overview still leads to it, and back does not loop', async ({
+  page,
+}) => {
+  await open(page, '/inbox');
+  await open(page, '/?space=work&weeks=4');
+  await expect(page).toHaveURL(/\/overview\?space=work&weeks=4$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/inbox$/);
+});
+
+test('the overview is asked once on the way there, and not from the inbox', async ({ page }) => {
+  const asked: string[] = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/overview') asked.push(request.url());
+  });
+  await open(page, '/inbox');
+  await expect(page.locator('main [data-row-main]').first()).toBeVisible();
+  expect(asked).toEqual([]);
+  await open(page);
+  await expect(box(page, 'todo')).toBeVisible();
+  expect(asked).toHaveLength(1);
 });
 
 test('nothing to do is said, and the charts stay', async ({ page, say }) => {
@@ -244,7 +267,7 @@ test('the space and the period change the figures and the address', async ({ pag
 test('a space that is gone shows every space', async ({ page, say, said }) => {
   await open(page, '/?space=gone&weeks=4');
   await expect(page.getByRole('radio', { name: say('Tout', 'All'), exact: true })).toBeChecked();
-  await expect(page).toHaveURL(/\/\?weeks=4$/);
+  await expect(page).toHaveURL(/\/overview\?weeks=4$/);
   // The browser writes the refusal itself.
   expect(said.splice(0)).toEqual([expect.stringContaining('status of 400')]);
 });

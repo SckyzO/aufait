@@ -9,6 +9,7 @@ import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
 import { createClient } from '../../src/web/api.ts';
 import { App } from '../../src/web/app.tsx';
 import { createI18n, I18nContext } from '../../src/web/i18n/index.ts';
+import { PAGES } from '../../src/web/pages/registry.ts';
 import { repoText } from '../../src/web/parts/figures.ts';
 import { RepoList } from '../../src/web/parts/repo-list.tsx';
 import { NOW, OPT } from '../rules/build.ts';
@@ -31,7 +32,8 @@ function screen(
   path: string,
   data: ReturnType<typeof view>,
   failed = false,
-  context = data.overview()
+  context = data.overview(),
+  ssrContext: { redirectTo?: string } = {}
 ) {
   const client = createClient();
   client.setQueryData(['session'], { state: 'open', demo: true, mode: 'demo' });
@@ -43,12 +45,12 @@ function screen(
   client.setQueryData(['figures', '/api/overview?weeks=12'], data.overview(), received);
   client.setQueryData(['figures', '/api/inbox?weeks=12'], { ...data.inbox(), context }, received);
   if (failed) {
-    const name = path === '/' ? 'overview' : 'inbox';
+    const name = path === '/overview' ? 'overview' : 'inbox';
     const queryKey = ['figures', `/api/${name}?weeks=12`];
     const query = client.getQueryCache().find({ queryKey });
     query!.setState({ error: new Error(), status: 'error' });
   }
-  const app = h(Router, { ssrPath: path, children: h(App) });
+  const app = h(Router, { ssrPath: path, ssrContext, children: h(App) });
   return renderToStaticMarkup(h(QueryClientProvider, { client }, app));
 }
 
@@ -73,7 +75,7 @@ test('news uses the visit that produced the rows even with the previous overview
   expect(html.includes(`Since ${dates.date(earlier.overview().visitRef!)}`)).toBe(false);
 });
 
-test.each(['/', '/inbox'])('a failed refresh cannot promise all done on %s', (path) => {
+test.each(['/overview', '/inbox'])('a failed refresh cannot promise all done on %s', (path) => {
   const html = screen(path, view('empty'), true);
   expect(html.includes('Could not refresh')).toBe(true);
   expect(html.includes(`figures from ${createI18n('en').date(NOW)}`)).toBe(true);
@@ -81,26 +83,29 @@ test.each(['/', '/inbox'])('a failed refresh cannot promise all done on %s', (pa
 });
 
 test('the outage precedes even the last sync in the header', () => {
-  const html = screen('/', view('late'));
+  const html = screen('/overview', view('late'));
   const warning = html.indexOf('Forgejo at home');
   expect(warning).toBeGreaterThan(0);
   expect(html.indexOf('Synced 11 days ago')).toBeGreaterThan(warning);
 });
 
-test.each(['/', '/inbox'])('a first collection can fail after reading some data on %s', (path) => {
-  const data = view('empty');
-  const figures = data.overview();
-  const first = figures.sources[0]!;
-  first.lastSuccessAt = null;
-  first.late = true;
-  first.progress = { done: 1, total: 2 };
-  for (const problem of ['unauthorized', 'no_access', 'unreachable', 'rate_limited'] as const) {
-    first.problem = problem;
-    const html = screen(path, { ...data, overview: () => figures });
-    expect(html.includes('nothing has been read'), problem).toBe(false);
-    expect(html.includes('1 repository read out of 2'), problem).toBe(true);
+test.each(['/overview', '/inbox'])(
+  'a first collection can fail after reading some data on %s',
+  (path) => {
+    const data = view('empty');
+    const figures = data.overview();
+    const first = figures.sources[0]!;
+    first.lastSuccessAt = null;
+    first.late = true;
+    first.progress = { done: 1, total: 2 };
+    for (const problem of ['unauthorized', 'no_access', 'unreachable', 'rate_limited'] as const) {
+      first.problem = problem;
+      const html = screen(path, { ...data, overview: () => figures });
+      expect(html.includes('nothing has been read'), problem).toBe(false);
+      expect(html.includes('1 repository read out of 2'), problem).toBe(true);
+    }
   }
-});
+);
 
 test('a search may have saved my items before the first full repository reading', () => {
   const data = view('normal');
@@ -110,9 +115,9 @@ test('a search may have saved my items before the first full repository reading'
   first.late = true;
   first.lastSuccessAt = null;
   first.progress = { done: 0, total: 2 };
-  expect(screen('/', { ...data, overview: () => figures }).includes('leave this source out')).toBe(
-    false
-  );
+  expect(
+    screen('/overview', { ...data, overview: () => figures }).includes('leave this source out')
+  ).toBe(false);
 });
 
 test('waiting for the first listing cannot establish an empty backlog', () => {
@@ -130,7 +135,7 @@ test('waiting for the first listing cannot establish an empty backlog', () => {
     lateMinutes: 120,
     demo: false,
   });
-  const html = screen('/', initial);
+  const html = screen('/overview', initial);
   expect(html.includes('First collection under way')).toBe(true);
   const { t } = createI18n('en');
   const claims = [
@@ -153,7 +158,7 @@ test('a last success can include unreadable repositories and precede partial upd
   for (const problem of ['no_access', 'unauthorized', 'unreachable'] as const) {
     work.problem = problem;
     work.lastSuccessAt = NOW - 3 * 3_600_000;
-    const html = screen('/', { ...data, overview: () => figures });
+    const html = screen('/overview', { ...data, overview: () => figures });
     const date = createI18n('en').date(work.lastSuccessAt);
     expect(html.includes(`Last success: ${date}`), problem).toBe(true);
     const inaccurate = /Last complete figures|have not moved|figures of this source stop/;
@@ -165,9 +170,9 @@ test('a source that is late still leaves what the period showed', () => {
   const data = view('normal');
   const figures = data.overview();
   const title = /The backlog (grew by|shrank by|is steady)/;
-  expect(title.test(screen('/', data))).toBe(true);
+  expect(title.test(screen('/overview', data))).toBe(true);
   figures.sources[0]!.late = true;
-  expect(title.test(screen('/', { ...data, overview: () => figures }))).toBe(true);
+  expect(title.test(screen('/overview', { ...data, overview: () => figures }))).toBe(true);
 });
 
 test('a dead token says that reading has stopped, read before or not', () => {
@@ -177,7 +182,7 @@ test('a dead token says that reading has stopped, read before or not', () => {
   Object.assign(work, { problem: 'unauthorized', late: true });
   for (const lastSuccessAt of [NOW - 3 * 3_600_000, null]) {
     work.lastSuccessAt = lastSuccessAt;
-    const html = screen('/', { ...data, overview: () => figures });
+    const html = screen('/overview', { ...data, overview: () => figures });
     expect(html.includes('Reading has stopped.'), String(lastSuccessAt)).toBe(true);
   }
 });
@@ -185,9 +190,9 @@ test('a dead token says that reading has stopped, read before or not', () => {
 test('the date says nothing of a paused source, so it is counted beside it', () => {
   const data = view('normal');
   const figures = data.overview();
-  expect(screen('/', data)).not.toContain('source paused');
+  expect(screen('/overview', data)).not.toContain('source paused');
   figures.sources[0]!.paused = true;
-  expect(screen('/', { ...data, overview: () => figures })).toContain('1 source paused.');
+  expect(screen('/overview', { ...data, overview: () => figures })).toContain('1 source paused.');
 });
 
 test('the empty inbox says how many repositories could not be read', () => {
@@ -215,21 +220,21 @@ const legendMark = (html: string, label: string) =>
   new RegExp(`<span aria-hidden="true" class="([^"]*)"></span><bdi>${label} <span`).exec(html)?.[1];
 
 test('the map draws in green the repositories that are fine, and in grey the unread ones', () => {
-  const html = screen('/', view('normal'));
+  const html = screen('/overview', view('normal'));
   expect(legendMark(html, 'Open, not urgent')).toContain('rounded-full bg-green-600');
   expect(legendMark(html, 'Nothing open')).toContain('rounded-full border-2 border-green-600');
   expect(legendMark(html, 'Unknown')).toContain('rounded-full bg-gray-500');
 });
 
 test('the map has one mark a repository, with nothing on top of it', () => {
-  const html = screen('/', view('normal'));
+  const html = screen('/overview', view('normal'));
   expect(legendMark(html, 'CI unknown')).toBeUndefined();
   expect(html).not.toContain('absolute inset-0 m-auto');
 });
 
 test('the map writes each number once', () => {
   const data = view('normal');
-  const html = screen('/', data);
+  const html = screen('/overview', data);
   const { repos, spaces } = data.overview();
   for (const space of spaces) {
     const n = repos.filter(({ spaceId }) => spaceId === space.id).length;
@@ -242,7 +247,7 @@ test('a mark says that the CI is unknown, once, whatever its state', () => {
   const figures = data.overview();
   const watched = figures.repos.find(({ state }) => state === 'watch')!;
   watched.ciUnknown = true;
-  const html = screen('/', { ...data, overview: () => figures });
+  const html = screen('/overview', { ...data, overview: () => figures });
   const name = (repo: string) =>
     new RegExp(`aria-label="(${repo}\\u2060?, [^"]*)"`).exec(html)?.[1]?.replace('\u2060', '');
   expect(name(watched.name)).toBe(`${watched.name}, Keep an eye on, CI unknown`);
@@ -263,3 +268,28 @@ test.each([
     expect(badge).toContain(paint);
   }
 );
+
+test.each([
+  ['/', '/overview'],
+  ['/?space=x', '/overview?space=x'],
+  ['/?space=x&weeks=4&list=new', '/overview?space=x&weeks=4'],
+  ['/nowhere?weeks=4', '/overview?weeks=4'],
+])('%s leads to %s', (from, to) => {
+  const data = view('normal');
+  const context: { redirectTo?: string } = {};
+  screen(from, data, false, data.overview(), context);
+  expect(context.redirectTo).toBe(to);
+});
+
+test('the sidebar and the title of the bar follow the list of pages', () => {
+  const en = createI18n('en');
+  for (const page of PAGES) {
+    const html = screen(page.path, view('normal'));
+    const sidebar = html.split('</aside>')[0]!;
+    const links = [...sidebar.matchAll(/href="(\/[^"]*)"/g)].map(([, href]) => href);
+    // The name of the instance leads home, then comes one link a page.
+    expect(links).toEqual(['/', ...PAGES.map(({ path }) => path)]);
+    const bar = /<header.*?<\/header>/s.exec(html)?.[0];
+    expect(bar).toContain(`>${en.t(page.title)}<`);
+  }
+});
