@@ -33,6 +33,7 @@ import {
 import { errorText } from './error-text.ts';
 import { pageHref, readFilter } from './filter.ts';
 import { createI18n, I18nContext, LANGUAGES, resolveLanguage, useI18n } from './i18n/index.ts';
+import { BotsPage } from './pages/bots.tsx';
 import { InboxPage } from './pages/inbox.tsx';
 import { LoginPage } from './pages/login.tsx';
 import { OverviewPage } from './pages/overview.tsx';
@@ -40,6 +41,7 @@ import { PAGES } from './pages/registry.ts';
 import { RepositoriesPage } from './pages/repos/index.tsx';
 import { SettingsPage } from './pages/settings/index.tsx';
 import { SetupPage } from './pages/setup.tsx';
+import { Search } from './parts/search.tsx';
 import { MarksProvider } from './parts/undo-toast.tsx';
 import { rememberSettings } from './remembered.ts';
 
@@ -145,6 +147,7 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
       topbar={
         <Topbar
           pageTitle={t(current.title)}
+          center={<Search defaultWeeks={settings.general.weeks} />}
           endActions={
             <AppearanceMenu
               themes={[COSMOS_SYSTEM_THEME, ...COSMOS_THEMES]}
@@ -215,6 +218,9 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
                   defaultWeeks={settings.general.weeks}
                   look={settings.overview.boxes}
                 />
+              </Route>
+              <Route path="/bots">
+                <BotsPage defaultWeeks={settings.general.weeks} look={settings.overview.boxes} />
               </Route>
               <Route path="/settings/*?">
                 <SettingsPage settings={settings} onChange={save.mutate} />

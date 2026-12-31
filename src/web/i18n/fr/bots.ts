@@ -1,0 +1,15 @@
+export const bots = {
+  'bots.title': 'Robots',
+  'bots.desc': 'Les mises à jour automatiques, à part pour ne pas noyer le reste.',
+  'bots.ready': 'Prêtes',
+  'bots.waiting': 'En attente',
+  'bots.ready.help': 'ni échec de la CI, ni conflit',
+  'bots.failed.help': 'la CI a échoué',
+  'bots.waiting.help': 'la CI n’a pas répondu, ou conflit',
+  'bots.table': 'Par dépôt',
+  'bots.table.desc': 'Les dépôts avec un échec d’abord',
+  'bots.repo': 'Dépôt',
+  'bots.none': 'Aucune mise à jour en attente',
+  'bots.unknown': 'Aucune mise à jour connue',
+  'problem.bots': 'Page des robots non chargée',
+};

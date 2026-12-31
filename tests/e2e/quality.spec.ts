@@ -45,6 +45,12 @@ async function check(page: Page) {
 type Say = (fr: string, en: string) => string;
 type Screen = { at: string; act?: (page: Page, say: Say) => Promise<unknown> };
 
+const search = (text: string, shown: (say: Say) => string) => async (page: Page, say: Say) => {
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('combobox').fill(text);
+  await expect(drawer(page).getByText(shown(say)).first()).toBeVisible();
+};
+
 const openNumber = (key: string) => async (page: Page) => {
   await page.locator(`main [data-subset="${key}"]`).first().click();
   await expect(drawer(page).getByRole('listitem').first()).toBeVisible();
@@ -188,6 +194,24 @@ const SCREENS: Record<string, Screen> = {
         .click();
       await expect(drawer(page)).toContainText(say('à partir de demain', 'from tomorrow on'));
     },
+  },
+  'the robots': { at: 'http://demo:8080/bots' },
+  'the drawer of the updates that wait': {
+    at: 'http://demo:8080/bots',
+    act: openNumber('bots_waiting'),
+  },
+  'the robots, nothing read yet': { at: 'http://real:8080/bots' },
+  'the search, as it opens': {
+    at: 'http://demo:8080/',
+    act: search('', (say) => say('Vue d’ensemble', 'Overview')),
+  },
+  'the search with results, a space chosen': {
+    at: 'http://demo:8080/?space=work',
+    act: search('sync', () => 'quillfern'),
+  },
+  'the search with nothing found': {
+    at: 'http://demo:8080/',
+    act: search('zzzz', (say) => say('Aucun résultat', 'No result')),
   },
   'the sources': { at: 'http://demo:8080/settings/sources' },
   'the first source being added': { at: 'http://real:8080/settings/sources' },
