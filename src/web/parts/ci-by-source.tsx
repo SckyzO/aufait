@@ -54,7 +54,8 @@ export function CiBySource({ repos, sources, onShow }: CiBySourceProps) {
             <TableHeaderCell>{t('park.col.ci')}</TableHeaderCell>
             {lines.map(({ id, name }) => (
               <TableHeaderCell key={id} numeric>
-                <bdi className="whitespace-normal wrap-anywhere">{name}</bdi>
+                {/* Between words: a short name stays whole, a long one makes the table scroll. */}
+                <bdi className="whitespace-normal wrap-break-word">{name}</bdi>
               </TableHeaderCell>
             ))}
           </TableRow>
