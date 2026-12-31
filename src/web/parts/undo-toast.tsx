@@ -18,7 +18,9 @@ type Undo = { id: number; pending: boolean } & (
 );
 type Problem = { id: number; title: 'problem.change' | 'problem.undo'; error: Error };
 export type ChangeMarks = (change: MarksChange, items: ItemRow[], shownAt: number) => void;
-type Changes = { marks: ChangeMarks; hideRepo: (item: ItemRow) => void };
+/** A repository, as a ticket of it names it. */
+type RepoOfItem = Pick<ItemRow, 'repoId' | 'repo'>;
+type Changes = { marks: ChangeMarks; hideRepo: (of: RepoOfItem) => void };
 
 const ChangeContext = createContext<Changes | null>(null);
 
@@ -74,7 +76,7 @@ export function MarksProvider({ children }: { children: ReactNode }) {
   const undoing = useUndoMarks();
   const following = useFollowRepo();
 
-  function hideRepo({ repoId, repo }: ItemRow) {
+  function hideRepo({ repoId, repo }: RepoOfItem) {
     following.mutateAsync({ id: repoId, follow: 'hidden' }).then(
       (follow) => {
         const id = nextId.current++;

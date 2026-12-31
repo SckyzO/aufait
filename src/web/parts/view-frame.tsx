@@ -14,9 +14,9 @@ import { useLocation, useSearch, useSearchParams } from 'wouter';
 import type { ViewContext } from '../../shared/api.ts';
 import { ApiError } from '../api.ts';
 import { errorText } from '../error-text.ts';
-import { type Filter, filterQuery, pageHref, readFilter, type Weeks } from '../filter.ts';
-import { useI18n } from '../i18n/index.ts';
-import { notices } from './figures.ts';
+import { type Filter, pageHref, readFilter, type Weeks, withFilter } from '../filter.ts';
+import { type I18n, useI18n } from '../i18n/index.ts';
+import { notices, syncedAt, unreadable } from './figures.ts';
 import { FirstCollection } from './first-collection.tsx';
 import { LateBanner, NoAccessBanner } from './late-banner.tsx';
 import { TokenBanner } from './token-banner.tsx';
@@ -26,15 +26,28 @@ export function useFilter(defaultWeeks: Weeks) {
   const [, setSearch] = useSearchParams();
   const setFilter = useCallback(
     (filter: Filter, options?: { replace: boolean }) =>
-      setSearch((now) => {
-        const next = new URLSearchParams(filterQuery(filter));
-        const list = now.get('list');
-        if (list !== null) next.set('list', list);
-        return next;
-      }, options),
+      setSearch((now) => new URLSearchParams(withFilter(now.toString(), filter)), options),
     [setSearch]
   );
   return { filter: readFilter(useSearch(), defaultWeeks), setFilter };
+}
+
+/** Under the title of a page: how much is followed, and how old the figures are. */
+export function descriptionOf(
+  repos: number,
+  { sources, now }: Pick<ViewContext, 'sources' | 'now'>,
+  { t, ago }: I18n
+): string {
+  const at = syncedAt(sources);
+  const missing = unreadable(sources);
+  const paused = sources.filter((source) => source.paused).length;
+  return [
+    t('overview.followed', { count: repos }),
+    at === null ? t('overview.never_synced') : t('overview.synced', { ago: ago(at, now) }),
+    // Its figures are still counted, and the date leaves it out.
+    ...(paused > 0 ? [t('overview.paused', { count: paused })] : []),
+    ...(missing > 0 ? [t('overview.unreadable', { count: missing })] : []),
+  ].join(' ');
 }
 
 type FiguresQuery = {
@@ -114,31 +127,37 @@ export function ViewFrame(props: ViewFrameProps) {
       <LateBanner sources={said.late} now={overview.now} />
       <NoAccessBanner sources={said.noAccess} />
       <FirstCollection all={sources} collecting={said.first} />
-      <PageHeader
-        as="h1"
-        title={props.title ?? props.name}
-        badge={overview.demo && <Badge>{t('overview.demo')}</Badge>}
-        description={sources.length > 0 ? props.description : undefined}
-        actions={
-          sources.length > 0 && (
-            <>
-              {spaces.length > 0 && (
-                <SegmentedControl
-                  size="sm"
-                  aria-label={t('overview.space')}
-                  value={filter.space ?? ''}
-                  onChange={(space) => onFilter({ ...filter, space: space || null })}
-                  options={[
-                    { value: '', label: t('overview.space.all') },
-                    ...spaces.map(({ id, name }) => ({ value: id, label: name })),
-                  ]}
-                />
-              )}
-              {props.actions}
-            </>
-          )
-        }
-      />
+      {/* What the actions measure the width of the page against. */}
+      <div className="@container">
+        <PageHeader
+          as="h1"
+          title={props.title ?? props.name}
+          badge={overview.demo && <Badge>{t('overview.demo')}</Badge>}
+          description={sources.length > 0 ? props.description : undefined}
+          actions={
+            sources.length > 0 && (
+              <>
+                {spaces.length > 0 && (
+                  // The actions of the title never shrink: long names would widen the page.
+                  <div className="max-w-[100cqw] overflow-x-auto">
+                    <SegmentedControl
+                      size="sm"
+                      aria-label={t('overview.space')}
+                      value={filter.space ?? ''}
+                      onChange={(space) => onFilter({ ...filter, space: space || null })}
+                      options={[
+                        { value: '', label: t('overview.space.all') },
+                        ...spaces.map(({ id, name }) => ({ value: id, label: name })),
+                      ]}
+                    />
+                  </div>
+                )}
+                {props.actions}
+              </>
+            )
+          }
+        />
+      </div>
       {sources.length === 0 ? (
         <EmptyState
           icon={Unplug}

@@ -143,9 +143,9 @@ start_e2e() {
 start_forge() {
   docker image inspect "$IMAGE" >/dev/null 2>&1 || build_image
   # An instance counts its searches by host name, and serves several browsers within one minute: a
-  # name for each test of repos-settings that adds a source, by the second word of its title.
+  # name of its own for each of these tests that add a source, `github-<word>-<browser>`.
   local word look aliases=()
-  for word in mode hidden choice; do
+  for word in mode hidden choice panel; do
     for look in desktop-fr-dark desktop-en-light phone-fr-light phone-en-dark; do
       aliases+=(--network-alias "github-$word-$look")
     done

@@ -94,7 +94,14 @@ test('a session that ends while I work asks for the password, then goes on', asy
   say,
   said,
 }) => {
+  // Both are read while the page already shows. Refused, either would bring the sign-in page before
+  // the click.
+  const read = Promise.all([
+    page.waitForResponse(/api\/settings/),
+    page.waitForResponse(/api\/overview/),
+  ]);
   await open(page, 'http://real:8080/settings');
+  await read;
   await page.context().clearCookies();
   await radio(page, say('4 semaines', '4 weeks')).click();
   await expect(heading(page, say('Connexion', 'Sign in'))).toBeVisible();

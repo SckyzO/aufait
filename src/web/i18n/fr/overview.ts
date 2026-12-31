@@ -18,8 +18,8 @@ export const overview = {
     other: '{count} mises à jour de robots en échec',
   },
   'repoReason.idle': {
-    one: '{count} ticket sans activité depuis 3 mois',
-    other: '{count} tickets sans activité depuis 3 mois',
+    one: '{count} ticket sans activité depuis {days} jours',
+    other: '{count} tickets sans activité depuis {days} jours',
   },
 
   'overview.title': 'Vue d’ensemble',
