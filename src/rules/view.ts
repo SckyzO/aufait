@@ -1,9 +1,15 @@
 import {
+  type BotState,
+  type BotsPage,
   IDLE,
+  type IdleBucket,
   type Inbox,
   type ItemRow,
   type Overview,
+  type ReposPage,
   type RepoRow,
+  type SearchResults,
+  type StockPage,
   type Subset,
   type SubsetKey,
 } from '../shared/api.ts';
@@ -18,11 +24,11 @@ import type {
 } from '../shared/model.ts';
 import { boxCharts } from './boxes.ts';
 import { place, type Placement } from './lists.ts';
-import { DAY, isBot, type RuleOptions } from './reasons.ts';
-import { ciFailed, type Placed, repoState } from './repos.ts';
+import { botsPage, type Entry, inState, search, stockPage, urgentFirst } from './pages.ts';
+import { DAY, isBot, type RuleOptions, weeksAgo } from './reasons.ts';
+import { ciFailed, ciOf, repoState } from './repos.ts';
 import { lastEventAt } from './snooze.ts';
 
-const WEEK = 7 * DAY;
 const TODO_ON_OVERVIEW = 5;
 
 type ViewInput = {
@@ -39,6 +45,10 @@ export type View = {
   overview(): Overview;
   inbox(): Inbox;
   select(key: SubsetKey): Subset;
+  repos(): ReposPage;
+  stock(): StockPage;
+  bots(): BotsPage;
+  search(text: string): SearchResults;
 };
 
 /** Repositories followed in full count whole; the others only through what involves me, or not at all. */
@@ -47,18 +57,15 @@ function countsInStock(item: Item, repo: Repo): boolean {
 }
 
 // Lower bounds, in days, longest first.
-const IDLE_FROM: [(typeof IDLE)[number], number][] = [
+const IDLE_FROM: [IdleBucket, number][] = [
   ['gt_6m', 180],
   ['m3_6', 90],
   ['m1_3', 28],
   ['w1_4', 7],
 ];
-function idleBucket(age: number): (typeof IDLE)[number] {
+function idleBucket(age: number): IdleBucket {
   return IDLE_FROM.find(([, days]) => age >= days * DAY)?.[0] ?? 'lt_1w';
 }
-
-/** Rolling weeks, so that no time zone matters. The clock of a forge may be ahead of mine. */
-const weeksAgo = (at: number, now: number): number => Math.max(0, Math.floor((now - at) / WEEK));
 
 // Waiting does nothing for these: they need me to act.
 const NEEDS_ME: ReadonlySet<SourceStatus['problem']> = new Set<SourceStatus['problem']>([
@@ -75,6 +82,7 @@ export function isLate(source: SourceStatus, now: number, lateMinutes: number): 
   return now - source.lastSuccessAt > lateMinutes * 60_000;
 }
 
+const { compare: byName } = new Intl.Collator('en');
 const byId = (a: { id: string }, b: { id: string }): number =>
   a.id === b.id ? 0 : a.id < b.id ? -1 : 1;
 const oldestFirst = (a: ItemRow, b: ItemRow): number => a.since - b.since || byId(a, b);
@@ -95,10 +103,9 @@ const requestsFirst = (a: ItemRow, b: ItemRow): number =>
 function sortForMap(rows: RepoRow[], spaces: Space[]): RepoRow[] {
   const ranks = new Map(spaces.map(({ id }, rank) => [id, rank]));
   const rankOf = ({ spaceId }: RepoRow) => ranks.get(spaceId ?? '') ?? spaces.length;
-  const { compare } = new Intl.Collator('en');
   return rows.sort(
     (a, b) =>
-      rankOf(a) - rankOf(b) || compare(a.name, b.name) || compare(a.owner, b.owner) || byId(a, b)
+      rankOf(a) - rankOf(b) || byName(a.name, b.name) || byName(a.owner, b.owner) || byId(a, b)
   );
 }
 
@@ -137,13 +144,10 @@ export function buildView(input: ViewInput): View {
   const { now } = options;
 
   const marks = new Map(input.marks.map((mark) => [mark.itemId, mark]));
-  const repos = new Map<
-    string,
-    { repo: Repo; tickets: Placed[]; updates: Item[]; updateRows: ItemRow[] }
-  >();
+  const repos = new Map<string, Entry>();
   for (const repo of snapshot.repos) {
     if (spaceId === null || repo.spaceId === spaceId) {
-      repos.set(repo.id, { repo, tickets: [], updates: [], updateRows: [] });
+      repos.set(repo.id, { repo, tickets: [], updates: [], updateRows: [], activeAt: null });
     }
   }
 
@@ -202,7 +206,12 @@ export function buildView(input: ViewInput): View {
       }
     } else if (countsInStock(item, repo)) {
       addToStock(item, row);
+      entry.activeAt = Math.max(entry.activeAt ?? 0, item.updatedAt);
       if (item.state === 'open') tickets.push({ item, placement });
+    } else if (repo.follow === 'elsewhere' && item.involvesMe && item.state === 'open') {
+      // Not of the backlog: only the repository opens on it.
+      add(`repo:${repo.id}`, row);
+      tickets.push({ item, placement });
     }
   }
 
@@ -214,28 +223,59 @@ export function buildView(input: ViewInput): View {
   subsets.get('snoozed')?.sort(nextBackFirst);
 
   const kinds = new Map(snapshot.sources.map(({ id, kind }) => [id, kind]));
+  const rowOf = ({ repo, tickets, updates, activeAt }: Entry): RepoRow => ({
+    id: repo.id,
+    owner: repo.owner,
+    name: repo.name,
+    url: repo.url,
+    kind: kinds.get(repo.sourceId) ?? '',
+    spaceId: repo.spaceId,
+    pinned: repo.pinned,
+    readable: repo.readable,
+    ...repoState(repo, tickets, updates, options),
+    open: rowsOf(`repo:${repo.id}`).length,
+    bots: updates.length,
+    sourceId: repo.sourceId,
+    follow: repo.follow,
+    ci: ciOf(repo),
+    activeAt,
+  });
   const onMap = [...repos.values()].filter(
-    ({ repo, tickets }) => repo.follow === 'full' || tickets.length > 0
+    ({ repo, tickets }) => repo.follow === 'full' || (repo.follow === 'mine' && tickets.length > 0)
   );
-  const repoRows = sortForMap(
-    onMap.map(({ repo, tickets, updates }) => ({
-      id: repo.id,
-      owner: repo.owner,
-      name: repo.name,
-      url: repo.url,
-      kind: kinds.get(repo.sourceId) ?? '',
-      spaceId: repo.spaceId,
-      pinned: repo.pinned,
-      readable: repo.readable,
-      ...repoState(repo, tickets, updates, options),
-      open: rowsOf(`repo:${repo.id}`).length,
-      bots: updates.length,
-    })),
-    snapshot.spaces
-  );
+  const repoRows = sortForMap(onMap.map(rowOf), snapshot.spaces);
   const redRepos = repoRows.filter(({ reasons }) =>
     reasons.some(({ code }) => code === 'ci_failed')
   );
+
+  const flow = (): Overview['flow'] =>
+    Array.from({ length: weeks }, (_, i) => weeks - 1 - i).map((week) => ({
+      weeksAgo: week,
+      opened: rowsOf(`opened:${week}`).length,
+      closed: rowsOf(`closed:${week}`).length,
+    }));
+
+  /** The lists that only a page asks for are cut out of others when it does. */
+  function listed(key: SubsetKey): ItemRow[] {
+    if (key.startsWith('cell:')) {
+      const [, bucket, ...rest] = key.split(':'); // the id of a repository may have colons
+      const repoId = rest.join(':');
+      return rowsOf(`idle:${bucket as IdleBucket}`).filter((row) => row.repoId === repoId);
+    }
+    if (key === 'bots_ready' || key === 'bots_failed' || key === 'bots_waiting') {
+      const updates = [...repos.values()].flatMap((entry) => entry.updates);
+      return inState(key.slice('bots_'.length) as BotState, rowsOf('bots'), updates);
+    }
+    return rowsOf(key);
+  }
+
+  /** Drawn again for the few that a search finds, rather than all of them kept for it. */
+  function foundRow(item: Item): ItemRow {
+    const { repo } = repos.get(item.repoId)!;
+    const mark = marks.get(item.id) ?? null;
+    const placement = place(item, repo, mark, visitRef, options);
+    return { ...itemRow(item, repo, placement, mark, options), since: item.updatedAt };
+  }
 
   return {
     overview() {
@@ -275,14 +315,15 @@ export function buildView(input: ViewInput): View {
           weeks,
         }),
         todo: todo.slice(0, TODO_ON_OVERVIEW),
-        flow: Array.from({ length: weeks }, (_, i) => weeks - 1 - i).map((week) => ({
-          weeksAgo: week,
-          opened: count(`opened:${week}`),
-          closed: count(`closed:${week}`),
-        })),
+        flow: flow(),
         repos: repoRows,
         idle: IDLE.map((bucket) => ({ bucket, count: count(`idle:${bucket}`) })),
         asleep: count('asleep'),
+        rules: {
+          nudgeDays: options.nudgeDays,
+          watchDays: options.watchDays,
+          asleepDays: options.asleepDays,
+        },
       };
     },
     inbox: () => ({
@@ -294,9 +335,34 @@ export function buildView(input: ViewInput): View {
     }),
     select: (key) => ({
       key,
-      items: rowsOf(key),
+      items: listed(key),
       repos: key === 'ci_failed' ? redRepos : [],
       bots: key.startsWith('repo:') ? (repos.get(key.slice('repo:'.length))?.updateRows ?? []) : [],
     }),
+    repos() {
+      const elsewhere = [...repos.values()].filter(
+        ({ repo, tickets }) => repo.follow === 'elsewhere' && tickets.length > 0
+      );
+      const rowsById = new Map(repoRows.map((row) => [row.id, row]));
+      return {
+        repos: repoRows,
+        urgent: urgentFirst(
+          onMap.map((entry) => ({ ...entry, row: rowsById.get(entry.repo.id)! })),
+          options
+        ),
+        elsewhere: sortForMap(elsewhere.map(rowOf), snapshot.spaces),
+      };
+    },
+    stock: () => stockPage({ onMap, stock, flow: flow(), rowsOf: listed, now }),
+    bots: () => botsPage([...repos.values()]),
+    search(text) {
+      return search(text, {
+        repos: [...repos.values()],
+        items: sorted,
+        repoOf: (item) => repos.get(item.repoId)!.repo,
+        repoRow: rowOf,
+        itemRow: foundRow,
+      });
+    },
   };
 }

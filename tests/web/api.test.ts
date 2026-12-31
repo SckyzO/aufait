@@ -78,6 +78,10 @@ test('a change to what is followed or to the alerts keeps the other sections', (
     ...settings,
     repos: { ...settings.repos, forks: true },
   });
+  expect(mergeSettings(settings, { rules: { nudgeDays: 7 } })).toEqual({
+    ...settings,
+    rules: { ...settings.rules, nudgeDays: 7 },
+  });
   expect(mergeSettings(settings, { alerts: { lateMinutes: 60 } })).toEqual({
     ...settings,
     alerts: { lateMinutes: 60, heartbeatUrl: '' },

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test } from 'vitest';
-import { DAY, RULE_DEFAULTS } from '../../../src/rules/reasons.ts';
+import { DAY } from '../../../src/rules/reasons.ts';
 import { buildView } from '../../../src/rules/view.ts';
 import { createBudgets, type Budgets } from '../../../src/server/collect/budget.ts';
 import { runCycle } from '../../../src/server/collect/cycle.ts';
@@ -14,6 +14,7 @@ import { connectors } from '../../../src/server/forges/registry.ts';
 import { createLogger } from '../../../src/server/log.ts';
 import { createVault, type Vault } from '../../../src/server/secrets.ts';
 import type { Snapshot } from '../../../src/shared/model.ts';
+import { DEFAULT_SETTINGS } from '../../../src/shared/settings.ts';
 import { startFakeForge, type FakeForge } from '../../fake-forge/server.ts';
 import {
   assigned,
@@ -198,7 +199,7 @@ const inbox = (visitRef: number | null) =>
     snapshot: snapshot(),
     marks: stores.marks.all(),
     visitRef,
-    options: { ...RULE_DEFAULTS, now: clock },
+    options: { ...DEFAULT_SETTINGS.rules, now: clock },
     spaceId: null,
     weeks: 12,
     lateMinutes: 120,

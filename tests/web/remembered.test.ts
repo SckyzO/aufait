@@ -50,8 +50,22 @@ test('a copy written before there were other sections keeps its language and the
   const general = { language: 'fr', weeks: 4 } as const;
   const { appearance } = withTheme('sand');
   saved.set('aufait:settings', JSON.stringify({ general, appearance }));
-  expect(recallSettings()).toEqual({ ...DEFAULT_SETTINGS, general, appearance });
+  expect(recallSettings()).toEqual({
+    ...DEFAULT_SETTINGS,
+    general: { ...DEFAULT_SETTINGS.general, ...general },
+    appearance,
+  });
   expect(firstPaint(true)).toEqual(['sand']);
+});
+
+test('a setting added since the copy was written takes its default', () => {
+  const copy = { general: { language: 'fr' }, appearance: { theme: 'sand' } } as const;
+  saved.set('aufait:settings', JSON.stringify(copy));
+  expect(recallSettings()).toEqual({
+    ...DEFAULT_SETTINGS,
+    general: { ...DEFAULT_SETTINGS.general, ...copy.general },
+    appearance: { ...DEFAULT_SETTINGS.appearance, ...copy.appearance },
+  });
 });
 
 test('falls back to the defaults when nothing valid was remembered', () => {

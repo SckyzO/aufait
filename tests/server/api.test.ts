@@ -110,6 +110,7 @@ describe('views', () => {
       visitRef: null,
       spaces: [],
       sources: [],
+      rules: { nudgeDays: 14, watchDays: 90, asleepDays: 180 },
       boxes: {
         todo: { count: 0, oldest: null },
         new: { count: 0 },
@@ -138,7 +139,14 @@ describe('views', () => {
       new: [],
       snoozed: [],
       hidden: [],
-      context: { demo: false, now: NOW, visitRef: null, sources: [], spaces: [] },
+      context: {
+        demo: false,
+        now: NOW,
+        visitRef: null,
+        sources: [],
+        spaces: [],
+        rules: { nudgeDays: 14, watchDays: 90, asleepDays: 180 },
+      },
     });
     expect((await get('/api/subset/todo')).body).toEqual({
       key: 'todo',
@@ -184,6 +192,8 @@ describe('subsets', () => {
   test.each([
     ...['todo', 'waiting', 'nudge', 'new', 'snoozed', 'ci_failed', 'bots', 'tickets', 'asleep'],
     ...IDLE.map((bucket) => `idle:${bucket}`),
+    ...['bots_ready', 'bots_failed', 'bots_waiting'],
+    'cell:gt_6m:forge.example:3000/2',
     'repo:nowhere/1',
     'opened:0',
     'closed:25',
@@ -196,6 +206,8 @@ describe('subsets', () => {
   test.each([
     ...['nonsense', 'TODO', 'todo:1', 'repo:', 'repo', 'idle:', 'idle:gt_9y', 'opened:', 'opened'],
     ...['opened:-1', 'opened:1.5', 'opened:01', 'opened:x', 'closed:1 ', 'toString', '__proto__'],
+    ...['cell', 'cell:', 'cell:lt_1w', 'cell:lt_1w:', 'cell::forge.example/1'],
+    ...['cell:gt_9y:forge.example/1', 'bots_', 'bots_gone'],
   ])('"%s" is not found', async (key) => {
     const res = await start().get(`/api/subset/${encodeURIComponent(key)}`);
     expect(res).toEqual({ status: 404, body: { error: 'not_found' } });
@@ -211,6 +223,17 @@ describe('subsets', () => {
       expect(body.items.map(({ id }) => id)).toEqual([B]);
     }
   );
+});
+
+test('a cell lists what one repository holds of one age', async () => {
+  const { get } = start({ data: twoSpaces() });
+  const key = 'cell:lt_1w:forge.example:3000/2';
+  for (const address of [encodeURIComponent(key), key]) {
+    const { status, body } = await get<Subset>(`/api/subset/${address}`);
+    expect(status).toBe(200);
+    expect(body.key).toBe(key);
+    expect(body.items.map(({ id }) => id)).toEqual([B]);
+  }
 });
 
 describe('the visit', () => {
@@ -837,7 +860,10 @@ describe('the demonstration', () => {
     expect((await send('PATCH', '/api/settings', { overview: { boxes: 'bars' } })).status).toBe(
       200
     );
-    expect((await get<Settings>('/api/settings')).body.overview).toEqual({ boxes: 'bars' });
+    expect((await get<Settings>('/api/settings')).body.overview).toEqual({
+      boxes: 'bars',
+      hidden: [],
+    });
   });
 
   test('what I snooze stays so, and can be undone', async () => {

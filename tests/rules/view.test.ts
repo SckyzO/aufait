@@ -1,67 +1,35 @@
 import { describe, expect, test } from 'vitest';
-import { buildView } from '../../src/rules/view.ts';
 import { IDLE, type SubsetKey } from '../../src/shared/api.ts';
 import type { Item, Mark, Repo, Snapshot, SourceStatus } from '../../src/shared/model.ts';
-import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
-import { D, type ItemFields, mine, mk, NOW, OPT, other, pull } from './build.ts';
+import {
+  bot,
+  closed,
+  D,
+  type Input,
+  type ItemFields,
+  mine,
+  mk,
+  NOW,
+  OPT,
+  other,
+  PERSONAL,
+  pull,
+  SOURCE,
+  titles,
+  type View,
+  viewOf,
+  WORK,
+  world,
+} from './build.ts';
 
 const W = 7 * D;
 const MINUTE = 60_000;
 const RED = { state: 'failure', at: NOW - D } as const;
-type Input = Parameters<typeof buildView>[0];
-
-const SOURCE: SourceStatus = {
-  id: 'source',
-  name: 'Forge',
-  kind: 'forgejo',
-  paused: false,
-  lastSuccessAt: NOW,
-  unreadableRepos: 0,
-  problem: null,
-  progress: null,
-  token: { expiresAt: null, expiry: 'unknown', approval: false, replacement: null },
-};
-const PERSONAL = { id: 's1', name: 'Personal' };
-const WORK = { id: 's2', name: 'Work' };
-
-/** Each repository with its items, whose ids follow from their place. */
-function world(...repos: [Partial<Repo>, ItemFields[]][]): Snapshot {
-  const built = repos.map(([fields, items], r) => {
-    const id = `forge.example/${r}`;
-    const [, repo] = mk({}, { id, name: `repo-${r}`, ...fields });
-    const own = items.map(
-      (item, i) => mk({ id: `${id}#${i}`, repoId: id, number: i, title: `${r}/${i}`, ...item })[0]
-    );
-    return { repo, items: own };
-  });
-  return {
-    repos: built.map(({ repo }) => repo),
-    items: built.flatMap(({ items }) => items),
-    spaces: [PERSONAL, WORK],
-    sources: [SOURCE],
-  };
-}
-
-const viewOf = (snapshot: Snapshot, more: Partial<Input> = {}) =>
-  buildView({
-    snapshot,
-    marks: [],
-    visitRef: NOW - 2 * D,
-    options: OPT,
-    spaceId: null,
-    weeks: 12,
-    lateMinutes: DEFAULT_SETTINGS.alerts.lateMinutes,
-    demo: false,
-    ...more,
-  });
-type View = ReturnType<typeof viewOf>;
 
 const size = (view: View, key: SubsetKey) => {
   const { items, repos } = view.select(key);
   return items.length + repos.length;
 };
-const titles = (view: View, key: SubsetKey) => view.select(key).items.map(({ title }) => title);
-
 const assigned = (days: number, more: ItemFields = {}): ItemFields => ({
   createdAt: NOW - days * D,
   assignedAt: NOW - days * D,
@@ -74,20 +42,6 @@ const inReview = (days: number): ItemFields => ({
   myLastAt: NOW - days * D,
   lastHuman: { at: NOW - days * D, byMe: true, kind: 'commit' },
 });
-const bot = (more: ItemFields = {}): ItemFields => ({
-  type: 'pr',
-  authorIsBot: true,
-  pr: pull(),
-  ...more,
-});
-const closed = (at: number, more: ItemFields = {}): ItemFields => ({
-  state: 'closed',
-  createdAt: NOW - 200 * D,
-  closedAt: at,
-  updatedAt: at,
-  ...more,
-});
-
 // mulberry32: the same seed always gives the same items.
 function seeded(seed: number) {
   return () => {
@@ -232,6 +186,27 @@ describe('every counter equals the rows it opens', () => {
     }
     expect(o.todo).toEqual(inbox.todo.slice(0, 5));
 
+    // The other pages show the same figures.
+    const { open, flow, grid, asleep } = v.stock();
+    expect(open.at(-1)).toEqual({ weeksAgo: 0, count: o.boxes.tickets.count });
+    expect(open.map((w) => w.weeksAgo)).toEqual(o.flow.map((w) => w.weeksAgo));
+    expect(flow).toEqual(o.flow);
+    expect(asleep.count).toBe(o.asleep);
+    for (const line of grid) {
+      expect(sum(Object.values(line.counts))).toBe(n(`repo:${line.repoId}`));
+      for (const bucket of IDLE)
+        expect(n(`cell:${bucket}:${line.repoId}`)).toBe(line.counts[bucket]);
+    }
+    const states = ['ready', 'failed', 'waiting'] as const;
+    expect(sum(states.map((state) => n(`bots_${state}`)))).toBe(o.boxes.bots.count);
+    for (const state of states) {
+      const rows = v.bots().repos.flatMap((repo) => repo[state]);
+      expect(rows).toHaveLength(n(`bots_${state}`));
+    }
+    const pages = v.repos();
+    expect(pages.repos).toEqual(o.repos);
+    for (const r of pages.elsewhere) expect(n(`repo:${r.id}`)).toBe(r.open);
+
     // One place each, and only the news tell of a return.
     const listed = Object.values(inbox).flat();
     expect(new Set(listed.map(({ id }) => id)).size).toBe(listed.length);
@@ -269,7 +244,8 @@ describe('every counter equals the rows it opens', () => {
     const lists = ['todo', 'waiting', 'nudge', 'new', 'snoozed', 'hidden'];
     const boxes = [...lists, 'ci_failed', 'bots', 'tickets'];
     const weeks = Array.from({ length: 12 }, (_, i) => [`opened:${i}`, `closed:${i}`]).flat();
-    const keys = [...boxes, 'asleep', ...IDLE.map((bucket) => `idle:${bucket}`), ...weeks];
+    const bots = ['bots_ready', 'bots_failed', 'bots_waiting'];
+    const keys = [...boxes, ...bots, 'asleep', ...IDLE.map((b) => `idle:${b}`), ...weeks];
     const views = SEEDS.map(randomInput).map(({ snapshot, marks }) => viewOf(snapshot, { marks }));
     const empty = keys.filter((key) => views.every((v) => size(v, key as SubsetKey) === 0));
     expect(empty).toEqual([]);
@@ -647,6 +623,10 @@ describe('repositories', () => {
         ciUnknown: false,
         open: 2,
         bots: 1,
+        sourceId: 'source',
+        follow: 'full',
+        ci: 'success',
+        activeAt: NOW - D,
       },
     ]);
   });
@@ -809,6 +789,7 @@ describe('nothing to show is not an error', () => {
       visitRef: null,
       spaces: [],
       sources: [],
+      rules: { nudgeDays: 14, watchDays: 90, asleepDays: 180 },
       boxes: {
         todo: { count: 0, oldest: null },
         new: { count: 0 },

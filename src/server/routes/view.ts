@@ -1,6 +1,5 @@
 import { type Context, Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { RULE_DEFAULTS } from '../../rules/reasons.ts';
 import { buildView, type View } from '../../rules/view.ts';
 import { nextVisit } from '../../rules/visit.ts';
 import {
@@ -11,7 +10,7 @@ import {
   type SubsetKey,
 } from '../../shared/api.ts';
 import type { Snapshot, Visit } from '../../shared/model.ts';
-import { type Settings, settingsSchema } from '../../shared/settings.ts';
+import { DEFAULT_SETTINGS, type Settings, settingsSchema } from '../../shared/settings.ts';
 import type { Stores } from '../db/stores.ts';
 import type { Env } from '../env.ts';
 import type { Logger } from '../log.ts';
@@ -33,12 +32,16 @@ const FIXED_KEYS: Record<FixedKey, true> = {
   bots: true,
   tickets: true,
   asleep: true,
+  bots_ready: true,
+  bots_failed: true,
+  bots_waiting: true,
 };
 
 function isSubsetKey(key: string): key is SubsetKey {
   return (
     Object.hasOwn(FIXED_KEYS, key) ||
     IDLE.some((bucket) => key === `idle:${bucket}`) ||
+    IDLE.some((bucket) => key.startsWith(`cell:${bucket}:`) && !key.endsWith(':')) ||
     /^(repo:.+|(opened|closed):(0|[1-9]\d*))$/.test(key)
   );
 }
@@ -111,7 +114,7 @@ export function viewRoutes(deps: {
       snapshot,
       marks,
       visitRef: shown ? shown.visitRef : visit.reference,
-      options: { ...RULE_DEFAULTS, now: shown?.now ?? now },
+      options: { ...DEFAULT_SETTINGS.rules, now: shown?.now ?? now },
       spaceId,
       weeks,
       lateMinutes: stores.settings.get().alerts.lateMinutes,
@@ -124,10 +127,10 @@ export function viewRoutes(deps: {
       .get('/overview', (c) => c.json<Overview>(read(c).overview()))
       .get('/inbox', (c) => {
         const view = read(c);
-        const { demo, now, visitRef, sources, spaces } = view.overview();
+        const { demo, now, visitRef, sources, spaces, rules } = view.overview();
         return c.json<InboxResponse>({
           ...view.inbox(),
-          context: { demo, now, visitRef, sources, spaces },
+          context: { demo, now, visitRef, sources, spaces, rules },
         });
       })
       // The name of a repository contains a slash, which some proxies decode on the way.

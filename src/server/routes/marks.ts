@@ -1,9 +1,10 @@
 import { type Context, Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
-import { DAY, RULE_DEFAULTS } from '../../rules/reasons.ts';
+import { DAY } from '../../rules/reasons.ts';
 import { endSnoozes, lastEventAt } from '../../rules/snooze.ts';
 import type { Item, Mark, Repo, Snapshot } from '../../shared/model.ts';
+import { DEFAULT_SETTINGS } from '../../shared/settings.ts';
 import type { Stores } from '../db/stores.ts';
 import { currentMarks } from '../marks.ts';
 import { recordVisit } from './view.ts';
@@ -106,7 +107,7 @@ export function marksRoutes(deps: {
             now
           );
         }
-        const options = { ...RULE_DEFAULTS, now };
+        const options = { ...DEFAULT_SETTINGS.rules, now };
         const drawn = new Map(change.items.map(({ id, eventAt }) => [id, eventAt]));
         const events = new Map(
           found
@@ -132,7 +133,7 @@ export function marksRoutes(deps: {
         currentMarks(stores, snapshot, now);
         const restored = marks.filter((mark) => known.has(mark.itemId));
         // A closure or a new request may have come since the change that is being undone.
-        stores.marks.restore(endSnoozes(restored, snapshot, { ...RULE_DEFAULTS, now }));
+        stores.marks.restore(endSnoozes(restored, snapshot, { ...DEFAULT_SETTINGS.rules, now }));
       });
       return c.body(null, 204);
     });

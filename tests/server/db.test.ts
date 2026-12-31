@@ -249,7 +249,7 @@ describe('settings', () => {
     const db = open(':memory:');
     write(db, 'general.language', 'fr');
     write(db, 'appearance.sidebar', 'collapsed');
-    expect(createStores(db).settings.get().overview).toEqual({ boxes: 'charts' });
+    expect(createStores(db).settings.get().overview).toEqual({ boxes: 'charts', hidden: [] });
   });
 
   test('a value or a setting that no longer exists does not take the others with it', () => {

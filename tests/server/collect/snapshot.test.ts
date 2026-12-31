@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
-import { DAY, RULE_DEFAULTS } from '../../../src/rules/reasons.ts';
+import { DAY } from '../../../src/rules/reasons.ts';
 import { buildView } from '../../../src/rules/view.ts';
 import { createApp } from '../../../src/server/app.ts';
 import { createSnapshot, involvesMe, missingRepos } from '../../../src/server/collect/snapshot.ts';
@@ -13,6 +13,7 @@ import { createLogger } from '../../../src/server/log.ts';
 import { currentMarks } from '../../../src/server/marks.ts';
 import type { Overview } from '../../../src/shared/api.ts';
 import type { Snapshot, StoredAct } from '../../../src/shared/model.ts';
+import { DEFAULT_SETTINGS } from '../../../src/shared/settings.ts';
 
 const NOW = Date.UTC(2026, 0, 15, 12);
 const ADDED = NOW - 30 * DAY;
@@ -289,7 +290,7 @@ test('what is archived shows nowhere, until archived repositories are followed',
       snapshot: snapshot(),
       marks: [],
       visitRef: NOW - 2 * DAY,
-      options: { ...RULE_DEFAULTS, now: NOW },
+      options: { ...DEFAULT_SETTINGS.rules, now: NOW },
       spaceId: null,
       weeks: 12,
       lateMinutes: 60,

@@ -1,5 +1,5 @@
 import type { RepoReason, RepoRow, RepoState } from '../shared/api.ts';
-import type { Item, Repo } from '../shared/model.ts';
+import type { CiState, Item, Repo } from '../shared/model.ts';
 import type { Placement } from './lists.ts';
 import { DAY, type RuleOptions } from './reasons.ts';
 
@@ -44,4 +44,10 @@ export function repoState(
   const main = reasons[0];
   const quiet = tickets.length + updates.length > 0 ? 'open' : 'calm';
   return { state: main ? STATES[main.code] : quiet, reasons, ciUnknown };
+}
+
+/** A failed reading erases nothing: what was last known as red stays red, not what was green. */
+export function ciOf({ follow, readable, defaultCi }: Repo): CiState {
+  if (follow !== 'full') return 'unknown';
+  return readable || defaultCi.state === 'failure' ? defaultCi.state : 'unknown';
 }
