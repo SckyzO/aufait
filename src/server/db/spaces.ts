@@ -5,7 +5,7 @@ export type StoredSpace = Omit<SpaceSetting, 'repos'>;
 type OwnerRow = SpaceOwner & { spaceId: string };
 
 /** COLLATE NOCASE only knows ASCII: « École » and « école » have to be one name. */
-const fold = (name: string): string => name.toLowerCase();
+const fold = (name: string): string => name.normalize().toLowerCase();
 
 export function spacesStore(db: Db, atomic: <T>(run: () => T) => T) {
   const select = db.prepare('SELECT CAST(id AS TEXT) AS id, name FROM spaces ORDER BY rank');

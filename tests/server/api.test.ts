@@ -16,10 +16,11 @@ import {
   type SearchResults,
   type StockResponse,
   type Subset,
+  type SubsetKey,
 } from '../../src/shared/api.ts';
 import type { Settings } from '../../src/shared/settings.ts';
 import type { Mark, Snapshot } from '../../src/shared/model.ts';
-import { D, type ItemFields, mk, pull } from '../rules/build.ts';
+import { bot, closed, D, type ItemFields, mine, mk, pull } from '../rules/build.ts';
 
 const NOW = Date.UTC(2026, 0, 15, 12);
 const MIN = 60_000;
@@ -233,6 +234,96 @@ describe('subsets', () => {
 
 describe('the other pages', () => {
   const PAGES = ['/api/pages/repos', '/api/pages/stock', '/api/pages/bots'];
+
+  test.each([
+    { replyDays: 1, nudgeDays: 1, watchDays: 7, asleepDays: 7 },
+    { replyDays: 90, nudgeDays: 365, watchDays: 730, asleepDays: 730 },
+    { replyDays: 3, nudgeDays: 14, watchDays: 730, asleepDays: 7 },
+  ])('the rows behind each figure with thresholds %o', async (rules) => {
+    const data = twoSpaces();
+    const red = { state: 'failure', at: NOW - D } as const;
+    for (const repo of data.repos) {
+      repo.name = 'Widget.js';
+      repo.defaultCi = red;
+    }
+    data.repos[1]!.readable = false;
+    data.items.forEach((item) => (item.involvesMe = true));
+    function add(index: number, ...items: ItemFields[]) {
+      const repoId = data.repos[index]!.id;
+      items.forEach((fields, i) => {
+        const number = 12 + i;
+        data.items.push(mk({ repoId, id: `${repoId}#${number}`, number, ...fields })[0]);
+      });
+    }
+    add(0, bot(), bot({ pr: pull({ ci: red }) }), closed(NOW - D), { createdAt: NOW - 7 * D });
+    const old = { createdAt: NOW - 730 * D, updatedAt: NOW - 730 * D };
+    add(1, bot({ pr: pull({ conflictSince: NOW }) }), old, {}, old);
+    data.repos.push(
+      { ...data.repos[0]!, id: 'forge.example/3', name: 'lib', spaceId: null, follow: 'mine' },
+      { ...data.repos[1]!, id: 'forge.example/4', name: 'far', follow: 'elsewhere' }
+    );
+    const myPull = { ...mine, ...old, involvesMe: true, type: 'pr', pr: pull() } as const;
+    add(2, { ...myPull, draft: true }, {}, bot());
+    add(3, { ...myPull, pr: pull({ reviewPending: true }) });
+    const { stores, get, overview } = start({ data });
+    stores.settings.patch({ rules });
+    stores.marks.snooze(new Map([[A, NOW]]), NOW + D);
+    stores.marks.seen(['forge.example/4#12'], NOW - 2 * D);
+    stores.marks.hide(['forge.example:3000/2#14'], NOW);
+    const ids = (rows: { id: string }[]) => rows.map(({ id }) => id).sort();
+    for (const space of ['', '&space=home', '&space=office']) {
+      const query = `?weeks=4${space}`;
+      const read = async <T>(path: string) => (await get<T>(`/api/${path}${query}`)).body;
+      const subset = (key: SubsetKey) => read<Subset>(`subset/${encodeURIComponent(key)}`);
+      const { boxes, charts, repos, flow, idle, asleep } = await overview(query);
+      const page = await read<ReposResponse>('pages/repos');
+      const stock = await read<StockResponse>('pages/stock');
+      const bots = await read<BotsResponse>('pages/bots');
+      const inbox = await read<Inbox>('inbox');
+      for (const key of ['todo', 'new', 'nudge', 'bots', 'tickets'] as const) {
+        expect((await subset(key)).items).toHaveLength(boxes[key].count);
+      }
+      for (const key of ['todo', 'new', 'waiting', 'snoozed', 'hidden'] as const) {
+        expect((await subset(key)).items).toEqual(inbox[key]);
+      }
+      expect(inbox.waiting).toHaveLength(boxes.nudge.waiting);
+      expect((await subset('ci_failed')).repos).toHaveLength(boxes.ci_failed.count);
+      expect(page.repos).toEqual(repos);
+      expect(page.urgent.toSorted()).toEqual(ids(repos.filter((r) => r.state !== 'calm')));
+      for (const repo of [...repos, ...page.elsewhere]) {
+        const result = await subset(`repo:${repo.id}`);
+        expect(result.repo).toEqual(repo);
+        expect(result.items).toHaveLength(repo.open);
+        expect(result.bots).toHaveLength(repo.bots);
+      }
+      for (const { bucket, count } of idle) {
+        const { items } = await subset(`idle:${bucket}`);
+        expect(items).toHaveLength(count);
+        for (const { repoId, counts } of stock.grid) {
+          const cell = await subset(`cell:${bucket}:${repoId}`);
+          expect(cell.items).toEqual(items.filter((row) => row.repoId === repoId));
+          expect(cell.items).toHaveLength(counts[bucket]);
+        }
+      }
+      for (const state of ['ready', 'waiting', 'failed'] as const) {
+        const rows = bots.repos.flatMap((repo) => repo[state]);
+        expect(ids((await subset(`bots_${state}`)).items)).toEqual(ids(rows));
+        if (state === 'failed') expect(rows).toHaveLength(boxes.bots.failed);
+      }
+      expect(stock.asleep.count).toBe(asleep);
+      expect((await subset('asleep')).items).toEqual(stock.asleep.first);
+      expect(stock.flow).toEqual(flow);
+      let open = boxes.tickets.count;
+      for (const week of flow.toReversed()) {
+        const { weeksAgo, opened, closed } = week;
+        expect(stock.open.at(-1 - weeksAgo)).toEqual({ weeksAgo, count: open });
+        expect(charts.tickets.open.at(-1 - 7 * weeksAgo)).toBe(open);
+        expect((await subset(`opened:${weeksAgo}`)).items).toHaveLength(opened);
+        expect((await subset(`closed:${weeksAgo}`)).items).toHaveLength(closed);
+        open += closed - opened;
+      }
+    }
+  });
 
   test('nothing is read without a session', async () => {
     const { stores, get } = start({ data: twoSpaces(), signedIn: false });
@@ -1142,7 +1233,12 @@ describe('the rules I chose', () => {
   describe('and the snoozes', () => {
     /** A review asked of my team after I snoozed: it counts only if team requests are mine. */
     const app = () =>
-      holding({ type: 'pr', reviewRequest: { by: 'team', at: NOW - D }, pr: pull() });
+      holding({
+        type: 'pr',
+        createdAt: NOW - 2 * D,
+        reviewRequest: { by: 'team', at: NOW - D },
+        pr: pull(),
+      });
     const before = {
       itemId: A,
       snooze: { at: NOW - 2 * D, until: NOW + 10 * D },
@@ -1151,12 +1247,20 @@ describe('the rules I chose', () => {
     };
 
     test('a new rule wakes one for good, at the next reading', async () => {
-      const one = app();
-      one.stores.marks.restore([before]);
+      const one = holding({
+        type: 'pr',
+        createdAt: NOW - 2 * D,
+        pr: pull({ ci: { state: 'none', at: null } }),
+      });
+      await one.send('POST', '/api/marks', { action: 'snooze', ...onScreen(A), until: NOW + D });
+      one.state.now += MIN;
+      one.state.data.items[0]!.reviewRequest = { by: 'team', at: one.state.now };
       expect(ids((await one.inbox()).snoozed)).toEqual([A]);
       await choose(one, { teamReviews: true });
-      expect(ids((await one.inbox()).todo)).toEqual([A]);
+      const page = (await one.get<ReposResponse>('/api/pages/repos')).body;
+      expect(page.repos).toMatchObject([{ state: 'todo' }]);
       await choose(one, { teamReviews: false });
+      expect((await one.inbox()).snoozed).toEqual([]);
       expect(one.stores.marks.all()).toEqual([]);
     });
 

@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Overview } from '../../src/shared/api.ts';
+import type { StoredItem } from '../../src/server/db/forge-data.ts';
+import { NOW } from '../fake-forge/world.ts';
 import type { RepoSetting } from '../../src/shared/sources.ts';
 import type { SpaceSetting } from '../../src/shared/spaces.ts';
 import { startApi } from './api-harness.ts';
@@ -69,6 +71,7 @@ describe('the spaces', () => {
     { name: 'pro' },
     { name: ' PRO ' },
     { name: 'ÉCOLE' },
+    { name: 'E\u0301COLE' },
     { name: 'Home', rank: 1 },
     {},
     '{',
@@ -96,7 +99,7 @@ describe('the spaces', () => {
       status: 200,
       body: { id: pro, name: 'PRO', repos: 0, owners: [] },
     });
-    for (const name of ['école', '', 'x'.repeat(31)]) {
+    for (const name of ['école', 'e\u0301cole', '', 'x'.repeat(31)]) {
       expect(await send('PATCH', `/api/spaces/${pro}`, { name })).toEqual(INVALID);
     }
     expect(await names()).toEqual(['PRO', 'École']);
@@ -108,10 +111,10 @@ describe('the spaces', () => {
     const { send, create, names, overview } = await start();
     const [a, b, c] = [await create('a'), await create('b'), await create('c')];
     const order = (ids: unknown) => send('PUT', '/api/spaces/order', { ids });
-    for (const ids of [[a, b], [a, b, c, c], [a, a, b], [a, b, '9'], [a, b, c, '9'], 'abc', []]) {
+    for (const ids of [[b, a], [a, b, c, c], [a, a, b], [a, b, '9'], [a, b, c, '9'], 'abc', []]) {
       expect(await order(ids)).toEqual(INVALID);
+      expect(await names()).toEqual(['a', 'b', 'c']);
     }
-    expect(await names()).toEqual(['a', 'b', 'c']);
     expect(await order([c, a, b])).toEqual(DONE);
     expect(await names()).toEqual(['c', 'a', 'b']);
     expect((await overview()).spaces.map(({ name }) => name)).toEqual(['c', 'a', 'b']);
@@ -147,11 +150,57 @@ describe('the spaces', () => {
     ]);
   });
 
+  test('a space counts a mine repository only while it is on the map', async () => {
+    const { create, assign, list, overview, host, stores } = await start();
+    const space = await create('Office');
+    await assign('Acme', space);
+    const repoId = `${host}/1`;
+    stores.forge.choose(repoId, { follow: 'mine' });
+    const check = async (count: number) => {
+      expect((await overview(`?space=${space}`)).repos).toHaveLength(count);
+      expect((await list())[0]?.repos).toBe(count);
+    };
+    await check(1);
+    const item: StoredItem = {
+      id: `${repoId}#1`,
+      repoId,
+      ref: 'r1',
+      number: 1,
+      type: 'issue',
+      title: 'Report',
+      author: { login: 'ann', bot: false },
+      state: 'open',
+      draft: false,
+      createdAt: NOW,
+      updatedAt: NOW,
+      closedAt: null,
+      assignedAt: null,
+      reviewRequest: null,
+      mentionedAt: null,
+      mine: true,
+      acts: [],
+      pr: null,
+    };
+    stores.forge.saveItems([item]);
+    await check(2);
+    stores.marks.hide([item.id], NOW);
+    await check(1);
+    stores.marks.show([item.id]);
+    stores.settings.patch({ rules: { botNames: ['ANN'] } });
+    await check(1);
+    stores.settings.patch({ rules: { botNames: [] } });
+    stores.forge.saveItems([{ ...item, state: 'closed', closedAt: NOW }]);
+    await check(1);
+  });
+
   test('keep an owner that no source has, and one whose source is removed', async () => {
-    const { create, assign, list, send, add, collect, placed, host } = await start();
+    const { create, assign, choose, list, send, add, collect, placed, host } = await start();
     const office = await create('Office');
+    const home = await create('Home');
     expect(await assign('nobody', office, 'other.example:8443')).toEqual(DONE);
     await assign('acme', office);
+    await choose(2, home);
+    const before = await list();
     await send('DELETE', '/api/sources/1');
     expect((await list())[0]).toMatchObject({
       repos: 0,
@@ -160,10 +209,11 @@ describe('the spaces', () => {
         { host: 'other.example:8443', login: 'nobody' },
       ]),
     });
-    await collect((await add()).id);
+    await collect((await add({ owners: [{ login: 'Acme', mode: 'all' }] })).id);
+    expect(await list()).toEqual(before);
     expect(await placed()).toEqual([
       ['widget-1', office],
-      ['widget-2', office],
+      ['widget-2', home],
     ]);
   });
 

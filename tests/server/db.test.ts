@@ -4,10 +4,12 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { createSnapshot } from '../../src/server/collect/snapshot.ts';
 import { DataDirError, type Db, openDatabase } from '../../src/server/db/database.ts';
 import { createStores } from '../../src/server/db/stores.ts';
 import { recordVisit } from '../../src/server/routes/view.ts';
 import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
+import { viewOf } from '../rules/build.ts';
 import { LOT_1, LOT_2, V0_2_0 } from './released.ts';
 
 const NOW = Date.UTC(2026, 0, 15, 12);
@@ -116,11 +118,9 @@ const IN_USE = `
     VALUES ('github', 'https://forge.example', 'https://forge.example', 'Work', 10, 30, 0, x'00', 'ann');
   INSERT INTO owners VALUES ('forge.example', 'acme', 1, 'org', 'all');
   INSERT INTO repos (id, source_id, listed, data) VALUES ('forge.example/1', 1, 1,
-    '{"owner":{"login":"Acme","kind":"org"},"name":"widget","branch":null}');
-  INSERT INTO repo_choices VALUES ('forge.example/1', 'full', 1);
-  INSERT INTO items VALUES
-    ('forge.example/1#1', 'forge.example/1', 'r1', 'open', 1, NULL, 0, '{}'),
-    ('forge.example/1#2', 'forge.example/1', 'r2', 'open', 1, NULL, 0, '{}');`;
+    '{"forgeId":"1","owner":{"login":"Acme","kind":"org"},"name":"widget","branch":null,
+      "canAdmin":true,"canMerge":true,"createdAt":0,"archived":false,"fork":false}');
+  INSERT INTO repo_choices VALUES ('forge.example/1', 'full', 1);`;
 
 test.each([
   // 0.1.0 could not hide a ticket yet: it is snoozed there.
@@ -129,6 +129,26 @@ test.each([
 ])('a database of %s keeps what I chose, and takes spaces', (_, release, column, mark) => {
   const old = open(path, release);
   old.exec(IN_USE);
+  const insert = old.prepare(
+    "INSERT INTO items VALUES (?, 'forge.example/1', ?, 'open', 1, NULL, 1, ?)"
+  );
+  for (const number of [1, 2]) {
+    const author = { login: 'bob', bot: false };
+    const data = {
+      number,
+      type: 'issue',
+      title: `Report ${number}`,
+      author,
+      draft: false,
+      createdAt: 1,
+      assignedAt: 1,
+      reviewRequest: null,
+      mentionedAt: null,
+      acts: [{ at: 1, knownAt: 1, by: author, kind: 'open' }],
+      pr: null,
+    };
+    insert.run(`forge.example/1#${number}`, `r${number}`, JSON.stringify(data));
+  }
   old.exec(`INSERT INTO marks (item_id, ${column}) VALUES ('forge.example/1#2', 7)`);
   old.close();
 
@@ -146,6 +166,28 @@ test.each([
   stores.spaces.setOwner({ host: 'forge.example', login: 'Acme' }, id);
   stores.forge.choose('forge.example/1', { space: id });
   expect(stores.forge.repos()[0]?.choice).toEqual({ follow: 'full', pinned: true, space: id });
+  const snapshot = createSnapshot(stores, () => NOW)();
+  const view = viewOf(snapshot, { marks: stores.marks.all(), spaceId: id });
+  expect(view.inbox().todo).toMatchObject([{ title: 'Report 1', reason: 'assigned' }]);
+  expect(view.inbox()[column === 'hidden_at' ? 'hidden' : 'snoozed']).toMatchObject([
+    { title: 'Report 2' },
+  ]);
+  expect(view.overview().boxes.tickets.count).toBe(column === 'hidden_at' ? 1 : 2);
+  expect(stores.settings.get().general.weeks).toBe(26);
+  expect(stores.visit.get()).toEqual({ reference: 5, lastRequestAt: 6 });
+});
+
+test('a failed space deletion keeps its owners and repository choices together', () => {
+  const db = open(':memory:');
+  const stores = createStores(db);
+  const id = stores.spaces.add('Office')!;
+  stores.spaces.setOwner({ host: 'forge.example', login: 'acme' }, id);
+  stores.forge.choose('forge.example/1', { space: id });
+  const before = stores.spaces.all();
+  db.exec("CREATE TRIGGER fail BEFORE DELETE ON spaces BEGIN SELECT RAISE(ABORT, 'full'); END");
+  expect(() => stores.spaces.remove(id)).toThrow('full');
+  expect(stores.spaces.all()).toEqual(before);
+  expect(db.prepare('SELECT space FROM repo_choices').all()).toEqual([{ space: id }]);
 });
 
 test('a space takes its owners with it, and its repositories go back to theirs', () => {

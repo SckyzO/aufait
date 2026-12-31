@@ -152,7 +152,7 @@ const MAX_ITEMS = 20;
 const fold = (text: string): string =>
   text
     .normalize('NFD')
-    .replace(/\p{Diacritic}/gu, '')
+    .replace(/(?=\p{Mark})\p{Diacritic}/gu, '') // standalone ^ and ` are diacritics too
     .toLowerCase()
     .replaceAll('œ', 'oe')
     .replaceAll('æ', 'ae');

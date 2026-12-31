@@ -364,8 +364,12 @@ export function buildView(input: ViewInput): View {
     stock: () => stockPage({ onMap, stock, flow: flow(), rowsOf: listed, now }),
     bots: () => botsPage([...repos.values()]),
     search(text) {
+      // Elsewhere a repository is known only through my visible items, even closed ones.
+      const involved = new Set(sorted.filter((item) => item.involvesMe).map((item) => item.repoId));
       return search(text, {
-        repos: [...repos.values()],
+        repos: [...repos.values()].filter(
+          ({ repo }) => repo.follow !== 'elsewhere' || involved.has(repo.id)
+        ),
         items: sorted,
         repoOf: (item) => repos.get(item.repoId)!.repo,
         repoRow: rowOf,

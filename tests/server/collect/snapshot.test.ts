@@ -14,6 +14,7 @@ import { currentMarks } from '../../../src/server/marks.ts';
 import type { Overview } from '../../../src/shared/api.ts';
 import type { Snapshot, StoredAct } from '../../../src/shared/model.ts';
 import { DEFAULT_SETTINGS } from '../../../src/shared/settings.ts';
+import { viewOf } from '../../rules/build.ts';
 
 const NOW = Date.UTC(2026, 0, 15, 12);
 const ADDED = NOW - 30 * DAY;
@@ -541,6 +542,31 @@ test('the overview of 300 repositories and 10,000 items is soon there again', as
   for (let i = 0; i < 5; i++) times.push(await overview());
   expect(Math.min(...times)).toBeLessThan(300);
 }, 60_000);
+
+test('the same owner, repository and number on two forges keep separate rows', () => {
+  const home = stores.spaces.add('Home')!;
+  const office = stores.spaces.add('Office')!;
+  const forges = [
+    ['one.example', home],
+    ['two.example', office],
+  ] as const;
+  for (const [host, spaceId] of forges) {
+    const source = addSource([owner('ACME')], host);
+    stores.forge.saveRepos(source, [repo(1, { name: 'Widget.js' })]);
+    stores.spaces.setOwner({ host: `api.${host}`, login: 'Acme' }, spaceId);
+    stores.forge.saveItems([item(12, { repoId: `api.${host}/1`, assignedAt: NOW })]);
+  }
+  const first = 'api.one.example/1';
+  const second = 'api.two.example/1';
+  const all = viewOf(snapshot());
+  expect(all.overview().boxes.tickets.count).toBe(2);
+  expect(all.select(`cell:lt_1w:${first}`).items).toMatchObject([{ id: `${first}#12` }]);
+  const matches = () => viewOf(snapshot(), { spaceId: office }).search('Acme/Widget.js#012');
+  expect(matches().items).toMatchObject([{ id: `${second}#12` }]);
+  stores.forge.choose(second, { follow: 'hidden' });
+  expect(matches()).toEqual({ repos: [], items: [] });
+  expect(viewOf(snapshot()).search('acme/widget.js').repos).toMatchObject([{ id: first }]);
+});
 
 test('a repository is in the space of its owner, unless I chose one for it', () => {
   const sourceId = addSource([owner('Acme'), owner('globex')]);

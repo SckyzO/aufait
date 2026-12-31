@@ -1,5 +1,5 @@
 /** What the pages other than the overview and the inbox read. */
-import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import {
   type BotsResponse,
@@ -40,13 +40,14 @@ export function searchOptions(wanted: string, filter: Filter) {
   const path = `/api/search?${filterQuery(filter)}&${new URLSearchParams({ q: wanted })}`;
   return queryOptions<SearchResults | null>({
     // Among the figures, so that a ticket hidden from the results leaves them.
-    queryKey: [...FIGURES, path],
+    queryKey: [...FIGURES, path, filter.space],
     queryFn: () => request<SearchResults>('GET', path),
     enabled: wanted !== '',
     // An answer of its own, that of no question: what was found before an emptied field would
     // otherwise come back while the next question is on its way.
     initialData: wanted === '' ? null : undefined,
-    placeholderData: keepPreviousData,
+    // While I type only: what another space holds is not an answer in this one.
+    placeholderData: (data, query) => (query?.queryKey.at(-1) === filter.space ? data : undefined),
     gcTime: 0,
   });
 }

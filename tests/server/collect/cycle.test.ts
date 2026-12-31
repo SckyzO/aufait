@@ -35,6 +35,7 @@ import {
   type World,
   type WorldItem,
 } from '../../fake-forge/world.ts';
+import { viewOf } from '../../rules/build.ts';
 import { V0_2_0 } from '../released.ts';
 
 const MINUTE = 60_000;
@@ -351,6 +352,23 @@ describe('what was learnt, and when', () => {
     given.items = [item(1, 1, 'issue', { createdAt: clock })];
     await collect();
     expect(itemOf(1, 1).acts[0]).toMatchObject({ at: clock - 10 * MINUTE, knownAt: clock });
+  });
+
+  test('a newly accessible repository includes my earlier closures in the charts', async () => {
+    given.repos = [repo(1), repo(2, { permission: null })];
+    given.items = [justOver(2, 1)];
+    addSource([owner('acme', { mode: 'involved' })]);
+    clock += 7 * DAY;
+    await collect();
+    expect(storedItems()).toEqual([]);
+    const visit = clock;
+    given.repos[1]!.permission = 'ADMIN';
+    await collect();
+    expect(storedItems()).toEqual([id(2, 1)]);
+    const view = viewOf(snapshot(), { options: { ...stores.settings.get().rules, now: clock } });
+    expect(view.select('closed:1').items).toMatchObject([{ id: id(2, 1) }]);
+    expect(view.repos().repos).toEqual([]);
+    expect(news(visit)).toEqual([]);
   });
 
   test('the history of an owner added later is not news, my own items there included', async () => {
@@ -877,6 +895,21 @@ test.each(['Branches', 'Items'])('a source removed during %s stays removed', asy
   };
   await collect();
   expect(storedRepos()).toEqual([]);
+});
+
+test('narrowing the scope drops waits on other people’s pull requests', async () => {
+  given.repos = [repo(1)];
+  const ask = requested(NOW - HOUR, ANN, user('eve'));
+  given.items = [
+    item(1, 1, 'pr', { reviewers: [user('eve')], events: [ask] }),
+    item(1, 2, 'issue', { assignees: ['ann'] }),
+  ];
+  addSource();
+  await collect();
+  expect(inbox(null).waiting.map((row) => row.id)).toEqual([id(1, 1)]);
+  stores.forge.choose(id(1), { follow: 'mine' });
+  expect(inbox(null).waiting).toEqual([]);
+  expect(todo()).toEqual([id(1, 2)]);
 });
 
 test('what others say in a repository I do not follow is not stored', async () => {
@@ -2049,6 +2082,26 @@ test('what has been closed for more than 27 weeks is erased', async () => {
 describe('stopped in the middle', () => {
   const reason = new Error('stopping');
 
+  test('a failed wake-up rolls back the assignment in the next view too', async () => {
+    given.repos = [repo(1)];
+    given.items = [item(1, 1, 'issue')];
+    addSource();
+    await collect();
+    snooze(id(1, 1));
+    clock += MINUTE;
+    inWorld(1, 1).assignees = ['ann'];
+    happens(1, 1, assigned(clock, ANN));
+    db.exec("CREATE TRIGGER fail BEFORE DELETE ON marks BEGIN SELECT RAISE(ABORT, 'full'); END");
+    await expect(collect()).rejects.toThrow('full');
+    expect(itemOf(1, 1).assignedAt).toBeNull();
+    expect(snoozed()).toEqual([id(1, 1)]);
+    expect(todo()).toEqual([]);
+    db.exec('DROP TRIGGER fail');
+    await collect();
+    expect(todo()).toEqual([id(1, 1)]);
+    expect(snoozed()).toEqual([]);
+  });
+
   test('an assignment saved before a failed check wakes the issue for good', async () => {
     given.repos = [repo(1)];
     given.items = [item(1, 1, 'issue'), item(1, 2, 'pr')];
@@ -2223,7 +2276,9 @@ describe('the log of the collections', () => {
   /** The calls that reached the forge, by the allowance each is counted on. */
   const made = () => ({
     graphql: forge.requests.filter((r) => r.operation).length,
-    rest: forge.requests.filter((r) => !r.operation && !r.path.includes('/search/')).length,
+    rest: forge.requests.filter(
+      (r) => !r.operation && !r.path.includes('/search/') && r.status !== 304
+    ).length,
     searches: calls('/search/'),
   });
   beforeEach(() => {
@@ -2255,8 +2310,17 @@ describe('the log of the collections', () => {
     happens(1, 2, comment(clock, BOB));
     await collect();
     expect(lines()).toHaveLength(2);
-    expect(lines()[0]).toMatchObject({ startedAt: clock, repos: 2, items: 1 });
-    expect(lines()[0]).toMatchObject({ graphql: made().graphql, searches: made().searches });
+    expect(lines()[0]).toMatchObject({ startedAt: clock, repos: 2, items: 1, ...made() });
+  });
+
+  test('a private branch that has not changed costs no REST call for its 304', async () => {
+    given.repos = [repo(1)];
+    given.items = [];
+    addSource();
+    await collect();
+    await collect();
+    expect(forge.requests.some((request) => request.status === 304)).toBe(true);
+    expect(lines()[0]).toMatchObject(made());
   });
 
   test('one that fails has its problem', async () => {

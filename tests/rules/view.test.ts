@@ -193,16 +193,27 @@ describe('every counter equals the rows it opens', () => {
     expect(open.map((w) => w.weeksAgo)).toEqual(o.flow.map((w) => w.weeksAgo));
     expect(flow).toEqual(o.flow);
     expect(asleep.count).toBe(o.asleep);
+    expect(asleep.first).toEqual(v.select('asleep').items.slice(0, 50));
+    for (const { weeksAgo, count } of open) {
+      expect(o.charts.tickets.open.at(-1 - 7 * weeksAgo)).toBe(count);
+    }
     for (const line of grid) {
       expect(sum(Object.values(line.counts))).toBe(n(`repo:${line.repoId}`));
-      for (const bucket of IDLE)
-        expect(n(`cell:${bucket}:${line.repoId}`)).toBe(line.counts[bucket]);
+      for (const bucket of IDLE) {
+        const cell = v.select(`cell:${bucket}:${line.repoId}`);
+        expect(cell.items).toHaveLength(line.counts[bucket]);
+        expect(cell.items).toEqual(
+          v.select(`idle:${bucket}`).items.filter(({ repoId }) => repoId === line.repoId)
+        );
+      }
     }
     const states = ['ready', 'failed', 'waiting'] as const;
     expect(sum(states.map((state) => n(`bots_${state}`)))).toBe(o.boxes.bots.count);
     for (const state of states) {
       const rows = v.bots().repos.flatMap((repo) => repo[state]);
-      expect(rows).toHaveLength(n(`bots_${state}`));
+      const ids = (list: typeof rows) => list.map(({ id }) => id).sort();
+      expect(ids(rows)).toEqual(ids(v.select(`bots_${state}`).items));
+      if (state === 'failed') expect(rows).toHaveLength(o.boxes.bots.failed);
     }
     const pages = v.repos();
     expect(pages.repos).toEqual(o.repos);

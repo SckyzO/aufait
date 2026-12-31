@@ -50,9 +50,9 @@ export function place(
   };
   const mayShow = repo.follow === 'full' || item.involvesMe;
 
-  if (isBot(item, opt)) return unlisted;
+  if (!mayShow || isBot(item, opt)) return unlisted;
   if (isSnoozed(item, mark, reasons, opt.now)) {
-    return { ...unlisted, snoozed: mayShow };
+    return { ...unlisted, snoozed: true };
   }
   if (reasons.length > 0) return { ...unlisted, list: 'todo' };
   if (isWaiting(item, repo)) {
@@ -60,7 +60,7 @@ export function place(
     const nudge = opt.now - since >= opt.nudgeDays * DAY;
     return { ...unlisted, list: 'waiting', since, nudge };
   }
-  const returnedAt = mayShow ? returnDate(item, mark, reasons, visitRef, opt.now) : null;
+  const returnedAt = returnDate(item, mark, reasons, visitRef, opt.now);
   const newsAt = isNews(item, repo, mark, visitRef) ? (item.lastHuman?.knownAt ?? null) : null;
   // What I learnt after the return says more than the return itself.
   if (returnedAt !== null && (newsAt === null || newsAt <= returnedAt)) {

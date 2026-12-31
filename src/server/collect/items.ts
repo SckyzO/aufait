@@ -1,5 +1,6 @@
 /** The issues and the pull requests: what changed since the last cycle, and how it is stored. */
 import { mergeActs } from '../../rules/acts.ts';
+import { followOf } from '../../rules/follow.ts';
 import type { PullState } from '../../shared/model.ts';
 import { repoIdOf, type StoredCheck, type StoredItem, type StoredRepo } from '../db/forge-data.ts';
 import type { ForgeItem, ItemRef, Owner, PullCheck } from '../forges/connector.ts';
@@ -14,13 +15,21 @@ const AT_ONCE = 25;
 export async function readItems(cycle: Cycle): Promise<void> {
   const { deps, source, connection, startedAt } = cycle;
   const { stores } = deps;
-  const readable = new Set(readableRepos(cycle).map(({ id }) => id));
+  const repos = readableRepos(cycle);
+  const readable = new Set(repos.map(({ id }) => id));
   // Another forge may give the same references.
   const host = repoIdOf(source.baseUrl, '');
   const stored = () => stores.forge.items().filter(({ repoId }) => repoId.startsWith(host));
 
   // Before any item: it also tells the connector which reviews my teams are asked for.
-  const since = Math.max(startedAt - KEPT, (source.readUntil ?? 0) - OVERLAP);
+  // For a newly accessible repository followed for my items, only this search reads its history.
+  const settings = stores.settings.get().repos;
+  const needsHistory = repos.some((repo) => {
+    if (!repo.firstReading || cycle.full.has(repo.id)) return false;
+    const owner = source.owners.find(({ login }) => fold(login) === fold(repo.owner.login));
+    return followOf(repo, owner ?? null, repo.choice, settings, source.addedAt, true) === 'mine';
+  });
+  const since = Math.max(startedAt - KEPT, needsHistory ? 0 : (source.readUntil ?? 0) - OVERLAP);
   const search = await connection.mine(since + cycle.clockOffset);
   const { items: involved, teamReviews, directReviews } = search;
   const found: ItemRef[] = [...involved];
