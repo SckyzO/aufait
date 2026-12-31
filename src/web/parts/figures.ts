@@ -42,7 +42,8 @@ export function repoText(repo: RepoRow, { t }: I18n, watchDays: number): string 
 export function repoDetail(repo: RepoRow, i18n: I18n, watchDays: number): string {
   const text = repoText(repo, i18n, watchDays);
   const isLabel = text === i18n.t(`state.${repo.state}`);
-  return isLabel ? i18n.t('repo.open', { count: repo.open }) : text;
+  if (!isLabel) return text;
+  return repo.open > 0 ? i18n.t('repo.open', { count: repo.open }) : '';
 }
 
 type Sources = Overview['sources'];

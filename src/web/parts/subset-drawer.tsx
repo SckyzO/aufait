@@ -227,13 +227,14 @@ function Content({ subset, repo, query, context }: ContentProps) {
   const { data, error, refetch } = query;
   const firstVisit = subset === 'new' && context.visitRef === null;
   const botsTitle = useId();
+  const detail = repo && repoDetail(repo, i18n, context.rules.watchDays);
 
   return (
     <>
       {repo && (
         <div className="flex flex-wrap items-center gap-3 px-6 pb-4 text-sm">
           <StateBadge repo={repo} />
-          <span>{repoDetail(repo, i18n, context.rules.watchDays)}</span>
+          {detail && <span>{detail}</span>}
           <a
             href={repo.url}
             target="_blank"

@@ -5,7 +5,7 @@ import { useSearch, useSearchParams } from 'wouter';
 import type { Overview, RepoRow, SubsetKey, ViewContext } from '../../../shared/api.ts';
 import type { Settings } from '../../../shared/settings.ts';
 import { useOverview } from '../../api.ts';
-import { readRepoQuery, type RepoQuery, type Weeks, withRepoQuery } from '../../filter.ts';
+import { changedRepoQuery, readRepoQuery, type RepoQuery, type Weeks } from '../../filter.ts';
 import { useI18n } from '../../i18n/index.ts';
 import { useReposPage } from '../../pages-api.ts';
 import { BoxCard } from '../../parts/box-card.tsx';
@@ -44,8 +44,15 @@ export function StatePage({ defaultWeeks, look, tabs }: StatePageProps) {
   const [subset, setSubset] = useState<SubsetKey | null>(null);
   const [listed, setListed] = useState<Listed | null>(null);
 
-  const setQuery = (change: Partial<RepoQuery>, options?: { replace?: boolean; state?: object }) =>
-    setSearch((now) => new URLSearchParams(withRepoQuery(now.toString(), change)), options);
+  const setQuery = (
+    change: Partial<RepoQuery>,
+    options?: { replace?: boolean; state?: object }
+  ) => {
+    // The table asks for the first page after a sort that already took us there: the same address
+    // twice would make "back" do nothing.
+    const next = changedRepoQuery(location.search, change);
+    if (next !== null) setSearch(new URLSearchParams(next), options);
+  };
   // The panel of a repository lives in the address, so that "back" closes it.
   const open: OpenSubset = (key) =>
     key.startsWith('repo:')

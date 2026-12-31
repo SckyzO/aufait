@@ -4,6 +4,7 @@ import {
   pageHref,
   readFilter,
   readList,
+  changedRepoQuery,
   readRepoQuery,
   withFilter,
   withRepoQuery,
@@ -59,6 +60,7 @@ test('the address holds the search, the filters, the order and the repository op
     source: '2',
     sort: { key: 'tickets', direction: 'desc' },
     repo: 'github.com/42',
+    page: 3,
   } as const;
   const written = withRepoQuery('space=work', query);
   expect(written.startsWith('space=work&')).toBe(true);
@@ -71,15 +73,56 @@ test('what is not set leaves no trace in the address', () => {
   expect(withRepoQuery('', { sort: { key: 'name', direction: 'asc' } })).toBe('sort=name');
 });
 
-test.each(['state=nope', 'sort=nope', 'sort=-', 'sort=--name', 'q=', 'source=', 'repo='])(
-  '"%s" is ignored',
-  (search) => {
-    expect(readRepoQuery(search)).toEqual({
-      text: '',
-      state: null,
-      source: null,
-      sort: null,
-      repo: null,
-    });
-  }
-);
+test.each([
+  { text: 'fern' },
+  { state: 'calm' },
+  { source: '2' },
+  { sort: { key: 'name', direction: 'asc' } },
+] as const)('%o goes back to the first page', (change) => {
+  expect(readRepoQuery(withRepoQuery('page=3', change)).page).toBe(1);
+});
+
+test('the first page asked again after a sort writes nothing', () => {
+  const sort = { key: 'tickets', direction: 'asc' } as const;
+  const sorted = changedRepoQuery('?page=2', { sort });
+  expect(sorted).toBe('sort=tickets');
+  // What the table does next: the same address would be a step of history that does nothing.
+  expect(changedRepoQuery(`?${sorted}`, { page: 1 })).toBeNull();
+  // From another page by the pagination, it is a step.
+  expect(changedRepoQuery('?page=2', { page: 1 })).toBe('');
+});
+
+test('opening a repository keeps the page, and the first page leaves no trace', () => {
+  expect(readRepoQuery(withRepoQuery('page=3', { repo: 'r' })).page).toBe(3);
+  expect(withRepoQuery('page=3', { page: 1 })).toBe('');
+});
+
+test('another space goes back to the first page, another period does not', () => {
+  expect(withFilter('page=3&q=a', { space: 'work', weeks: 12 })).toBe('space=work&weeks=12&q=a');
+  expect(withFilter('space=work&page=3', { space: 'work', weeks: 4 })).toBe(
+    'space=work&weeks=4&page=3'
+  );
+});
+
+test.each([
+  'state=nope',
+  'sort=nope',
+  'sort=-',
+  'sort=--name',
+  'q=',
+  'source=',
+  'repo=',
+  'page=0',
+  'page=-2',
+  'page=1.5',
+  'page=nope',
+])('"%s" is ignored', (search) => {
+  expect(readRepoQuery(search)).toEqual({
+    text: '',
+    state: null,
+    source: null,
+    sort: null,
+    repo: null,
+    page: 1,
+  });
+});

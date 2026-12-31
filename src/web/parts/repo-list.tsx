@@ -54,7 +54,7 @@ export function RepoList({ repos, watchDays, onOpen }: RepoListProps) {
               </>
             )
           }
-          details={[repoDetail(repo, i18n, watchDays)]}
+          details={[repoDetail(repo, i18n, watchDays)].filter(Boolean)}
           badge={<StateBadge repo={repo} size="sm" />}
           {...(onOpen ? { onClick: () => onOpen(`repo:${repo.id}`) } : { href: repo.url })}
         />

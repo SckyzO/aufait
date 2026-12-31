@@ -145,14 +145,24 @@ test('the tooltip of a mark shows its problem first, and stays back when all is 
   await expect(mark).toHaveCount(1);
   await expect(mark).toHaveCSS('opacity', '1');
 
+  const notUrgent = say('Ouvert, sans urgence', 'Open, not urgent');
+  await page
+    .getByRole('button', { name: new RegExp(`, ${notUrgent}$`) })
+    .first()
+    .hover();
+  await expect(tip.getByText(notUrgent, { exact: true })).toHaveCount(1);
+  await expect(tip.getByText(/^[1-9]/)).toHaveCSS('font-weight', '400');
+  await expect(mark).toHaveCSS('opacity', '0.5');
+
+  // Nothing to count: the state is said once, and nothing else.
   const calm = say('Rien d’ouvert', 'Nothing open');
   await page
     .getByRole('button', { name: new RegExp(`, ${calm}$`) })
     .first()
     .hover();
   await expect(tip.getByText(calm, { exact: true })).toHaveCount(1);
-  await expect(tip.getByText(/^0 /)).toHaveCSS('font-weight', '400');
-  await expect(mark).toHaveCSS('opacity', '0.5');
+  await expect(tip.getByText(/^\d/)).toHaveCount(0);
+  await expect(mark).toHaveCount(0);
 });
 
 test('a repository with only robot updates opens on them', async ({ page, say }) => {

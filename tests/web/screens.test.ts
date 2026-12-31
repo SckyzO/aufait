@@ -408,3 +408,37 @@ test('"Elsewhere" is there only when something is elsewhere', () => {
   expect(html).toContain('Elsewhere');
   expect(html).toContain('driftwood');
 });
+
+/** The rows of the table of the repositories, as the page draws it at that address. */
+function tableRows(address: string) {
+  const html = screen(address, view('normal'));
+  const table = /<table.*?<\/table>/s.exec(html.slice(html.indexOf('All repositories')))![0];
+  return table.match(/<tr [^>]*data-row-key="[^"]*"/g) ?? [];
+}
+
+test('the table shows twenty-five repositories at a time, and the last page past the end', () => {
+  const total = view('normal').repos().repos.length;
+  const last = Math.ceil(total / 25);
+  const first = tableRows('/repos');
+  expect(first).toHaveLength(25);
+  expect(tableRows(`/repos?page=${last}`)).toHaveLength(total - 25 * (last - 1));
+  expect(tableRows(`/repos?page=999`)).toEqual(tableRows(`/repos?page=${last}`));
+  expect(tableRows('/repos?page=2')[0]).not.toBe(first[0]);
+});
+
+test('a repository with nothing open has no reason and no link on its zero', () => {
+  const data = view('normal');
+  const calm = {
+    ...rows()[0]!,
+    state: 'calm' as const,
+    reasons: [],
+    ciUnknown: false,
+    readable: true,
+  };
+  const repo = { ...calm, open: 0, bots: 0 } as const;
+  const html = screen('/repos', { ...data, repos: () => ({ ...data.repos(), repos: [repo] }) });
+  const table = /<table.*?<\/table>/s.exec(html.slice(html.indexOf('All repositories')))![0];
+  expect(table).toContain('Nothing open');
+  expect(table).not.toContain('0 open ticket');
+  expect(table).not.toContain('data-count="0"');
+});

@@ -7,6 +7,8 @@ import { CountButton, type OpenSubset } from '../../parts/count.tsx';
 import { repoDetail, stateOf } from '../../parts/figures.ts';
 import { StateBadge } from '../../parts/repo-list.tsx';
 
+const PAGE_SIZE = 25;
+
 type Filters = Pick<RepoQuery, 'text' | 'state' | 'source'>;
 
 export function filterRepos(repos: RepoRow[], { text, state, source }: Filters): RepoRow[] {
@@ -73,6 +75,8 @@ export function ReposTable({ repos, context, query, onQuery, onOpen, none }: Rep
   const spaceName: SpaceName = ({ spaceId }) =>
     spaces.find(({ id }) => id === spaceId)?.name ?? null;
   const rows = orderRepos(filterRepos(repos, filters), query.sort, spaceName);
+  // Past the end, for one of a bookmark, is the last page and not an empty one.
+  const page = Math.min(query.page, Math.max(1, Math.ceil(rows.length / PAGE_SIZE)));
 
   const columns: ColumnDef<RepoRow>[] = [
     {
@@ -114,14 +118,15 @@ export function ReposTable({ repos, context, query, onQuery, onOpen, none }: Rep
       label: t('park.col.reason'),
       minWidth: '12rem',
       sortable: true,
-      render: (repo) => (
-        <span className="inline-flex flex-col items-start gap-1 max-sm:items-end">
-          <StateBadge repo={repo} size="sm" />
-          <span className="text-xs text-gray-600 dark:text-gray-400">
-            {repoDetail(repo, i18n, rules.watchDays)}
+      render: (repo) => {
+        const detail = repoDetail(repo, i18n, rules.watchDays);
+        return (
+          <span className="inline-flex flex-col items-start gap-1 max-sm:items-end">
+            <StateBadge repo={repo} size="sm" />
+            {detail && <span className="text-xs text-gray-600 dark:text-gray-400">{detail}</span>}
           </span>
-        </span>
-      ),
+        );
+      },
     },
     {
       key: 'tickets',
@@ -130,7 +135,13 @@ export function ReposTable({ repos, context, query, onQuery, onOpen, none }: Rep
       minWidth: '5rem',
       align: 'end',
       sortable: true,
-      render: (repo) => <CountButton subset={`repo:${repo.id}`} n={repo.open} onOpen={onOpen} />,
+      // A panel with nothing to list is not worth a link.
+      render: (repo) =>
+        repo.open > 0 ? (
+          <CountButton subset={`repo:${repo.id}`} n={repo.open} onOpen={onOpen} />
+        ) : (
+          i18n.number(0)
+        ),
     },
     {
       key: 'bots',
@@ -198,10 +209,14 @@ export function ReposTable({ repos, context, query, onQuery, onOpen, none }: Rep
       </div>
       <DataTable
         manual
-        pagination={false}
+        pagination="auto"
+        page={page}
+        pageSize={PAGE_SIZE}
+        rowCount={rows.length}
+        onPageChange={(page) => onQuery({ page })}
         mobileLayout="cards"
         aria-label={t('park.table')}
-        rows={rows}
+        rows={rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)}
         columns={columns}
         rowKey={({ id }) => id}
         onRowClick={({ id }) => onOpen(`repo:${id}`)}
