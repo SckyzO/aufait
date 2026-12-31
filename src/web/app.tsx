@@ -210,7 +210,7 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
               <Route path="/inbox">
                 <InboxPage defaultWeeks={settings.general.weeks} lists={lists} />
               </Route>
-              <Route path="/repos">
+              <Route path="/repos/*?">
                 <RepositoriesPage
                   defaultWeeks={settings.general.weeks}
                   look={settings.overview.boxes}

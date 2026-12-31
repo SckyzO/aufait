@@ -1,11 +1,11 @@
-import { EmptyState, Link, SectionCard, SegmentedControl } from '@sckyzo/cosmos-react';
+import { EmptyState, Link, SectionCard } from '@sckyzo/cosmos-react';
 import { Check, CircleHelp } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { useSearch } from 'wouter';
 import type { Overview, SubsetKey } from '../../shared/api.ts';
 import type { Settings } from '../../shared/settings.ts';
 import { useOverview } from '../api.ts';
-import { type Filter, pageHref, type Weeks, WEEKS } from '../filter.ts';
+import { type Filter, pageHref, type Weeks } from '../filter.ts';
 import { type I18n, useI18n } from '../i18n/index.ts';
 import { DisplayButton } from '../parts/box-display.tsx';
 import { Boxes } from '../parts/boxes.tsx';
@@ -18,6 +18,7 @@ import { RepoMap } from '../parts/repo-map.tsx';
 import { StockByAge, StockByRepo } from '../parts/stock.tsx';
 import { SubsetDrawer } from '../parts/subset-drawer.tsx';
 import { descriptionOf, useFilter, ViewFrame } from '../parts/view-frame.tsx';
+import { WeeksSwitch } from '../parts/weeks-switch.tsx';
 
 type OverviewPageProps = {
   defaultWeeks: Weeks;
@@ -60,21 +61,7 @@ export function OverviewPage({ defaultWeeks, look, onLook }: OverviewPageProps) 
       onFilter={setFilter}
       actions={
         <>
-          <SegmentedControl
-            size="sm"
-            aria-label={t('overview.weeks')}
-            value={String(filter.weeks)}
-            onChange={(value) =>
-              setFilter({
-                ...filter,
-                weeks: WEEKS.find((weeks) => String(weeks) === value) ?? filter.weeks,
-              })
-            }
-            options={WEEKS.map((weeks) => ({
-              value: String(weeks),
-              label: t('overview.weeks.option', { count: weeks }),
-            }))}
-          />
+          <WeeksSwitch filter={filter} onFilter={setFilter} />
           <DisplayButton look={look} onLook={onLook} />
         </>
       }
