@@ -14,7 +14,6 @@ import { connectors } from '../../../src/server/forges/registry.ts';
 import { createLogger } from '../../../src/server/log.ts';
 import { createVault, type Vault } from '../../../src/server/secrets.ts';
 import type { Snapshot } from '../../../src/shared/model.ts';
-import { DEFAULT_SETTINGS } from '../../../src/shared/settings.ts';
 import { startFakeForge, type FakeForge } from '../../fake-forge/server.ts';
 import {
   assigned,
@@ -199,7 +198,7 @@ const inbox = (visitRef: number | null) =>
     snapshot: snapshot(),
     marks: stores.marks.all(),
     visitRef,
-    options: { ...DEFAULT_SETTINGS.rules, now: clock },
+    options: { ...stores.settings.get().rules, now: clock },
     spaceId: null,
     weeks: 12,
     lateMinutes: 120,
@@ -2317,5 +2316,34 @@ describe('the log of the collections', () => {
     expect(storedItems()).toHaveLength(3);
     expect(lines()).toEqual([]);
     expect(logged.join('\n')).toContain('cycle_not_logged');
+  });
+});
+
+describe('an account named a robot afterwards', () => {
+  const name = (botNames: string[]) => stores.settings.patch({ rules: { botNames } });
+  const lastBy = (itemId: string) => snapshot().items.find((one) => one.id === itemId)?.lastHuman;
+
+  test('is left out of what is stored, without asking the forge again', async () => {
+    given.repos = [repo(1)];
+    given.items = [
+      item(1, 1, 'issue', {
+        author: ANN,
+        events: [comment(NOW - DAY, ANN), comment(NOW - HOUR, user('Helper'))],
+      }),
+    ];
+    addSource();
+    await collect();
+    forge.requests.length = 0;
+    expect(todo()).toEqual([id(1, 1)]);
+
+    name(['helper']);
+    // What I said last is what I wrote myself: nothing waits for me any more.
+    expect(lastBy(id(1, 1))).toMatchObject({ at: NOW - DAY, byMe: true });
+    expect(todo()).toEqual([]);
+
+    name([]);
+    expect(lastBy(id(1, 1))).toMatchObject({ at: NOW - HOUR, byMe: false });
+    expect(todo()).toEqual([id(1, 1)]);
+    expect(forge.requests).toEqual([]);
   });
 });

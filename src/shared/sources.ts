@@ -21,6 +21,8 @@ export type OwnerMode = z.infer<typeof ownerMode>;
 const repoChoice = z.strictObject({
   follow: z.enum(['auto', 'full', 'mine', 'hidden']), // `auto`: as the mode of its owner says
   pinned: z.boolean(),
+  // `auto`: that of its owner. `none`: in no space. Otherwise the id of one.
+  space: z.string().regex(/^(auto|none|[1-9]\d{0,15})$/),
 });
 export type RepoChoice = z.infer<typeof repoChoice>;
 
@@ -37,7 +39,7 @@ const token = z.string().regex(/^[!-~]{1,500}$/);
 const everyMinutes = z.int().min(5).max(60);
 // It is written into searches (`user:<login>`) and into addresses: nothing that could change either.
 // `_` is in the logins of enterprise accounts, `.` in those of Forgejo.
-const login = z.string().regex(/^[A-Za-z0-9][\w.-]{0,99}$/);
+export const login = z.string().regex(/^[A-Za-z0-9][\w.-]{0,99}$/);
 const owners = z
   .array(z.strictObject({ login, mode: ownerMode }))
   .refine((list) => new Set(list.map((o) => o.login.toLowerCase())).size === list.length);

@@ -541,3 +541,24 @@ test('the overview of 300 repositories and 10,000 items is soon there again', as
   for (let i = 0; i < 5; i++) times.push(await overview());
   expect(Math.min(...times)).toBeLessThan(300);
 }, 60_000);
+
+test('a repository is in the space of its owner, unless I chose one for it', () => {
+  const sourceId = addSource([owner('Acme'), owner('globex')]);
+  stores.forge.saveRepos(sourceId, [
+    repo(1),
+    repo(2, { owner: { login: 'globex', kind: 'org' } }),
+    repo(3),
+  ]);
+  const home = stores.spaces.add('Home')!;
+  const office = stores.spaces.add('Office')!;
+  stores.spaces.reorder([office, home]);
+  stores.spaces.setOwner({ host: 'api.forge.example', login: 'ACME' }, office);
+  stores.forge.choose('api.forge.example/3', { space: home });
+
+  const found = snapshot();
+  expect(found.spaces).toEqual([
+    { id: office, name: 'Office' },
+    { id: home, name: 'Home' },
+  ]);
+  expect(found.repos.map(({ spaceId }) => spaceId)).toEqual([office, null, home]);
+});

@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { DAY } from '../../rules/reasons.ts';
 import { endSnoozes, lastEventAt } from '../../rules/snooze.ts';
 import type { Item, Mark, Repo, Snapshot } from '../../shared/model.ts';
-import { DEFAULT_SETTINGS } from '../../shared/settings.ts';
 import type { Stores } from '../db/stores.ts';
 import { currentMarks } from '../marks.ts';
 import { recordVisit } from './view.ts';
@@ -107,7 +106,7 @@ export function marksRoutes(deps: {
             now
           );
         }
-        const options = { ...DEFAULT_SETTINGS.rules, now };
+        const options = { ...stores.settings.get().rules, now };
         const drawn = new Map(change.items.map(({ id, eventAt }) => [id, eventAt]));
         const events = new Map(
           found
@@ -133,7 +132,8 @@ export function marksRoutes(deps: {
         currentMarks(stores, snapshot, now);
         const restored = marks.filter((mark) => known.has(mark.itemId));
         // A closure or a new request may have come since the change that is being undone.
-        stores.marks.restore(endSnoozes(restored, snapshot, { ...DEFAULT_SETTINGS.rules, now }));
+        const options = { ...stores.settings.get().rules, now };
+        stores.marks.restore(endSnoozes(restored, snapshot, options));
       });
       return c.body(null, 204);
     });

@@ -10,8 +10,8 @@ import type { SourceAccess } from './sources.ts';
  * To hide a repository and to show it again: all that a demonstration takes. It reads no forge, so
  * the rest would be saved to no effect.
  */
-const isForTrying = ({ follow, pinned }: Partial<RepoChoice>): boolean =>
-  pinned === undefined && (follow === 'hidden' || follow === 'auto');
+const isForTrying = ({ follow, pinned, space }: Partial<RepoChoice>): boolean =>
+  pinned === undefined && space === undefined && (follow === 'hidden' || follow === 'auto');
 
 export function reposRoutes(deps: {
   stores: Stores;
@@ -49,6 +49,9 @@ export function reposRoutes(deps: {
     const id = c.req.param('id');
     const find = () => list().find((repo) => repo.id === id);
     if (!find()) throw new HTTPException(404);
+    const { space = 'auto' } = choice.data;
+    const known = () => stores.spaces.all().some((one) => one.id === space);
+    if (space !== 'auto' && space !== 'none' && !known()) throw new HTTPException(400);
     stores.forge.choose(id, choice.data);
     const chosen = find()!;
     if (access && choice.data.follow && chosen.follow === 'full' && !chosen.read) {

@@ -15,7 +15,7 @@ import {
 } from '../../src/shared/api.ts';
 import type { Settings } from '../../src/shared/settings.ts';
 import type { Mark, Snapshot } from '../../src/shared/model.ts';
-import { D, type ItemFields, mk } from '../rules/build.ts';
+import { D, type ItemFields, mk, pull } from '../rules/build.ts';
 
 const NOW = Date.UTC(2026, 0, 15, 12);
 const MIN = 60_000;
@@ -950,5 +950,88 @@ describe('a page that is out of date', () => {
     await app.post({ action: 'seen', shownAt: app.state.now });
     await app.post({ action: 'seen' });
     expect((await app.inbox()).new).toEqual([]);
+  });
+});
+
+describe('the rules I chose', () => {
+  const choose = async (app: ReturnType<typeof start>, rules: Partial<Settings['rules']>) =>
+    expect((await app.send('PATCH', '/api/settings', { rules })).status).toBe(200);
+  const ids = (rows: { id: string }[]) => rows.map(({ id }) => id);
+
+  /** A fresh instance that holds these items, in a repository I follow in full and administer. */
+  function holding(...fields: ItemFields[]) {
+    const [, repo] = mk();
+    const items = fields.map(
+      (one, i) => mk({ id: `${repo.id}#${i + 1}`, number: i + 1, ...one })[0]
+    );
+    return start({ data: { ...EMPTY, repos: [repo], items } });
+  }
+
+  test('a delay before answering moves an item at the next reading', async () => {
+    const app = holding({ createdAt: NOW - 2 * D });
+    expect((await app.inbox()).todo).toEqual([]);
+    await choose(app, { replyDays: 2 });
+    expect(ids((await app.inbox()).todo)).toEqual([A]);
+  });
+
+  test('a shorter wait asks to nudge sooner, and the views say after how long', async () => {
+    const app = holding({
+      createdAt: NOW - 8 * D,
+      myLastAt: NOW - 8 * D,
+      lastHuman: { at: NOW - 8 * D, byMe: true, kind: 'message' },
+    });
+    expect((await app.overview()).boxes.nudge).toEqual({ count: 0, waiting: 1 });
+    await choose(app, { nudgeDays: 7, watchDays: 30, asleepDays: 60 });
+    const expected = { nudgeDays: 7, watchDays: 30, asleepDays: 60 };
+    const overview = await app.overview();
+    expect(overview.boxes.nudge).toEqual({ count: 1, waiting: 1 });
+    expect(overview.rules).toEqual(expected);
+    expect((await app.inbox()).context.rules).toEqual(expected);
+  });
+
+  test('a review asked of my team is mine only if I say so', async () => {
+    const app = holding({ type: 'pr', reviewRequest: { by: 'team', at: NOW - D }, pr: pull() });
+    expect((await app.inbox()).todo).toEqual([]);
+    await choose(app, { teamReviews: true });
+    expect(ids((await app.inbox()).todo)).toEqual([A]);
+  });
+
+  test('what I named a robot is out of the lists, until I take its name back', async () => {
+    const app = holding({ assignedAt: NOW - D });
+    await choose(app, { botNames: ['Stranger'] });
+    expect((await app.inbox()).todo).toEqual([]);
+    expect((await app.get<Subset>('/api/subset/todo')).body.items).toEqual([]);
+    await choose(app, { botNames: [] });
+    expect(ids((await app.inbox()).todo)).toEqual([A]);
+  });
+
+  // A wake-up is final, so it has to follow the rules I chose, not the default ones.
+  describe('and the snoozes', () => {
+    /** A review asked of my team after I snoozed: it counts only if team requests are mine. */
+    const app = () =>
+      holding({ type: 'pr', reviewRequest: { by: 'team', at: NOW - D }, pr: pull() });
+    const before = {
+      itemId: A,
+      snooze: { at: NOW - 2 * D, until: NOW + 10 * D },
+      seenAt: null,
+      hiddenAt: null,
+    };
+
+    test('a new rule wakes one for good, at the next reading', async () => {
+      const one = app();
+      one.stores.marks.restore([before]);
+      expect(ids((await one.inbox()).snoozed)).toEqual([A]);
+      await choose(one, { teamReviews: true });
+      expect(ids((await one.inbox()).todo)).toEqual([A]);
+      await choose(one, { teamReviews: false });
+      expect(one.stores.marks.all()).toEqual([]);
+    });
+
+    test('one that is put back is judged by the rules of now', async () => {
+      const one = app();
+      await choose(one, { teamReviews: true });
+      expect((await one.send('PUT', '/api/marks', { marks: [before] })).status).toBe(204);
+      expect(one.stores.marks.all()).toEqual([]);
+    });
   });
 });
