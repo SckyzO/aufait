@@ -23,6 +23,7 @@ export const common: typeof french = {
   'error.other_account': 'This token belongs to another account.',
   'error.forge_failed': 'The forge did not let this token be tried. Nothing has changed.',
   'error.demo': 'Not in the demonstration: it reads no forge.',
+  'error.wrong_password': 'The current password is wrong.',
   'error.unreachable': 'The server is not responding. Check that it is running, then try again.',
 
   password: 'Password',

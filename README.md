@@ -231,8 +231,9 @@ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 proxy_set_header X-Forwarded-Proto $scheme;
 ```
 
-Each failure writes a `login_failed` line with the address, which Fail2ban can read. **Make sure it
-never bans the proxy**: set `TRUSTED_PROXIES` first, and add the address of the proxy to `ignoreip`.
+Each failure writes a line with the address, which Fail2ban can read: `login_failed`, or
+`password_change_failed` for a wrong current password in the settings. **Make sure it never bans the
+proxy**: set `TRUSTED_PROXIES` first, and add the address of the proxy to `ignoreip`.
 
 ## Back up and restore
 
@@ -262,8 +263,11 @@ docker run --rm -i -v aufait-restored:/data ghcr.io/sckyzo/aufait:0.2.0 \
 
 ## Forgotten or stolen password
 
-There is no page to change the password: the setup is done again. This closes every session, on every
-device, and keeps the settings and the snoozes.
+If you know the password, change it in Settings > Security, also when someone else may have it: this
+closes every other session, on every device.
+
+If you forgot it, the setup is done again. This closes every session, and keeps the settings and the
+snoozes.
 
 ```bash
 docker stop aufait

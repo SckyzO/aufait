@@ -21,6 +21,7 @@ export const common = {
   'error.other_account': 'Ce jeton est celui d’un autre compte.',
   'error.forge_failed': 'La forge n’a pas permis d’essayer ce jeton. Rien n’a changé.',
   'error.demo': 'Pas dans la démonstration\u00a0: elle ne lit aucune forge.',
+  'error.wrong_password': 'Le mot de passe actuel est incorrect.',
   'error.unreachable': 'Le serveur ne répond pas. Vérifie qu’il est démarré, puis réessaie.',
 
   password: 'Mot de passe',

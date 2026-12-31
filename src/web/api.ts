@@ -16,6 +16,7 @@ import {
   type ErrorCode,
   type Inbox,
   type InboxResponse,
+  type OtherSessions,
   type Overview,
   type Session,
   type Subset,
@@ -157,6 +158,37 @@ export const useLogout = () =>
     // A full load, so that nothing read during the session stays in memory.
     onSuccess: () => location.reload(),
   });
+
+// Not under SESSION: a session that ends would then read this again, be refused, and so on.
+const OTHER_SESSIONS = ['other-sessions'];
+
+export const useOtherSessions = () =>
+  useQuery({
+    queryKey: OTHER_SESSIONS,
+    queryFn: () => request<OtherSessions>('GET', '/api/session/others'),
+  });
+
+/** A write that ends sessions. Counted again even after a failure: its answer may have been lost. */
+function useSessionsWrite<Input>(write: (input: Input) => Promise<void>) {
+  const client = useQueryClient();
+  return useMutation({
+    gcTime: 0,
+    mutationFn: write,
+    onSettled: async () => {
+      await client.cancelQueries({ queryKey: OTHER_SESSIONS });
+      await client.invalidateQueries({ queryKey: OTHER_SESSIONS });
+    },
+  });
+}
+
+/** `read` gives the passwords at the time of sending: TanStack Query keeps the variables. */
+export const useChangePassword = () =>
+  useSessionsWrite((read: () => { current: string; next: string }) =>
+    request<void>('POST', '/api/session/password', read())
+  );
+
+export const useCloseOtherSessions = () =>
+  useSessionsWrite<void>(() => request<void>('DELETE', '/api/session/others', {}));
 
 /** Until the server answers, these are the settings this browser last saw. */
 export function useSettings({ enabled }: { enabled: boolean }) {

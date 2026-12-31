@@ -11,6 +11,7 @@ import { overview as enOverview } from './en/overview.ts';
 import { repos as enRepos } from './en/repos.ts';
 import { rules as enRules } from './en/rules.ts';
 import { search as enSearch } from './en/search.ts';
+import { security as enSecurity } from './en/security.ts';
 import { settings as enSettings } from './en/settings.ts';
 import { stock as enStock } from './en/stock.ts';
 import { bots as frBots } from './fr/bots.ts';
@@ -20,6 +21,7 @@ import { overview as frOverview } from './fr/overview.ts';
 import { repos as frRepos } from './fr/repos.ts';
 import { rules as frRules } from './fr/rules.ts';
 import { search as frSearch } from './fr/search.ts';
+import { security as frSecurity } from './fr/security.ts';
 import { settings as frSettings } from './fr/settings.ts';
 import { stock as frStock } from './fr/stock.ts';
 
@@ -41,7 +43,8 @@ const fr = join(
   frRepos,
   frBots,
   frSearch,
-  frRules
+  frRules,
+  frSecurity
 );
 const en = join(
   enCommon,
@@ -52,7 +55,8 @@ const en = join(
   enRepos,
   enBots,
   enSearch,
-  enRules
+  enRules,
+  enSecurity
 );
 
 /** French says which texts exist: each file of another language has to satisfy its twin. */

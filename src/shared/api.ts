@@ -139,6 +139,7 @@ export type ReposResponse = ReposPage & { context: ViewContext };
 export type StockResponse = StockPage & { context: ViewContext };
 export type BotsResponse = BotsPage & { context: ViewContext };
 export const SEARCH_MAX = 200; // characters: a longer text is refused
+export const PASSWORD_MIN = 12; // characters: a shorter one is refused
 
 /** What a call of the heartbeat address gave. It never names the address. */
 export type HeartbeatTry =
@@ -149,6 +150,8 @@ export type Session = {
   demo: boolean;
   mode: 'password' | 'proxy' | 'demo';
 };
+/** The sessions still open elsewhere. Nothing else is known of them. */
+export type OtherSessions = { count: number };
 export const ERROR_CODES = [
   'unauthorized',
   'invalid_input',
@@ -160,6 +163,7 @@ export const ERROR_CODES = [
   'other_account', // a new token has to be of the account of the old one
   'forge_failed', // the forge did not let a token be tried
   'demo', // a demonstration reads no forge
+  'wrong_password', // the current one, to change it: the session goes on, unlike `unauthorized`
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 export type ErrorBody = {

@@ -207,6 +207,10 @@ function sessionsStore(db: Db) {
   const removeExpired = db.prepare('DELETE FROM sessions WHERE expires_at <= ?');
   const remove = db.prepare('DELETE FROM sessions WHERE id_hash = ?');
   const removeAll = db.prepare('DELETE FROM sessions');
+  const countOthers = db.prepare(
+    'SELECT count(*) AS count FROM sessions WHERE id_hash <> ? AND expires_at > ?'
+  );
+  const removeOthers = db.prepare('DELETE FROM sessions WHERE id_hash <> ?');
   return {
     add(idHash: string, expiresAt: number, now: number): void {
       // Here and not in `valid`: a full disk or a busy file must not sign anyone out.
@@ -219,6 +223,11 @@ function sessionsStore(db: Db) {
     },
     clear(): void {
       removeAll.run();
+    },
+    countOthers: (idHash: string, now: number): number =>
+      (countOthers.get(idHash, now) as { count: number }).count,
+    removeOthers(idHash: string): void {
+      removeOthers.run(idHash);
     },
   };
 }
