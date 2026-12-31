@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createBudgets, type AccountBudget } from '../../../src/server/collect/budget.ts';
 import { ForgeError } from '../../../src/server/forges/connector.ts';
@@ -152,4 +153,40 @@ test('an account has one budget for each forge, whatever the case of its login',
   expect(budgets.of('forge.example', '').used().rest.used).toBe(0);
   expect(budgets.of('forge.example', 'bob').used().rest.used).toBe(0);
   expect(budgets.of('other.example', 'ann').used().rest.used).toBe(0);
+});
+
+test('a stop ends the wait for a search at once, as one asked before the call', async () => {
+  await spend('search', 25);
+  const stop = new AbortController();
+  let ended: unknown;
+  void budget.take('search', 1, stop.signal).catch((error: unknown) => (ended = error));
+  await vi.advanceTimersByTimeAsync(SECOND);
+  stop.abort();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ended).toBe(stop.signal.reason);
+  await expect(budget.take('search', 1, stop.signal)).rejects.toBe(stop.signal.reason);
+});
+
+test('a stopped wait has spent nothing and leaves nothing behind', async () => {
+  await budget.take('search', 1);
+  vi.setSystemTime(NOW + 30 * SECOND);
+  await spend('search', 24);
+  const [stopped, other] = [new AbortController(), new AbortController()];
+  const gone = budget.take('search', 1, stopped.signal).catch(() => 'stopped');
+  let allowed = false;
+  const waiting = budget.take('search', 1, other.signal).then(() => (allowed = true));
+
+  stopped.abort();
+  await vi.advanceTimersByTimeAsync(0);
+  // One timer for the call that still waits, and none for the other.
+  expect(vi.getTimerCount()).toBe(1);
+  expect(getEventListeners(stopped.signal, 'abort')).toEqual([]);
+
+  // The one place that opens goes to the call that was not stopped.
+  await vi.advanceTimersByTimeAsync(30 * SECOND);
+  expect(allowed).toBe(true);
+  // A whole cycle waits on one signal, hundreds of times.
+  expect(getEventListeners(other.signal, 'abort')).toEqual([]);
+  expect(await gone).toBe('stopped');
+  await waiting;
 });

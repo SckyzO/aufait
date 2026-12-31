@@ -6,6 +6,7 @@ import { frenchLabels } from '@sckyzo/cosmos-react/locales/fr';
 import type { Settings } from '../../shared/settings.ts';
 import { bots as enBots } from './en/bots.ts';
 import { common as enCommon } from './en/common.ts';
+import { data as enData } from './en/data.ts';
 import { inbox as enInbox } from './en/inbox.ts';
 import { overview as enOverview } from './en/overview.ts';
 import { repos as enRepos } from './en/repos.ts';
@@ -17,6 +18,7 @@ import { spaces as enSpaces } from './en/spaces.ts';
 import { stock as enStock } from './en/stock.ts';
 import { bots as frBots } from './fr/bots.ts';
 import { common as frCommon } from './fr/common.ts';
+import { data as frData } from './fr/data.ts';
 import { inbox as frInbox } from './fr/inbox.ts';
 import { overview as frOverview } from './fr/overview.ts';
 import { repos as frRepos } from './fr/repos.ts';
@@ -47,7 +49,8 @@ const fr = join(
   frSearch,
   frRules,
   frSpaces,
-  frSecurity
+  frSecurity,
+  frData
 );
 const en = join(
   enCommon,
@@ -60,7 +63,8 @@ const en = join(
   enSearch,
   enRules,
   enSpaces,
-  enSecurity
+  enSecurity,
+  enData
 );
 
 /** French says which texts exist: each file of another language has to satisfy its twin. */

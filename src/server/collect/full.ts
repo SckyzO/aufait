@@ -14,6 +14,7 @@ export async function readInFull(cycle: Cycle, failed: ReadonlySet<string>): Pro
   if (due.length === 0) return;
   const known = Map.groupBy(stores.forge.items(), ({ repoId }) => repoId);
   for (const repo of due) {
+    if (stores.forge.isHidden(repo.id)) continue;
     if (isNearlySpent(budget.used())) return;
     const readAt = now();
     const previous = known.get(repo.id) ?? [];
@@ -38,6 +39,7 @@ export async function readInFull(cycle: Cycle, failed: ReadonlySet<string>): Pro
     stores.atomic(() => {
       const current = stores.forge.repos().find(({ id }) => id === repo.id);
       if (current?.sourceId !== source.id) return; // another source has taken it since
+      if (current.choice.follow === 'hidden') return;
       const before = new Map(previous.map((item) => [item.id, item]));
       const read = toStored(cycle, items, before, new Map([[repo.id, current]]));
       stores.forge.replaceItems(repo.id, read, readAt);

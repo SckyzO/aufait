@@ -163,6 +163,7 @@ export const ERROR_CODES = [
   'other_account', // a new token has to be of the account of the old one
   'forge_failed', // the forge did not let a token be tried
   'demo', // a demonstration reads no forge
+  'other_version', // a file to import that another version of aufait wrote
   'wrong_password', // the current one, to change it: the session goes on, unlike `unauthorized`
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];

@@ -5,6 +5,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import type { ErrorBody, ErrorCode, HeartbeatTry, Session } from '../shared/api.ts';
+import { MAX_IMPORT_BYTES } from '../shared/export.ts';
 import type { Snapshot } from '../shared/model.ts';
 import { createClientAddress, createProxyCheck } from './auth/proxy.ts';
 import { hasSession } from './auth/sessions.ts';
@@ -15,6 +16,7 @@ import { connectors } from './forges/registry.ts';
 import { callHeartbeat } from './heartbeat.ts';
 import type { Logger } from './log.ts';
 import { cyclesRoutes } from './routes/cycles.ts';
+import { dataRoutes } from './routes/data.ts';
 import { marksRoutes } from './routes/marks.ts';
 import { reposRoutes } from './routes/repos.ts';
 import { sessionRoutes } from './routes/session.ts';
@@ -105,6 +107,8 @@ export function createApp(deps: {
     await next();
   });
 
+  if (sources === null) app.all('/api/data/*', (c) => c.json<ErrorBody>({ error: 'demo' }, 403));
+
   // Writes from another site. A page can only send JSON there after a preflight,
   // which nothing here ever accepts: never add CORS headers. Hono's csrf() is left
   // out because it only looks at the types of a form, all refused here already.
@@ -119,7 +123,14 @@ export function createApp(deps: {
     await next();
   });
 
-  app.use('/api/*', bodyLimit({ maxSize: MAX_BODY_BYTES }));
+  const limit = bodyLimit({ maxSize: MAX_BODY_BYTES });
+  const importLimit = bodyLimit({ maxSize: MAX_IMPORT_BYTES });
+  // An export of many repositories is larger than all else that is sent here. Only once signed in:
+  // without a session, no more is read than at any other address.
+  app.use('/api/*', (c, next) => {
+    const isImport = c.req.method === 'POST' && c.req.path === '/api/data/import';
+    return (isImport && sources !== null && isOpen(c) ? importLimit : limit)(c, next);
+  });
 
   app.get('/healthz', (c) => c.json({ status: 'ok' }));
 
@@ -157,6 +168,7 @@ export function createApp(deps: {
   app.route('/api', reposRoutes(deps));
   app.route('/api', spacesRoutes(deps));
   app.route('/api', cyclesRoutes(stores));
+  if (sources !== null) app.route('/api', dataRoutes({ stores, now, sources }));
   // The stored address, and no other: what is asked cannot make the server call anything.
   app.post('/api/heartbeat/try', async (c) => {
     if (demo) return c.json<ErrorBody>({ error: 'demo' }, 403);
