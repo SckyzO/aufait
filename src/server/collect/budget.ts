@@ -19,6 +19,25 @@ const ALLOWED: Record<CallKind, { most: number; per: number; spared: number }> =
   search: { most: 25, per: MINUTE, spared: 0 },
 };
 
+/**
+ * Ends with the reason of the signal as soon as it aborts, and leaves nothing on it: a whole cycle
+ * waits on one signal.
+ */
+function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((done, stop) => {
+    const wake = () => {
+      signal?.removeEventListener('abort', give);
+      done();
+    };
+    const timer = setTimeout(wake, ms).unref();
+    const give = () => {
+      clearTimeout(timer);
+      stop(signal!.reason as Error);
+    };
+    signal?.addEventListener('abort', give, { once: true });
+  });
+}
+
 export type AccountBudget = Budget & { used(): Quota };
 export type Budgets = {
   /** `login`: empty as long as the forge has not said whose token it is. */
@@ -76,7 +95,7 @@ function createBudget(now: () => number): AccountBudget {
         if (wait > MAX_WAIT) {
           throw new ForgeError('rate_limited', at, `${kind}: the allowance is spent`);
         }
-        await new Promise<void>((done) => setTimeout(done, wait).unref());
+        await sleep(wait, signal);
       }
       spent[kind].push({ at: now(), cost });
     },

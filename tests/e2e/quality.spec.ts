@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import type axe from 'axe-core';
-import { type Page, expect } from '@playwright/test';
+import { type Locator, type Page, type Route, expect } from '@playwright/test';
 import { drawer, open, test } from './fixtures.ts';
 import { FORGE, TOKEN } from './forge.ts';
 import { DEFAULT_SETTINGS, OVERVIEW_BLOCKS } from '../../src/shared/settings.ts';
@@ -360,6 +360,40 @@ const SCREENS: Record<string, Screen> = {
       await expect(page.getByText(say('Tout est masqué', 'Everything is hidden'))).toBeVisible();
     },
   },
+  'the data': { at: 'http://demo:8080/settings/data' },
+  // `real` has no source and `demo` collects nothing: both answers come from here.
+  'the log of the collections': {
+    at: 'http://real:8080/settings/data',
+    act: async (page) => {
+      const sources = await (await page.request.get('http://demo:8080/api/sources')).json();
+      await page.route(/api\/sources$/, (route) => route.fulfill({ json: sources }));
+      const line = { startedAt: 0, endedAt: 2000, repos: 41, items: 7, graphql: 12, rest: 30 };
+      await page.route(/api\/cycles/, (route) =>
+        route.fulfill({ json: [{ ...line, searches: 4, problem: 'rate_limited' }] })
+      );
+      await page.reload();
+      await expect(page.getByText('41', { exact: true }).filter({ visible: true })).toBeVisible();
+    },
+  },
+  // `real` is not a demonstration, and has no source: nothing is written before the answer.
+  'a file to import, to be confirmed': {
+    at: 'http://real:8080/settings/data',
+    act: async (page) => {
+      await page.locator('main input[type="file"]').setInputFiles({
+        name: 'a-file-with-a-rather-long-name-of-its-own.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from('{}'),
+      });
+      await expect(page.getByRole('alertdialog')).toBeVisible();
+    },
+  },
+  'what was collected, to be erased': {
+    at: 'http://real:8080/settings/data',
+    act: async (page, say) => {
+      await page.getByRole('button', { name: say('Effacer', 'Erase'), exact: true }).click();
+      await expect(page.getByRole('alertdialog')).toBeVisible();
+    },
+  },
   'the settings': {
     at: 'http://real:8080/settings',
     // A new browser shows the defaults until the saved settings arrive.
@@ -390,6 +424,110 @@ test('the navigation of a phone', async ({ page, viewport }) => {
   await page.locator('header button').first().click();
   await expect(page.getByRole('link', { name: /^Inbox/ })).toBeVisible();
   await check(page);
+});
+
+/** How far down the page has gone: what scrolls it depends on the width of the screen. */
+const scrolledDown = (inPage: Locator) =>
+  inPage.evaluate((one) => {
+    let down = 0;
+    for (let box = one.parentElement; box; box = box.parentElement) down += box.scrollTop;
+    return down;
+  });
+
+// Every section of the settings, those still to come included: the addresses are read from the tabs.
+test('the tab of a section is in sight as the settings open on it', async ({ page, viewport }) => {
+  test.skip(viewport!.width > 1000, 'the whole row is in sight on a desktop');
+  await open(page, 'http://demo:8080/settings');
+  const paths = await page
+    .locator('main [data-tab-link]')
+    .evaluateAll((links) => links.map((link) => link.getAttribute('href')!));
+  expect(paths.length).toBeGreaterThan(1);
+  for (const path of paths) {
+    await open(page, `http://demo:8080${path}`);
+    const active = page.locator('main [data-tab-link][aria-current="page"]');
+    await expect(active, path).toHaveAttribute('href', path);
+    await expect(active, path).toBeInViewport({ ratio: 1 });
+    // The row scrolled in its frame, and nothing else did.
+    expect(await scrolledDown(active), path).toBe(0);
+  }
+});
+
+/** Holds the answers to these requests until it is told to send them. */
+async function hold(page: Page, url: RegExp, answer: (route: Route) => Promise<void>) {
+  let send!: () => void;
+  const told = new Promise<void>((resolve) => (send = resolve));
+  await page.route(url, async (route) => {
+    await told;
+    await answer(route);
+  });
+  return send;
+}
+
+// What widens the tabs can come after the page: the last one must not be pushed out of sight.
+for (const [name, url, answer] of [
+  ['its font', /\.woff2$/, (route: Route) => route.continue()],
+  [
+    'the largest text of its settings',
+    /\/api\/settings$/,
+    (route: Route) =>
+      route.fulfill({
+        json: {
+          ...DEFAULT_SETTINGS,
+          appearance: { ...DEFAULT_SETTINGS.appearance, textSize: 'xl' },
+        },
+      }),
+  ],
+] as const) {
+  test(`the tab of a section stays in sight when ${name} comes late`, async ({
+    page,
+    viewport,
+  }) => {
+    test.skip(viewport!.width > 1000, 'the whole row is in sight on a desktop');
+    const send = await hold(page, url, answer);
+    await open(page, 'http://demo:8080/settings/data');
+    const active = page.locator('main [data-tab-link][aria-current="page"]');
+    // A part of a pixel may still be out: the row only scrolls by whole ones.
+    await expect(active).toBeInViewport({ ratio: 0.98 });
+    const narrow = (await active.boundingBox())!.width;
+    send();
+    await expect.poll(async () => (await active.boundingBox())!.width).not.toBe(narrow);
+    await expect(active).toBeInViewport({ ratio: 1 });
+  });
+}
+
+test('a larger text does not scroll the settings back to their tabs', async ({
+  page,
+  say,
+  viewport,
+}) => {
+  test.skip(viewport!.width > 1000, 'the whole row is in sight on a desktop');
+  // Nothing is written: the settings are those of this test alone.
+  let appearance = { ...DEFAULT_SETTINGS.appearance };
+  await page.route(/\/api\/settings$/, (route) => {
+    if (route.request().method() === 'PATCH') {
+      const change = route.request().postDataJSON() as { appearance: typeof appearance };
+      appearance = { ...appearance, ...change.appearance };
+    }
+    return route.fulfill({ json: { ...DEFAULT_SETTINGS, appearance } });
+  });
+  await open(page, 'http://demo:8080/settings');
+  const largest = page
+    .locator('main')
+    .getByRole('radiogroup', { name: say('Taille du texte', 'Text size') })
+    .getByRole('radio')
+    .last();
+  await largest.scrollIntoViewIfNeeded();
+  const tab = page.locator('main [data-tab-link][aria-current="page"]');
+  const before = await scrolledDown(tab);
+  expect(before).toBeGreaterThan(0);
+  const narrow = (await tab.boundingBox())!.width;
+  await largest.click();
+  await expect.poll(async () => (await tab.boundingBox())!.width).not.toBe(narrow);
+  // Twice two frames: whatever watches the sizes has had its say.
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+  );
+  expect(await scrolledDown(tab)).toBeGreaterThanOrEqual(before);
 });
 
 test.describe('signed out', () => {

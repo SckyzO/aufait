@@ -16,18 +16,19 @@ export function createStores(db: Db) {
   // A visit and its marks share one transaction. Let errors reach the outer caller.
   function atomic<T>(run: () => T): T {
     if (db.isTransaction) return run();
+    const before = forgeChanges.count;
     try {
       return transaction(db, run);
     } catch (error) {
       // Waking a snooze can cache a snapshot of a write that just rolled back.
-      forgeChanges.count++;
+      if (forgeChanges.count !== before) forgeChanges.count++;
       throw error;
     }
   }
   const sessions = sessionsStore(db);
   return {
     atomic,
-    settings: settingsStore(db),
+    settings: settingsStore(db, atomic),
     marks: marksStore(db, atomic),
     visit: visitStore(db),
     auth: authStore(db, atomic, sessions),
@@ -50,7 +51,28 @@ const patchSchema = z.strictObject({
   alerts: z.strictObject(alerts.shape).exactPartial().exactOptional(),
 });
 
-function settingsStore(db: Db) {
+// Worth a secret: it is in no export, and no import writes over it.
+const HEARTBEAT = 'alerts.heartbeatUrl';
+
+/** `settings` with this one changed, or null: there is no such setting, or not with this value. */
+function withSetting(
+  settings: Settings,
+  section: string,
+  name: string,
+  value: unknown
+): Settings | null {
+  if (!Object.hasOwn(settingsSchema.shape, section)) return null;
+  const key = section as keyof Settings;
+  if (!Object.hasOwn(settingsSchema.shape[key].shape, name)) return null;
+  const next = settingsSchema.safeParse({
+    ...settings,
+    [key]: { ...settings[key], [name]: value },
+  });
+  return next.success ? next.data : null;
+}
+
+function settingsStore(db: Db, atomic: <T>(run: () => T) => T) {
+  const removeAll = db.prepare('DELETE FROM settings WHERE key <> ?');
   const select = db.prepare('SELECT key, value FROM settings');
   const upsert = db.prepare(
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value'
@@ -61,18 +83,39 @@ function settingsStore(db: Db) {
     // One at a time: a value this version no longer accepts only loses itself.
     for (const { key, value } of select.all() as { key: string; value: string }[]) {
       const [section = '', name = ''] = key.split('.');
-      const current = settings[section as keyof Settings];
-      const next = settingsSchema.safeParse({
-        ...settings,
-        [section]: { ...current, [name]: JSON.parse(value) },
-      });
-      if (next.success) settings = next.data;
+      settings = withSetting(settings, section, name, JSON.parse(value)) ?? settings;
     }
     return settings;
   }
 
   return {
     get,
+    /**
+     * The settings become those of `given`, and the defaults where it says nothing. Returns how many
+     * of `given` were not taken: unknown, out of bounds, or the heartbeat address.
+     */
+    replace(given: Record<string, Record<string, unknown>>): number {
+      let settings = settingsSchema.parse(DEFAULT_SETTINGS);
+      const taken: [string, unknown][] = [];
+      let ignored = 0;
+      for (const [section, values] of Object.entries(given)) {
+        for (const [name, value] of Object.entries(values)) {
+          const key = `${section}.${name}`;
+          const next = key === HEARTBEAT ? null : withSetting(settings, section, name, value);
+          if (next === null) ignored++;
+          else {
+            settings = next;
+            // As the schema gives it back: trimmed, for one.
+            taken.push([key, (next[section as keyof Settings] as Record<string, unknown>)[name]]);
+          }
+        }
+      }
+      atomic(() => {
+        removeAll.run(HEARTBEAT);
+        for (const [key, value] of taken) upsert.run(key, JSON.stringify(value));
+      });
+      return ignored;
+    },
     /** Throws a ZodError, and writes nothing, if any part of the patch is unknown. */
     patch(patch: DeepPartial<Settings>): Settings {
       const sections = Object.entries(patchSchema.parse(patch));

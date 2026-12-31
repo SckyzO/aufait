@@ -8,6 +8,7 @@ import {
   Select,
   Tabs,
 } from '@sckyzo/cosmos-react';
+import { useEffect, useRef } from 'react';
 import { Route, Switch, useLocation, useSearch } from 'wouter';
 import { DEFAULT_SETTINGS, type Settings } from '../../../shared/settings.ts';
 import type { SettingsChange } from '../../api.ts';
@@ -15,6 +16,7 @@ import { pageHref } from '../../filter.ts';
 import { type Key, useI18n } from '../../i18n/index.ts';
 import { LanguageSelect } from '../../parts/language-select.tsx';
 import { AlertsPage } from './alerts.tsx';
+import { DataPage } from './data.tsx';
 import { OverviewSettings } from './overview.tsx';
 import { ReposPage } from './repos.tsx';
 import { RulesPage } from './rules.tsx';
@@ -37,6 +39,7 @@ const SECTIONS = [
     label: 'settings.tab.security',
     description: 'security.description',
   },
+  { path: '/settings/data', label: 'settings.tab.data', description: 'data.description' },
 ] as const;
 
 const WEEKS = [4, 12, 26] as const satisfies Settings['general']['weeks'][];
@@ -56,23 +59,46 @@ export function SettingsPage({ settings, onChange }: SettingsPageProps) {
   const [path] = useLocation();
   const search = useSearch();
   const current = SECTIONS.find((section) => section.path === path) ?? SECTIONS[0];
+  // cosmos's tab bar only brings the active tab into view when it changes: opened on one of the
+  // last sections, a phone does not show it, and a late font or a larger text pushes it out again.
+  // Watching the sizes covers the arrival too. To be removed when cosmos does it.
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = tabs.current!;
+    // Only the row is scrolled: `scrollIntoView` would also bring the page back up to it.
+    const show = () => {
+      const tab = row.querySelector('[aria-current="page"]')!;
+      let box = tab.parentElement!;
+      while (box !== row && getComputedStyle(box).overflowX !== 'auto') box = box.parentElement!;
+      const inside = box.getBoundingClientRect();
+      const { left, right } = tab.getBoundingClientRect();
+      if (left < inside.left) box.scrollLeft += Math.floor(left - inside.left);
+      else if (right > inside.right) box.scrollLeft += Math.ceil(right - inside.right);
+    };
+    // The tabs too: the box of what holds them keeps the width of the screen.
+    const watch = new ResizeObserver(show);
+    for (const one of [row, ...row.querySelectorAll('[data-tab-link]')]) watch.observe(one);
+    return () => watch.disconnect();
+  }, []);
 
   return (
     <>
       <PageHeader as="h1" title={t('settings.title')} description={t(current.description)} />
-      <Tabs value={current.path} labels={{ navigation: t('settings.tabs') }}>
-        <Tabs.List>
-          {SECTIONS.map((section) => (
-            <Tabs.Trigger
-              key={section.path}
-              value={section.path}
-              href={pageHref(section.path, search)}
-            >
-              {t(section.label)}
-            </Tabs.Trigger>
-          ))}
-        </Tabs.List>
-      </Tabs>
+      <div ref={tabs}>
+        <Tabs value={current.path} labels={{ navigation: t('settings.tabs') }}>
+          <Tabs.List>
+            {SECTIONS.map((section) => (
+              <Tabs.Trigger
+                key={section.path}
+                value={section.path}
+                href={pageHref(section.path, search)}
+              >
+                {t(section.label)}
+              </Tabs.Trigger>
+            ))}
+          </Tabs.List>
+        </Tabs>
+      </div>
       <Switch>
         <Route path="/settings/sources">
           <SourcesPage lateMinutes={settings.alerts.lateMinutes} />
@@ -97,6 +123,9 @@ export function SettingsPage({ settings, onChange }: SettingsPageProps) {
         </Route>
         <Route path="/settings/security">
           <SecurityPage />
+        </Route>
+        <Route path="/settings/data">
+          <DataPage />
         </Route>
         <Route>
           <GeneralPage settings={settings} onChange={onChange} />

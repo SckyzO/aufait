@@ -16,7 +16,7 @@ export function createCollector(deps: Omit<CollectDeps, 'signal'>, cycle = runCy
   const asked = new Set<string>();
   const tried = new Set<string>(); // since the process started
   const failures = new Map<string, { count: number; at: number }>(); // in a row
-  const removing = new Set<string>();
+  const removing = new Map<string, Promise<void>>();
   let clock: NodeJS.Timeout | undefined;
   let stopped = false;
 
@@ -93,23 +93,28 @@ export function createCollector(deps: Omit<CollectDeps, 'signal'>, cycle = runCy
      * With an id, to remove the source: whoever removes it right after the wait is sure that no
      * cycle starts in between. Without one, for good.
      */
-    async stop(id?: string): Promise<void> {
+    stop(id?: string): Promise<void> {
       if (id === undefined) {
         stopped = true;
         clearInterval(clock);
         for (const { abort } of running.values()) abort.abort();
-        await Promise.all([...running.values()].map(({ done }) => done));
-        return;
+        return Promise.all([...running.values()].map(({ done }) => done)).then(() => undefined);
       }
-      removing.add(id);
-      running.get(id)?.abort.abort();
-      await running.get(id)?.done;
-      // What was asked of it, before or during the wait, goes with it.
-      asked.delete(id);
-      // If removal fails, the stored dates decide whether to retry an interrupted cycle.
-      tried.delete(id);
-      failures.delete(id);
-      removing.delete(id);
+      // Two erases (or an erase and a removal) can wait for the same cycle. Chain their waits so
+      // the first caller runs with the source still held for the next one.
+      const current = running.get(id);
+      const wait = removing.get(id) ?? current?.done ?? Promise.resolve();
+      const done = wait.then(() => {
+        // What was asked of it, before or during the wait, goes with it.
+        asked.delete(id);
+        // If removal fails, the stored dates decide whether to retry an interrupted cycle.
+        tried.delete(id);
+        failures.delete(id);
+        if (removing.get(id) === done) removing.delete(id);
+      });
+      removing.set(id, done);
+      current?.abort.abort();
+      return done;
     },
     quota(id: string): Quota | null {
       const source = find(id);
