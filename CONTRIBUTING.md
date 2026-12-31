@@ -83,10 +83,11 @@ the screenshots.
 ## Add a language
 
 1. Add its code to `language` in `src/shared/settings.ts`.
-2. Copy `src/web/i18n/en.ts` to a file named after the code, and translate it. Its type is
-   `Dictionary`: a missing text stops `./devctl check`.
-3. Add its line to `LANGUAGES` in `src/web/i18n/index.ts`: its name, its locale, its dictionary, and
-   the texts of the cosmos components if cosmos has that language. What is left out shows in English.
+2. Copy the folder `src/web/i18n/en` to one named after the code, and translate its files. Each one
+   has the type of its French twin: a missing text stops `./devctl check`.
+3. In `src/web/i18n/index.ts`, import its files, `join` them, and add its line to `LANGUAGES`: its
+   name, its locale, its dictionary, and the texts of the cosmos components if cosmos has that
+   language. What is left out of those shows in English.
 
 The language then appears in the settings and in the setup, and a browser in that language gets it by
 default. A text that counts something has two forms, `one` and `other`. A language with

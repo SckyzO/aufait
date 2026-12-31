@@ -4,8 +4,29 @@ import type { ChartLabelsInput } from '@sckyzo/cosmos-charts';
 import { frenchChartLabels } from '@sckyzo/cosmos-charts/locales/fr';
 import { frenchLabels } from '@sckyzo/cosmos-react/locales/fr';
 import type { Settings } from '../../shared/settings.ts';
-import { en } from './en.ts';
-import { fr, type Dictionary } from './fr.ts';
+import { common as enCommon } from './en/common.ts';
+import { inbox as enInbox } from './en/inbox.ts';
+import { overview as enOverview } from './en/overview.ts';
+import { settings as enSettings } from './en/settings.ts';
+import { common as frCommon } from './fr/common.ts';
+import { inbox as frInbox } from './fr/inbox.ts';
+import { overview as frOverview } from './fr/overview.ts';
+import { settings as frSettings } from './fr/settings.ts';
+
+/** Every part, unless a key is already in one before it: its text would be lost without a word. */
+type Apart<Parts, Seen extends PropertyKey = never> = Parts extends [infer First, ...infer Rest]
+  ? [First & Record<keyof First & Seen, never>, ...Apart<Rest, Seen | keyof First>]
+  : Parts;
+type Joined<Parts> = Parts extends [infer First, ...infer Rest] ? First & Joined<Rest> : unknown;
+
+export const join = <Parts extends object[]>(...parts: Parts & Apart<Parts>): Joined<Parts> =>
+  Object.assign({}, ...parts) as Joined<Parts>;
+
+const fr = join(frCommon, frOverview, frInbox, frSettings);
+const en = join(enCommon, enOverview, enInbox, enSettings);
+
+/** French says which texts exist: each file of another language has to satisfy its twin. */
+type Dictionary = typeof fr;
 
 export type Lang = Exclude<Settings['general']['language'], 'auto'>;
 export type Key = keyof Dictionary;

@@ -17,7 +17,7 @@ import {
   watchSystemTheme,
   type LinkComponentProps,
 } from '@sckyzo/cosmos-react';
-import { Inbox, Layers, LayoutDashboard, LogOut, Settings as SettingsIcon } from 'lucide-react';
+import { Layers, LogOut } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo } from 'react';
 import { Link, Redirect, Route, Switch, useLocation, useRoute, useSearch } from 'wouter';
 import type { Session } from '../shared/api.ts';
@@ -36,6 +36,7 @@ import { createI18n, I18nContext, LANGUAGES, resolveLanguage, useI18n } from './
 import { InboxPage } from './pages/inbox.tsx';
 import { LoginPage } from './pages/login.tsx';
 import { OverviewPage } from './pages/overview.tsx';
+import { PAGES } from './pages/registry.ts';
 import { SettingsPage } from './pages/settings/index.tsx';
 import { SetupPage } from './pages/setup.tsx';
 import { MarksProvider } from './parts/undo-toast.tsx';
@@ -124,6 +125,9 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
   const listed = lists.data?.todo.length;
   const counted = overview.data?.boxes.todo.count;
   const todo = (onInbox ? (listed ?? counted) : (counted ?? listed)) ?? 0;
+  const isAt = (page: string) => path === page || path.startsWith(`${page}/`);
+  // An unknown address is on its way to the overview, the first of the pages.
+  const current = PAGES.find((page) => isAt(page.path)) ?? PAGES[0]!;
 
   const problems = [
     [t('problem.settings'), loadError],
@@ -139,7 +143,7 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
       }
       topbar={
         <Topbar
-          pageTitle={t(onSettings ? 'settings.title' : onInbox ? 'inbox.title' : 'overview.title')}
+          pageTitle={t(current.title)}
           endActions={
             <AppearanceMenu
               themes={[COSMOS_SYSTEM_THEME, ...COSMOS_THEMES]}
@@ -162,32 +166,23 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
         >
           <Sidebar.Brand title="aufait" logo={<Layers className="size-5" aria-hidden />} href="/" />
           <Sidebar.Section>
-            <Sidebar.Item
-              icon={LayoutDashboard}
-              label={t('overview.title')}
-              href={pageHref('/', search)}
-              active={path === '/'}
-            />
-            <Sidebar.Item
-              icon={Inbox}
-              label={t('inbox.title')}
-              href={pageHref('/inbox', search)}
-              active={onInbox}
-              badge={
-                todo > 0 ? (
-                  <Badge size="sm" intent="info">
-                    {i18n.number(todo)}
-                    <span className="sr-only"> {t('subset.todo')}</span>
-                  </Badge>
-                ) : undefined
-              }
-            />
-            <Sidebar.Item
-              icon={SettingsIcon}
-              label={t('settings.title')}
-              href={pageHref('/settings', search)}
-              active={onSettings}
-            />
+            {PAGES.map((page) => (
+              <Sidebar.Item
+                key={page.id}
+                icon={page.icon}
+                label={t(page.title)}
+                href={pageHref(page.path, search)}
+                active={isAt(page.path)}
+                badge={
+                  page.id === 'inbox' && todo > 0 ? (
+                    <Badge size="sm" intent="info">
+                      {i18n.number(todo)}
+                      <span className="sr-only"> {t('subset.todo')}</span>
+                    </Badge>
+                  ) : undefined
+                }
+              />
+            ))}
           </Sidebar.Section>
         </Sidebar>
       }
@@ -204,7 +199,7 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
           )}
           <MarksProvider>
             <Switch>
-              <Route path="/">
+              <Route path="/overview">
                 <OverviewPage
                   defaultWeeks={settings.general.weeks}
                   look={settings.overview.boxes}
@@ -218,7 +213,7 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
                 <SettingsPage settings={settings} onChange={save.mutate} />
               </Route>
               <Route>
-                <Redirect to="/" replace />
+                <Redirect to={pageHref('/overview', search)} replace />
               </Route>
             </Switch>
           </MarksProvider>

@@ -1,7 +1,13 @@
 import { describe, expect, test } from 'vitest';
 import { ERROR_CODES } from '../../src/shared/api.ts';
 import { REASONS } from '../../src/shared/model.ts';
-import { createI18n, LANGUAGES, resolveLanguage, type Lang } from '../../src/web/i18n/index.ts';
+import {
+  createI18n,
+  join,
+  LANGUAGES,
+  resolveLanguage,
+  type Lang,
+} from '../../src/web/i18n/index.ts';
 
 const LANGS = Object.keys(LANGUAGES) as Lang[];
 const fr = createI18n('fr');
@@ -162,4 +168,13 @@ test('no French text can be cut before a sign', () => {
     )
   );
   expect(cut.map(([key]) => key)).toEqual([]);
+});
+
+// The types are what is tried here: each line below the comment must fail `tsc`.
+test('a key written in two files does not compile', () => {
+  // @ts-expect-error the second file would overwrite the first
+  join({ same: 'a' }, { same: 'b' });
+  // @ts-expect-error even with the same text, and files in between
+  join({ same: 'a' }, { other: 'b' }, { same: 'a' });
+  expect(join({ a: '1' }, { b: '2' }, { c: '3' })).toEqual({ a: '1', b: '2', c: '3' });
 });
