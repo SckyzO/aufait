@@ -4,7 +4,7 @@ import type { I18n } from '../i18n/index.ts';
 const NEXT_REPOS = 5;
 const byName = new Intl.Collator('en');
 
-/** Where to look once "Needs you" is dealt with: what fails, then what is worth watching. */
+/** Where to look once "Needs action" is dealt with: what fails, then what is worth watching. */
 export function nextRepos(repos: RepoRow[]): RepoRow[] {
   const rank = ({ state }: RepoRow) => (state === 'ci_failed' ? 0 : 1);
   return repos

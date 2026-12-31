@@ -93,6 +93,71 @@ const LOT_1 = `
   INSERT INTO auth VALUES (1, 'the hash');
   INSERT INTO sessions VALUES ('session', 1000);`;
 
+// What 0.1.0 adds to the tables above: a database of that release is on someone's disk.
+const LOT_2 = `CREATE TABLE sources (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    base_url TEXT NOT NULL,
+    public_url TEXT NOT NULL,
+    name TEXT NOT NULL,
+    every_minutes INTEGER NOT NULL,
+    warn_days INTEGER NOT NULL,
+    paused INTEGER NOT NULL DEFAULT 0,
+    added_at INTEGER NOT NULL,
+    token BLOB NOT NULL,
+    next_token BLOB,
+    me TEXT,
+    rights TEXT,
+    expires_at INTEGER,
+    last_try_at INTEGER,
+    last_success_at INTEGER,
+    read_until INTEGER,
+    problem TEXT,
+    resume_at INTEGER,
+    next_missing INTEGER
+  ) STRICT;
+  CREATE TABLE owners (
+    host TEXT NOT NULL,
+    login TEXT NOT NULL COLLATE NOCASE,
+    source_id INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    PRIMARY KEY (host, login)
+  ) STRICT;
+  CREATE TABLE repos (
+    id TEXT PRIMARY KEY,
+    source_id INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,
+    listed INTEGER NOT NULL,
+    read_at INTEGER,
+    readable INTEGER NOT NULL DEFAULT 1,
+    default_ci TEXT,
+    data TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX repos_of_source ON repos (source_id);
+
+  CREATE TABLE repo_choices (
+    repo_id TEXT PRIMARY KEY,
+    follow TEXT NOT NULL,
+    pinned INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE items (
+    id TEXT PRIMARY KEY,
+    repo_id TEXT NOT NULL REFERENCES repos ON DELETE CASCADE,
+    ref TEXT NOT NULL,
+    state TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    closed_at INTEGER,
+    mine INTEGER NOT NULL,
+    data TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX items_of_repo ON items (repo_id);
+
+  CREATE TRIGGER item_removed AFTER DELETE ON items BEGIN
+    DELETE FROM marks WHERE item_id = OLD.id;
+    DELETE FROM repos WHERE id = OLD.repo_id AND listed = 0
+      AND NOT EXISTS (SELECT 1 FROM items WHERE repo_id = OLD.repo_id);
+  END;`;
+
 test('a database from before the sources opens with all it holds', () => {
   open(path, [LOT_1]).close();
   const stores = createStores(open(path));
@@ -101,11 +166,29 @@ test('a database from before the sources opens with all it holds', () => {
   expect(stores.settings.get().general.weeks).toBe(26);
   expect(stores.visit.get()).toEqual({ reference: 5, lastRequestAt: 6 });
   expect(stores.marks.all()).toEqual([
-    { itemId: 'a#1', snooze: { at: 1, until: 2 }, seenAt: null },
-    { itemId: 'a#2', snooze: { at: 3, until: null }, seenAt: 4 },
+    { itemId: 'a#1', snooze: { at: 1, until: 2 }, seenAt: null, hiddenAt: null },
+    { itemId: 'a#2', snooze: { at: 3, until: null }, seenAt: 4, hiddenAt: null },
   ]);
   expect(stores.sources.all()).toEqual([]);
   expect(stores.forge.repos()).toEqual([]);
+});
+
+test('a database of 0.1.0 keeps its marks, none of them hidden', () => {
+  open(path, [LOT_1, LOT_2]).close();
+  const db = open(path);
+  expect(pragma(db, 'user_version')).toBe(3);
+  const { marks } = createStores(db);
+  expect(marks.all()).toEqual([
+    { itemId: 'a#1', snooze: { at: 1, until: 2 }, seenAt: null, hiddenAt: null },
+    { itemId: 'a#2', snooze: { at: 3, until: null }, seenAt: 4, hiddenAt: null },
+  ]);
+  marks.hide(['a#1'], NOW);
+  expect(marks.all()[0]).toEqual({
+    itemId: 'a#1',
+    snooze: { at: 1, until: 2 },
+    seenAt: null,
+    hiddenAt: NOW,
+  });
 });
 
 describe('data directory', () => {
@@ -269,12 +352,17 @@ describe('marks', () => {
     ]);
     const previous = marks.snooze(events, NOW + D);
     expect(previous).toEqual([
-      { itemId: 'a#1', snooze: null, seenAt: NOW - D },
-      { itemId: 'b#2', snooze: null, seenAt: null },
+      { itemId: 'a#1', snooze: null, seenAt: NOW - D, hiddenAt: null },
+      { itemId: 'b#2', snooze: null, seenAt: null, hiddenAt: null },
     ]);
     expect(marks.all()).toEqual([
-      { itemId: 'a#1', snooze: { at: NOW - 2 * D, until: NOW + D }, seenAt: NOW - D },
-      { itemId: 'b#2', snooze: { at: NOW - 3 * D, until: NOW + D }, seenAt: null },
+      {
+        itemId: 'a#1',
+        snooze: { at: NOW - 2 * D, until: NOW + D },
+        seenAt: NOW - D,
+        hiddenAt: null,
+      },
+      { itemId: 'b#2', snooze: { at: NOW - 3 * D, until: NOW + D }, seenAt: null, hiddenAt: null },
     ]);
     marks.restore(previous);
     expect(marks.all()).toEqual(before);
@@ -287,10 +375,24 @@ describe('marks', () => {
     const previous = marks.seen(['a#1'], NOW);
     expect(previous).toEqual(before);
     expect(marks.all()).toEqual([
-      { itemId: 'a#1', snooze: { at: NOW - D, until: null }, seenAt: NOW },
+      { itemId: 'a#1', snooze: { at: NOW - D, until: null }, seenAt: NOW, hiddenAt: null },
     ]);
     marks.restore(previous);
     expect(marks.all()).toEqual(before);
+  });
+
+  test('a hidden item is remembered by that alone, and shown again it leaves no trace', () => {
+    const { marks } = memory();
+    const before = marks.hide(['a#1'], NOW);
+    expect(before).toEqual([{ itemId: 'a#1', snooze: null, seenAt: null, hiddenAt: null }]);
+    expect(marks.all()).toEqual([{ itemId: 'a#1', snooze: null, seenAt: null, hiddenAt: NOW }]);
+    const hidden = marks.show(['a#1']);
+    expect(hidden).toEqual([{ itemId: 'a#1', snooze: null, seenAt: null, hiddenAt: NOW }]);
+    expect(marks.all()).toEqual([]);
+    marks.restore(hidden);
+    expect(marks.all()).toEqual(hidden);
+    marks.restore(before);
+    expect(marks.all()).toEqual([]);
   });
 
   test('an item named twice is still restored', () => {
@@ -316,7 +418,9 @@ describe('marks', () => {
     [
       'restore',
       (marks) =>
-        marks.restore(['a#1', 'bad'].map((itemId) => ({ itemId, snooze: null, seenAt: NOW }))),
+        marks.restore(
+          ['a#1', 'bad'].map((itemId) => ({ itemId, snooze: null, seenAt: NOW, hiddenAt: null }))
+        ),
     ],
   ])('%s is all or nothing', (_, run) => {
     const db = open(':memory:');

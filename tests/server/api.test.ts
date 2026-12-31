@@ -90,7 +90,8 @@ test('nothing is read or written without a session', async () => {
     ...VIEWS.map((path): [string, string] => ['GET', path]),
     ['GET', '/api/subset/nonsense'],
     ['POST', '/api/marks', { ...onScreen(A), action: 'seen' }],
-    ['PUT', '/api/marks', { marks: [{ itemId: A, snooze: null, seenAt: NOW }] }],
+    ['POST', '/api/marks', { action: 'hide', ids: [A] }],
+    ['PUT', '/api/marks', { marks: [{ itemId: A, snooze: null, seenAt: NOW, hiddenAt: null }] }],
   ];
   for (const call of calls) {
     expect(await send(...call)).toEqual({ status: 401, body: { error: 'unauthorized' } });
@@ -127,6 +128,7 @@ describe('views', () => {
       waiting: [],
       new: [],
       snoozed: [],
+      hidden: [],
       context: { demo: false, now: NOW, visitRef: null, sources: [], spaces: [] },
     });
     expect((await get('/api/subset/todo')).body).toEqual({
@@ -261,6 +263,7 @@ describe('the visit', () => {
     ['POST', { ...onScreen('a'), action: 'seen' }],
     ['POST', { ...onScreen('a'), action: 'snooze', until: null }],
     ['PUT', { marks: [] }],
+    ['POST', { action: 'hide', ids: ['a'] }],
   ])('%s %o counts as an activity', async (method, body) => {
     const { stores, state, send } = start();
     stores.visit.set({ reference: null, lastRequestAt: NOW - 20 * MIN });
@@ -386,8 +389,38 @@ describe('marks', () => {
     item.lastHuman = { at: app.state.now, knownAt: app.state.now, byMe: true, kind: 'message' };
     const inbox = await app.inbox();
     expect(inbox.todo.map(({ id }) => id)).toContain(A);
-    expect(app.stores.marks.all()).toContainEqual({ itemId: A, seenAt, snooze: null });
+    expect(app.stores.marks.all()).toContainEqual({
+      itemId: A,
+      seenAt,
+      snooze: null,
+      hiddenAt: null,
+    });
     expect(inbox.snoozed.map(({ id }) => id)).toEqual([B]);
+  });
+
+  test('a hidden ticket leaves the lists and the figures until I show it again', async () => {
+    const app = start({ data: twoSpaces() });
+    const lists = async () => {
+      const { todo, hidden } = await app.inbox();
+      return { todo: todo.map(({ id }) => id), hidden: hidden.map(({ id }) => id) };
+    };
+    const hidden = await post(app, { action: 'hide', ids: [A, 'forge.example/1#404'] });
+    const nothing = { itemId: A, snooze: null, seenAt: null, hiddenAt: null };
+    expect(hidden).toEqual({ status: 200, body: { previous: [nothing] } });
+    expect(await lists()).toEqual({ todo: [B], hidden: [A] });
+    expect((await app.overview()).boxes.tickets.count).toBe(1);
+    expect((await app.get<Subset>('/api/subset/hidden')).body.items).toHaveLength(1);
+
+    const shown = await post(app, { action: 'show', ids: [A] });
+    expect(shown.body.previous).toEqual([{ ...nothing, hiddenAt: NOW }]);
+    expect((await lists()).hidden).toEqual([]);
+
+    // Undoing either of them brings back the state before it.
+    await app.send('PUT', '/api/marks', { marks: shown.body.previous });
+    expect(await lists()).toEqual({ todo: [B], hidden: [A] });
+    await app.send('PUT', '/api/marks', { marks: hidden.body.previous });
+    expect((await lists()).todo).toContain(A);
+    expect(app.stores.marks.all()).toEqual([]);
   });
 
   describe('at the date of a snooze', () => {
@@ -556,8 +589,8 @@ describe('marks', () => {
     expect(status).toBe(200);
     expect(body).toEqual({
       previous: [
-        { itemId: A, snooze: null, seenAt: NOW - 2 * D },
-        { itemId: B, snooze: null, seenAt: null },
+        { itemId: A, snooze: null, seenAt: NOW - 2 * D, hiddenAt: null },
+        { itemId: B, snooze: null, seenAt: null, hiddenAt: null },
       ],
     });
     const after = await app.inbox();
@@ -572,7 +605,9 @@ describe('marks', () => {
     const undo = await app.send('PUT', '/api/marks', { marks: body.previous });
     expect(undo).toEqual({ status: 204, body: null });
     expect(await app.inbox()).toEqual(before);
-    expect(app.stores.marks.all()).toEqual([{ itemId: A, snooze: null, seenAt: NOW - 2 * D }]);
+    expect(app.stores.marks.all()).toEqual([
+      { itemId: A, snooze: null, seenAt: NOW - 2 * D, hiddenAt: null },
+    ]);
   });
 
   // Written at 11:58, snoozed at 12:00, collected at 12:03.
@@ -604,7 +639,7 @@ describe('marks', () => {
     app.stores.visit.set({ reference: NOW - D, lastRequestAt: NOW - MIN });
     expect((await app.inbox()).new.map(({ id }) => id)).toEqual([A]);
     const { body } = await post(app, { ...onScreen(A), action: 'seen' });
-    expect(body).toEqual({ previous: [{ itemId: A, snooze: null, seenAt: null }] });
+    expect(body).toEqual({ previous: [{ itemId: A, snooze: null, seenAt: null, hiddenAt: null }] });
     expect((await app.inbox()).new).toEqual([]);
   });
 
@@ -616,22 +651,26 @@ describe('marks', () => {
       expect(status).toBe(200);
       expect(body.previous.map(({ itemId }) => itemId)).toEqual([A]);
     }
-    const marks = ids.map((itemId) => ({ itemId, snooze: null, seenAt: NOW }));
+    const marks = ids.map((itemId) => ({ itemId, snooze: null, seenAt: NOW, hiddenAt: null }));
     expect((await app.send('PUT', '/api/marks', { marks })).status).toBe(204);
-    expect(app.stores.marks.all()).toEqual([{ itemId: A, snooze: null, seenAt: NOW }]);
+    expect(app.stores.marks.all()).toEqual([
+      { itemId: A, snooze: null, seenAt: NOW, hiddenAt: null },
+    ]);
   });
 
   // The deadline may pass between a change and its undoing.
   test('a snooze that is over can be put back', async () => {
     const app = start({ data: twoSpaces() });
-    const marks = [{ itemId: A, snooze: { at: NOW - D, until: NOW - MIN }, seenAt: null }];
+    const marks = [
+      { itemId: A, snooze: { at: NOW - D, until: NOW - MIN }, seenAt: null, hiddenAt: null },
+    ];
     expect((await app.send('PUT', '/api/marks', { marks })).status).toBe(204);
     expect(app.stores.marks.all()).toEqual(marks);
   });
 
   const LONG = 'x'.repeat(300);
   const many = (count: number) => Array.from({ length: count }, (_, i) => `${i}`.padStart(300));
-  const mark = { itemId: A, snooze: null, seenAt: NOW };
+  const mark = { itemId: A, snooze: null, seenAt: NOW, hiddenAt: null };
 
   test.each<[string, string, unknown]>([
     ['the furthest date', 'POST', { ...onScreen(A), action: 'snooze', until: NOW + 366 * D }],
@@ -644,6 +683,7 @@ describe('marks', () => {
           itemId,
           snooze: { at: NOW, until: NOW },
           seenAt: NOW,
+          hiddenAt: NOW,
         })),
       },
     ],

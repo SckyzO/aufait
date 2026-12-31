@@ -28,6 +28,9 @@ const changeSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('snooze'), ...shown, until: date.nullable() }),
   z.object({ action: z.literal('seen'), ...shown }),
   z.object({ action: z.literal('wake'), ids }),
+  // Whatever has happened since the page was drawn, the ticket is the one I no longer want.
+  z.object({ action: z.literal('hide'), ids }),
+  z.object({ action: z.literal('show'), ids }),
 ]);
 const undoSchema = z.object({
   marks: z
@@ -37,6 +40,7 @@ const undoSchema = z.object({
         // Its deadline may have passed since the change that is being undone.
         snooze: z.object({ at: date, until: date.nullable() }).nullable(),
         seenAt: date.nullable(),
+        hiddenAt: date.nullable(),
       })
     )
     .max(MAX_ITEMS),
@@ -75,12 +79,14 @@ export function marksRoutes(deps: {
       const snapshot = deps.snapshot();
       const found = findItems(
         snapshot,
-        change.action === 'wake' ? change.ids : change.items.map(({ id }) => id)
+        'ids' in change ? change.ids : change.items.map(({ id }) => id)
       );
       const previous = stores.atomic(() => {
         recordVisit(stores, now);
         const marks = currentMarks(stores, snapshot, now);
         const known = found.map(({ item }) => item.id);
+        if (change.action === 'hide') return stores.marks.hide(known, now);
+        if (change.action === 'show') return stores.marks.show(known);
         if (change.action === 'seen') {
           const shownAt = Math.min(change.shownAt, now);
           const before = new Map(marks.map(({ itemId, seenAt }) => [itemId, seenAt]));

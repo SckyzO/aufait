@@ -149,7 +149,7 @@ export function createApp(deps: {
   app.route('/api', viewRoutes(deps));
   app.route('/api', marksRoutes(deps));
   if (sources === null) {
-    app.on(['POST', 'PUT', 'PATCH', 'DELETE'], ['/api/sources/*', '/api/repos/*'], (c) =>
+    app.on(['POST', 'PUT', 'PATCH', 'DELETE'], '/api/sources/*', (c) =>
       c.json<ErrorBody>({ error: 'demo' }, 403)
     );
   }

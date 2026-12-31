@@ -83,6 +83,7 @@ export type Mark = {
   itemId: string;
   snooze: { at: number; until: number | null } | null;
   seenAt: number | null;
+  hiddenAt: number | null; // unlike a snooze, nothing ends it but me
 };
 export type Visit = { reference: number | null; lastRequestAt: number | null };
 export const REASONS = [

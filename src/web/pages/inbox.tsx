@@ -1,5 +1,5 @@
 import { EmptyState, IconButton, Button, SectionCard, Tabs } from '@sckyzo/cosmos-react';
-import { AlarmClockOff, Check, CircleHelp, Eye } from 'lucide-react';
+import { AlarmClockOff, Check, CircleHelp, Eye, Undo2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useSearch } from 'wouter';
 import type { Inbox, ItemRow, ViewContext } from '../../shared/api.ts';
@@ -10,7 +10,7 @@ import type { MarksChange } from '../marks.ts';
 import { isComplete, unreadable } from '../parts/figures.ts';
 import { ItemList } from '../parts/item-list.tsx';
 import { SnoozeMenu } from '../parts/snooze-menu.tsx';
-import { useMarksChange } from '../parts/undo-toast.tsx';
+import { useHideRepo, useMarksChange } from '../parts/undo-toast.tsx';
 import { useFilter, ViewFrame } from '../parts/view-frame.tsx';
 import { WaitingGrid } from '../parts/waiting-grid.tsx';
 
@@ -27,6 +27,12 @@ export function InboxPage({ defaultWeeks, lists }: InboxProps) {
   const { filter, setFilter } = useFilter(defaultWeeks);
   const { data: inbox, context: overview } = lists;
   const oldest = inbox?.todo.reduce((min, row) => Math.min(min, row.since), Infinity);
+  // Nothing hidden, no list of it: but it stays while I am on it.
+  const tabs = LISTS.filter((name) => name !== 'hidden' || name === list || !!inbox?.hidden.length);
+  // On a phone, the number goes under the name so that the lists show, and five take smaller words.
+  const tabClass = `max-sm:flex-col max-sm:gap-0.5 max-sm:[&>span:last-child]:me-auto ${
+    tabs.length > 4 ? 'max-sm:px-1! max-sm:text-xs' : 'max-sm:px-2!'
+  }`;
 
   return (
     <ViewFrame
@@ -43,13 +49,12 @@ export function InboxPage({ defaultWeeks, lists }: InboxProps) {
         <>
           <Tabs value={list} variant="underline">
             <Tabs.List aria-label={t('inbox.lists')}>
-              {LISTS.map((name) => (
+              {tabs.map((name) => (
                 <Tabs.Trigger
                   key={name}
                   value={name}
                   href={pageHref('/inbox', search, name)}
-                  // On a phone, the number goes under the name, so that the four lists show.
-                  className="max-sm:flex-col max-sm:gap-0.5 max-sm:px-2! max-sm:[&>span:last-child]:me-auto"
+                  className={tabClass}
                   badge={<span data-list={name}>{i18n.number(inbox[name].length)}</span>}
                 >
                   {listTitle(name, i18n)}
@@ -94,6 +99,7 @@ function ListCard({ list, items, overview, stale }: ListCardProps) {
   const i18n = useI18n();
   const { t, date } = i18n;
   const change = useMarksChange();
+  const hideRepo = useHideRepo();
   const rows = useRef<HTMLUListElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
@@ -119,12 +125,17 @@ function ListCard({ list, items, overview, stale }: ListCardProps) {
     });
   }, [items]);
 
-  function act(marksChange: MarksChange, chosen: ItemRow[]) {
+  /** The rows that are about to leave give the focus to the one that takes their place. */
+  function leave(chosen: ItemRow[]) {
     const ids = chosen.map(({ id }) => id);
     const index = items.findIndex(({ id }) => ids.includes(id));
     const row = rows.current?.querySelectorAll('[data-row-main]')[index]?.closest('li');
     left.current = { id: items[index]?.id ?? '', index, row };
     setSelected((now) => new Set([...now].filter((id) => !ids.includes(id))));
+  }
+
+  function act(marksChange: MarksChange, chosen: ItemRow[]) {
+    leave(chosen);
     change(marksChange, chosen, overview.now);
   }
 
@@ -133,7 +144,16 @@ function ListCard({ list, items, overview, stale }: ListCardProps) {
 
   const rowActions = (item: ItemRow) => (
     <div className="flex items-center gap-1">
-      {list === 'snoozed' ? (
+      {list === 'hidden' ? (
+        <IconButton
+          size="sm"
+          aria-label={t('act.on', { action: t('act.show'), title: item.title })}
+          title={t('act.show')}
+          onClick={() => act({ action: 'show' }, [item])}
+        >
+          <Undo2 aria-hidden />
+        </IconButton>
+      ) : list === 'snoozed' ? (
         <IconButton
           size="sm"
           aria-label={t('act.on', { action: t('act.wake'), title: item.title })}
@@ -147,6 +167,15 @@ function ListCard({ list, items, overview, stale }: ListCardProps) {
           <SnoozeMenu
             title={item.title}
             onSnooze={(until) => act({ action: 'snooze', until }, [item])}
+            count={1}
+            onHide={() => act({ action: 'hide' }, [item])}
+            repo={{
+              name: item.repo,
+              onHide: () => {
+                leave([item]);
+                hideRepo(item);
+              },
+            }}
           />
         )
       )}
@@ -164,7 +193,16 @@ function ListCard({ list, items, overview, stale }: ListCardProps) {
   );
 
   const bulkActions =
-    list === 'snoozed' ? (
+    list === 'hidden' ? (
+      <Button
+        variant="secondary"
+        size="sm"
+        icon={Undo2}
+        onClick={() => act({ action: 'show' }, kept)}
+      >
+        <span className="max-sm:sr-only">{t('act.show')}</span>
+      </Button>
+    ) : list === 'snoozed' ? (
       <Button
         variant="secondary"
         size="sm"
@@ -181,6 +219,8 @@ function ListCard({ list, items, overview, stale }: ListCardProps) {
             note: t('snooze.closed', { count: open.length, total: kept.length }),
           })}
           onSnooze={(until) => act({ action: 'snooze', until }, open)}
+          count={open.length}
+          onHide={() => act({ action: 'hide' }, open)}
         />
         {canBeSeen && (
           <Button
@@ -230,8 +270,9 @@ function ListCard({ list, items, overview, stale }: ListCardProps) {
 function NothingHere({ list, overview }: { list: ListName; overview: ViewContext }) {
   const { t } = useI18n();
   const missing = unreadable(overview.sources);
-  // What I snoozed does not depend on a source.
-  if (list !== 'snoozed' && !isComplete(overview.sources)) {
+  // What I snoozed or hid does not depend on a source.
+  const isMine = list === 'snoozed' || list === 'hidden';
+  if (!isMine && !isComplete(overview.sources)) {
     return (
       <EmptyState
         compact
@@ -249,7 +290,7 @@ function NothingHere({ list, overview }: { list: ListName; overview: ViewContext
       icon={Check}
       title={t(list === 'todo' ? 'todo.none' : `inbox.${list}.none`)}
       description={
-        missing > 0 && list !== 'snoozed' ? t('overview.unreadable', { count: missing }) : undefined
+        missing > 0 && !isMine ? t('overview.unreadable', { count: missing }) : undefined
       }
     />
   );

@@ -20,7 +20,7 @@ export const filterQuery = ({ space, weeks }: Filter): string =>
   new URLSearchParams({ ...(space !== null && { space }), weeks: String(weeks) }).toString();
 
 export type ListName = keyof Inbox;
-export const LISTS: readonly ListName[] = ['todo', 'waiting', 'new', 'snoozed'];
+export const LISTS: readonly ListName[] = ['todo', 'waiting', 'new', 'snoozed', 'hidden'];
 
 export function readList(search: string): ListName {
   const wanted = new URLSearchParams(search).get('list');

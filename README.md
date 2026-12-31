@@ -22,7 +22,8 @@ What works today:
 - the overview: what needs me, news, what to nudge, failing CI, pull requests from bots, open
   tickets, the flow of each week, a map of the repositories and the age of the backlog. Failing CI
   opens the repositories it counts. The other five boxes open their tickets or pull requests;
-- the inbox: four lists, with snooze, "mark as seen" and undo;
+- the inbox: four lists, with snooze, "mark as seen" and undo. A ticket or a repository can also be
+  hidden, and shown again;
 - sources: add one, replace its token, pause it or remove it. The token is stored encrypted;
 - the repositories to follow, for each owner and one by one;
 - alerts: how late a source may be, and a heartbeat address for an outside service;

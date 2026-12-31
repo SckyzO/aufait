@@ -51,7 +51,7 @@ test('a first read started before a mark cannot undo it on arrival', async () =>
   const slow = Promise.withResolvers<string[]>();
   const read = vi.fn(async () => [] as string[]).mockReturnValueOnce(slow.promise);
   const stop = new QueryObserver(client, { queryKey, queryFn: read }).subscribe(() => {});
-  const previous = [{ itemId: 'a', seenAt: null, snooze: null }];
+  const previous = [{ itemId: 'a', seenAt: null, snooze: null, hiddenAt: null }];
   vi.stubGlobal('fetch', async () => Response.json({ previous }));
   const invalidate = vi.spyOn(client, 'invalidateQueries');
   const done = mark.mutateAsync({

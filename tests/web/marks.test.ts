@@ -27,6 +27,7 @@ const inbox: Inbox = {
   waiting: [row('w1', { since: NOW - 20 * DAY, nudge: true }), row('w2')],
   new: [row('n1'), row('n2', { returnedAt: NOW - DAY })],
   snoozed: [row('s1', { snoozedUntil: NOW + 3 * DAY }), row('s2')],
+  hidden: [row('h1')],
 };
 /** The rows as the page showed them when I clicked. */
 const onScreen = (...ids: string[]) => ({
@@ -45,6 +46,7 @@ describe('applyWrite', () => {
       waiting: ['w1', 'w2'],
       new: ['n1'],
       snoozed: ['t1', 'n2', 's1', 's2'],
+      hidden: ['h1'],
     });
     expect(after.snoozed[1]).toMatchObject({ snoozedUntil: NOW + DAY, returnedAt: null });
     // The server may already have answered with the same change.
@@ -74,6 +76,28 @@ describe('applyWrite', () => {
   });
 });
 
+describe('hidden rows', () => {
+  test('leave every list, even those that have moved on since the click', () => {
+    const moved = { ...inbox, new: [row('n1', { eventAt: NOW }), row('n2')] };
+    const write = { change: { action: 'hide' }, ...onScreen('t1', 'w2', 'n1') } as const;
+    const after = applyWrite(moved, write);
+    expect(ids(after)).toEqual({
+      todo: ['t2'],
+      waiting: ['w1'],
+      new: ['n2'],
+      snoozed: ['s1', 's2'],
+      hidden: ['h1', 't1', 'w2', 'n1'],
+    });
+    expect(applyWrite(after, write)).toEqual(after);
+  });
+
+  // Which list they go back to is up to the server.
+  test('shown again, leave the hidden ones', () => {
+    const after = applyWrite(inbox, { change: { action: 'show' }, ...onScreen('h1') });
+    expect(ids(after)).toEqual({ ...ids(inbox), hidden: [] });
+  });
+});
+
 // Read again while the change was being written: the server will leave these where they are.
 test.each(['snooze', 'seen'] as const)(
   '%s leaves a row that has moved on since the click',
@@ -84,7 +108,7 @@ test.each(['snooze', 'seen'] as const)(
   }
 );
 
-const mark = (itemId: string) => ({ itemId, snooze: null, seenAt: null });
+const mark = (itemId: string) => ({ itemId, snooze: null, seenAt: null, hiddenAt: null });
 
 test('only a confirmed batch leaves undo history, even after a later change', () => {
   const batch = Array.from({ length: 500 }, (_, i) => mark(String(i)));
@@ -97,6 +121,12 @@ test('only a confirmed batch leaves undo history, even after a later change', ()
     { id: 1, previous: [mark('remaining')] },
     { id: 2, previous: [mark('remaining'), mark('another')] },
   ]);
+});
+
+// It holds no ticket: undoing a change of tickets has nothing to take from it.
+test('what else can be undone stays on offer', () => {
+  const undos = [{ id: 1, previous: [mark('a')] }, { id: 2 }, { id: 3, previous: [mark('a')] }];
+  expect(withoutItems(undos, 1, [mark('a')])).toEqual([{ id: 2 }]);
 });
 
 test('undoing a change takes its items out of the later ones only', () => {

@@ -179,6 +179,11 @@ export function buildView(input: ViewInput): View {
     const placement = place(item, repo, mark, visitRef, options);
     const row = itemRow(item, repo, placement, mark, options);
 
+    // Nowhere else, and in no figure. Once closed, there is nothing left to show again.
+    if (mark && mark.hiddenAt !== null) {
+      if (item.state === 'open') add('hidden', row);
+      continue;
+    }
     if (placement.snoozed) add('snoozed', row);
     if (placement.list !== null) add(placement.list, row);
     if (placement.nudge) add('nudge', row);
@@ -269,6 +274,7 @@ export function buildView(input: ViewInput): View {
       waiting: rowsOf('waiting'),
       new: rowsOf('new'),
       snoozed: rowsOf('snoozed'),
+      hidden: rowsOf('hidden'),
     }),
     select: (key) => ({
       key,

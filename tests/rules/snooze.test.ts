@@ -10,6 +10,7 @@ const snoozed = (known: [Item, Repo], until: number | null): Mark => ({
   itemId: known[0].id,
   snooze: { at: event(known), until },
   seenAt: null,
+  hiddenAt: null,
 });
 
 describe('the last event I could know of', () => {
@@ -116,7 +117,12 @@ describe('a snooze that is over for good', () => {
     ['a word that asks nothing, before its date', other(0, 'commit'), NOW + D, false],
     ['nothing to do, and nothing happened', {}, null, false],
   ])('%s', (_, fields, until, over) => {
-    const mark: Mark = { itemId: 'forge.example/1#1', snooze: { at, until }, seenAt: at };
+    const mark: Mark = {
+      itemId: 'forge.example/1#1',
+      snooze: { at, until },
+      seenAt: at,
+      hiddenAt: null,
+    };
     const [after] = end(mk(fields), mark);
     if (over) expect(after).toEqual({ ...mark, snooze: null });
     // The very same object: this is how the caller knows what to save.
@@ -125,7 +131,12 @@ describe('a snooze that is over for good', () => {
 
   test('a mark whose item or repository is unknown is left alone', () => {
     const [item, repo] = mk(closed);
-    const mark: Mark = { itemId: item.id, snooze: { at, until: null }, seenAt: null };
+    const mark: Mark = {
+      itemId: item.id,
+      snooze: { at, until: null },
+      seenAt: null,
+      hiddenAt: null,
+    };
     expect(end([{ ...item, id: 'forge.example/1#2' }, repo], mark)[0]).toBe(mark);
     expect(end([item, { ...repo, id: 'forge.example/2' }], mark)[0]).toBe(mark);
   });

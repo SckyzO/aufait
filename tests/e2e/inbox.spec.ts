@@ -4,11 +4,17 @@ import type { Mark } from '../../src/shared/model.ts';
 import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
 import { drawer, open, test as base } from './fixtures.ts';
 
-/** `inbox` opens a list on the instance of this worker, and leaves its marks as they were. */
+/** `inbox` opens a list on the instance of this worker, and leaves my marks and choices as before. */
 const test = base.extend<{ inbox: (list?: string) => Promise<void> }>({
   inbox: async ({ page }, use, { parallelIndex }) => {
     const origin = `http://inbox${parallelIndex}:8080`;
     const answers: Promise<Mark[]>[] = [];
+    const chosen = new Set<string>();
+    page.on('request', (request) => {
+      if (request.method() === 'PATCH' && request.url().includes('/api/repos/')) {
+        chosen.add(request.url());
+      }
+    });
     page.on('response', (response) => {
       if (!response.url().endsWith('/api/marks')) return;
       if (response.request().method() !== 'POST' || !response.ok()) return;
@@ -22,6 +28,9 @@ const test = base.extend<{ inbox: (list?: string) => Promise<void> }>({
     await use((list = 'todo') => open(page, `${origin}/inbox?list=${list}`));
     for (const marks of (await Promise.all(answers)).reverse()) {
       expect((await page.request.put(`${origin}/api/marks`, { data: { marks } })).ok()).toBe(true);
+    }
+    for (const url of chosen) {
+      expect((await page.request.patch(url, { data: { follow: 'auto' } })).ok()).toBe(true);
     }
   },
 });
@@ -46,7 +55,7 @@ const api = async <T>(page: Page, path: string): Promise<T> =>
 test('four lists, each with as many rows as it says', async ({ page, inbox, say }) => {
   await inbox();
   const names = {
-    todo: say('À toi', 'Needs you'),
+    todo: say('À traiter', 'Needs action'),
     waiting: say('J’attends', 'Waiting'),
     new: say('Du nouveau', 'New'),
     snoozed: say('Reportés', 'Snoozed'),
@@ -326,6 +335,98 @@ test('a snooze that ended says so, with its date', async ({ page, inbox, say }) 
   await expect(back).toContainText(/2 (heures|hours)/);
 });
 
+const hideRow = async (page: Page, say: Say) => {
+  await snoozeRow(rows(page).first(), say).click();
+  await choice(page, say('Ne plus montrer ce ticket', 'Hide this ticket')).click();
+};
+
+test('a ticket I hide is gone until I show it again', async ({ page, inbox, say }) => {
+  await inbox();
+  const n = await count(page, 'todo');
+  const tab = page.locator('[data-list="hidden"]');
+  await expect(tab).toHaveCount(0);
+  const first = await title(rows(page).first());
+
+  await hideRow(page, say);
+  await expect(rows(page)).toHaveCount(n - 1);
+  await expect(tab).toHaveText('1');
+  await undo(page, say).click();
+  await expect(rows(page)).toHaveCount(n);
+  await expect(tab).toHaveCount(0);
+
+  await hideRow(page, say);
+  await page
+    .locator('main nav')
+    .getByRole('link', { name: say('Masqués', 'Hidden') })
+    .click();
+  await expect(rows(page)).toHaveCount(1);
+  expect(await title(rows(page).first())).toBe(first);
+  // Five lists now, and each still shows whole on a phone.
+  for (const link of await page.locator('main nav a').all()) {
+    await expect(link).toBeInViewport({ ratio: 1 });
+  }
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+  ).toBeLessThanOrEqual(0);
+
+  await inRow(rows(page).first(), say('Montrer à nouveau', 'Show again')).click();
+  await expect(rows(page)).toHaveCount(0);
+  // The tab stays while I am on its list.
+  await expect(tab).toHaveText('0');
+  await page.locator('main nav').getByRole('link').first().click();
+  await expect(rows(page)).toHaveCount(n);
+  await expect(tab).toHaveCount(0);
+});
+
+test('a selection is hidden at once, and shown again the same way', async ({
+  page,
+  inbox,
+  say,
+}) => {
+  await inbox();
+  const n = await count(page, 'todo');
+  for (const i of [0, 1]) await rows(page).nth(i).locator('label').click();
+  const bar = page.locator('main li').first();
+  await bar.getByRole('button', { name: say('Reporter', 'Snooze') }).click();
+  // Several tickets may be of several repositories: none is named.
+  await expect(choice(page, say('ce dépôt', 'this repository'))).toHaveCount(0);
+  await choice(page, say('Ne plus montrer ces tickets', 'Hide these tickets')).click();
+  await expect(rows(page)).toHaveCount(n - 2);
+
+  await page
+    .locator('main nav')
+    .getByRole('link', { name: say('Masqués', 'Hidden') })
+    .click();
+  await expect(rows(page)).toHaveCount(2);
+  await bar.locator('label').click();
+  await bar.getByRole('button', { name: say('Montrer à nouveau', 'Show again') }).click();
+  await expect(rows(page)).toHaveCount(0);
+});
+
+test('a repository I hide leaves with its tickets, and undoing brings it back', async ({
+  page,
+  inbox,
+  say,
+}) => {
+  await inbox();
+  const n = await count(page, 'todo');
+  const { todo } = await api<Inbox>(page, '/api/inbox');
+  const { repoId, repo } = todo[0]!;
+  const gone = todo.filter((row) => row.repoId === repoId).length;
+
+  await snoozeRow(rows(page).first(), say).click();
+  const hide = choice(page, say('Ne plus montrer ce dépôt', 'Hide this repository'));
+  await expect(hide).toContainText(repo);
+  await hide.click();
+  await expect(rows(page)).toHaveCount(n - gone);
+  await expect(page.getByRole('status').filter({ hasText: repo })).toContainText(
+    say('Réglages > Dépôts', 'Settings > Repositories')
+  );
+  await undo(page, say).click();
+  await expect(rows(page)).toHaveCount(n);
+  await expect(undo(page, say)).toHaveCount(0);
+});
+
 test('a date of my choice, never in the past', async ({ page, inbox, say }) => {
   await inbox();
   const n = await count(page, 'todo');
@@ -565,7 +666,7 @@ test('an empty list has words of its own', async ({ page, say }) => {
   await page.route(/api\/inbox/, async (route) => {
     const response = await route.fetch();
     const { context } = await response.json();
-    const json = { context, todo: [], waiting: [], new: [], snoozed: [] };
+    const json = { context, todo: [], waiting: [], new: [], snoozed: [], hidden: [] };
     await route.fulfill({ response, json });
   });
   await open(page, 'http://late:8080/inbox');

@@ -206,7 +206,7 @@ test('the badge and oldest date follow the inbox even when its overview arrives 
   });
   const sidebar = html.split('</aside>')[0]!;
   expect(html.includes('data-list="todo">1<')).toBe(true);
-  expect(sidebar.replace(/<[^>]+>/g, '')).toContain('Inbox1 Needs you');
+  expect(sidebar.replace(/<[^>]+>/g, '')).toContain('Inbox1 Needs action');
   expect(html.includes(`oldest: ${createI18n('en').ago(newest.since, NOW)}`)).toBe(true);
 });
 

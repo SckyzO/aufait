@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
-import { DAY } from '../../../src/rules/reasons.ts';
+import { DAY, RULE_DEFAULTS } from '../../../src/rules/reasons.ts';
+import { buildView } from '../../../src/rules/view.ts';
 import { createApp } from '../../../src/server/app.ts';
 import { createSnapshot, involvesMe, missingRepos } from '../../../src/server/collect/snapshot.ts';
 import { openDatabase } from '../../../src/server/db/database.ts';
@@ -252,6 +253,62 @@ describe('the repositories followed', () => {
     stores.forge.saveItems([item(1, { repoId: 'api.other.example/1', mine: true })]);
     expect(followed()).toEqual({ 'api.other.example/1': 'elsewhere' });
   });
+});
+
+test('what is archived shows nowhere, until archived repositories are followed', () => {
+  const elsewhere = { login: 'globex', kind: 'org' as const };
+  stores.forge.saveRepos(addSource(), [repo(1, { archived: true, canMerge: true })]);
+  stores.forge.saveOutside('1', [repo(2, { archived: true, owner: elsewhere, canAdmin: false })]);
+  stores.forge.saveItems([
+    // Mine, green and approved: ready to merge, on a forge that lets nobody merge it.
+    item(1, {
+      type: 'pr',
+      author: { login: 'Me', bot: false },
+      mine: true,
+      acts: [act('Me', 'open', NOW - DAY)],
+      pr: {
+        head: 'bbb',
+        ci: { state: 'success', at: NOW - DAY },
+        conflictSince: null,
+        changesRequestedAt: null,
+        approvedAt: NOW - DAY,
+        reviewRequired: true,
+        reviewPending: false,
+      },
+    }),
+    // Opened by me in someone else's project, and answered.
+    item(2, {
+      repoId: id(2),
+      author: { login: 'Me', bot: false },
+      mine: true,
+      acts: [act('Me', 'message', NOW - DAY), act('ann', 'message', NOW - 1)],
+    }),
+  ]);
+  const views = () => {
+    const view = buildView({
+      snapshot: snapshot(),
+      marks: [],
+      visitRef: NOW - 2 * DAY,
+      options: { ...RULE_DEFAULTS, now: NOW },
+      spaceId: null,
+      weeks: 12,
+      lateMinutes: 60,
+      demo: false,
+    });
+    const { boxes, repos, flow } = view.overview();
+    return {
+      lists: Object.values(view.inbox()).flatMap((rows) => rows.map((row) => row.number)),
+      tickets: boxes.tickets.count,
+      opened: flow.reduce((sum, week) => sum + week.opened, 0),
+      map: repos.length,
+    };
+  };
+
+  expect(views()).toEqual({ lists: [], tickets: 0, opened: 0, map: 0 });
+  // At once: nothing is read from the forge in between.
+  stores.settings.patch({ repos: { archived: true } });
+  // A project that is not mine does not count in my stock, archived or not.
+  expect(views()).toEqual({ lists: [2, 1], tickets: 1, opened: 1, map: 1 });
 });
 
 describe('what involves me', () => {

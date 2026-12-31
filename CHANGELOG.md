@@ -4,6 +4,20 @@ What changes for someone who runs aufait. Versions follow
 [Semantic Versioning](https://semver.org): below 1.0, a minor version may ask you to change
 something, and says so here.
 
+## Unreleased
+
+- Archived repositories no longer show anywhere, not even their tickets that involve you: a forge
+  makes them read only, so there was nothing to do about them. "Follow archived repositories", in the
+  settings, brings them back.
+- You can hide a ticket or a whole repository, from the snooze menu of the inbox, and undo it. A
+  hidden ticket never comes back by itself: it waits in the "Hidden" list until you show it again. A
+  hidden repository is found in Settings > Repositories.
+- "Needs you" is now "Needs action".
+- The first figures of a collection show much sooner: issues and pull requests are stored as they
+  are read, those that are open first.
+- A GitHub page too heavy to be served is read again, half as large, instead of failing the whole
+  source for ever.
+
 ## 0.1.0
 
 The first version. It reads GitHub, and never writes to it. Forgejo comes later.
