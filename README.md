@@ -10,41 +10,43 @@ need a look. I run it myself, in one container.
 
 The name is French: _être au fait_ means knowing where things stand.
 
-![The overview of the demonstration: six boxes, each with a figure and a chart of what it counts, the list of what needs me, and the tickets opened and closed each week](docs/overview.png)
+![The overview of the demonstration: six boxes, each with a figure and a chart of what it counts, the list of what needs me, and the tickets opened and closed each week. The sidebar leads to the inbox, the repositories, the bots and the settings, and a search field stands at the top](docs/overview.png)
 
 ## Where it stands
 
 **aufait reads GitHub. It does not read Forgejo yet.** It only ever reads: it never writes to a
 forge.
 
-What works today:
+It answers three questions:
 
-- the overview: what needs me, news, what to nudge, failing CI, pull requests from bots, open
-  tickets, the flow of each week, a map of the repositories and the age of the backlog. Failing CI
-  opens the repositories it counts. The other five boxes open their tickets or pull requests;
-- the inbox: four lists, with snooze, "mark as seen" and undo. A ticket or a repository can also be
-  hidden, and shown again;
-- sources: add one, replace its token, pause it or remove it. The token is stored encrypted;
-- the repositories to follow, for each owner and one by one;
-- alerts: how late a source may be, and a heartbeat address for an outside service;
-- metrics for Prometheus, on a port of their own;
-- French and English, themes, on a desktop or a phone;
-- sign-in with a password, or through an authenticating reverse proxy.
+- **What needs me?** An overview, and an inbox where you snooze a ticket, hide it or mark it as
+  seen, with undo.
+- **How are my repositories doing?** Their state and their CI, the backlog and what sleeps in it,
+  and the updates opened by bots.
+- **Where is that one?** <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd> on a Mac) finds a
+  repository, an issue or a pull request.
 
-What does not exist yet: reading Forgejo, the pages for the repositories, the backlog and the bots,
-spaces, search, and a settings section for the rules and for the data.
+You set everything up in the browser: the sources and what to follow, spaces such as "Home" and
+"Work" to look at one part at a time, the delays of the rules, the look, the alerts, the password,
+and the export of it all. It speaks English and French, on a desktop or a phone, with a password of
+its own or behind an authenticating reverse proxy. It has metrics for Prometheus.
+
+![The state of the repositories in the demonstration: four boxes, then one mark per repository, grouped in the spaces "Personal" and "Work" and drawn by its state](docs/repositories.png)
+
+![The backlog in the demonstration: the open tickets, those opened, closed and asleep over twelve weeks, a chart of each week, the growth of the backlog, and the start of the table of the repositories with the most open tickets](docs/backlog.png)
 
 ## Try it
 
 Docker is enough:
 
 ```bash
-docker run --rm -e DEMO=1 -p 127.0.0.1:8080:8080 ghcr.io/sckyzo/aufait:0.2.0
+docker run --rm -e DEMO=1 -p 127.0.0.1:8080:8080 ghcr.io/sckyzo/aufait:0.3.0
 ```
 
 Then open <http://localhost:8080>. There is no password. Whoever can reach a demonstration can use
 it and sees the changes of the others. Ctrl+C stops it and clears the server's data. The browser
-keeps a local copy of the settings for the next page load if storage is available.
+keeps a copy of the language and of the look for the next page load, if its storage is available.
+One of its made-up sources is a Forgejo, as a preview: aufait does not read Forgejo yet.
 
 ## Run it
 
@@ -52,7 +54,7 @@ Docker with Compose, curl and openssl are enough. In a folder of its own, get
 [compose.yaml](compose.yaml), create the key that encrypts the tokens, once, then start:
 
 ```bash
-curl -fLO https://raw.githubusercontent.com/SckyzO/aufait/v0.2.0/compose.yaml
+curl -fLO https://raw.githubusercontent.com/SckyzO/aufait/v0.3.0/compose.yaml
 mkdir -p ~/.config/aufait
 openssl rand -base64 32 > ~/.config/aufait/app_secret
 chmod 400 ~/.config/aufait/app_secret
@@ -75,14 +77,15 @@ only.
 With a folder of the host instead of a volume, give it to the user of the container first:
 `chown -R 1000:1000 <folder>`.
 
-To update, read the [changelog](CHANGELOG.md), change the version of the image in `compose.yaml`,
-then run `docker compose up -d`. A version never changes once published.
+To update, read the [changelog](CHANGELOG.md), [make a backup](#back-up-and-restore), change the
+version of the image in `compose.yaml`, then run `docker compose up -d`. A newer version may change
+the database, and an older one then refuses it. A version never changes once published.
 
 The image is for amd64 and arm64. To check that it was built from this repository, with the `gh`
 command of GitHub:
 
 ```bash
-gh attestation verify oci://ghcr.io/sckyzo/aufait:0.2.0 --repo SckyzO/aufait
+gh attestation verify oci://ghcr.io/sckyzo/aufait:0.3.0 --repo SckyzO/aufait
 ```
 
 ## Add a source
@@ -162,7 +165,7 @@ a message that says what to change.
 | `AUTH_PROXY_FROM`   |         | The addresses this header is accepted from: IP addresses or CIDR ranges, separated by commas                                                                                              |
 | `TRUSTED_PROXIES`   |         | With a password, the addresses of the proxies that say who the client is, written the same way                                                                                            |
 
-Language, theme and default period are in the settings of the interface.
+Everything else is set in the Settings pages of the interface.
 
 ## Behind a reverse proxy
 
@@ -248,7 +251,7 @@ keeps everything but the tokens: paste them again.
 
 ```bash
 docker stop aufait
-docker run --rm -v aufait-data:/data:ro ghcr.io/sckyzo/aufait:0.2.0 \
+docker run --rm -v aufait-data:/data:ro ghcr.io/sckyzo/aufait:0.3.0 \
   tar -C /data -cf - . > aufait-backup.tar
 docker start aufait
 ```
@@ -257,15 +260,23 @@ The backup holds the hash of the password, and maybe the key of the tokens: keep
 the instance itself. To restore it, into a new volume:
 
 ```bash
-docker run --rm -i -v aufait-restored:/data ghcr.io/sckyzo/aufait:0.2.0 \
+docker run --rm -i -v aufait-restored:/data ghcr.io/sckyzo/aufait:0.3.0 \
   tar -C /data -xf - < aufait-backup.tar
 ```
 
+To run from it with `compose.yaml`, write `name: aufait-restored` under `volumes`, in place of
+`aufait-data`. Compose did not create this volume, so `docker compose down --volumes` leaves it:
+remove it with `docker volume rm aufait-restored`.
+
+**Settings > Data** also exports the settings, the spaces and your choices for the repositories to a
+file. It is not a backup: it holds no token, password, heartbeat address, snooze or hidden ticket.
+
 ## Erase
 
-**Settings > Data** erases what was collected: the repositories, the tickets, the snoozes, what you
-hid and the log of the collections. aufait then reads it all again. It keeps the sources and their
-tokens, the settings, the spaces, your choices for the repositories and the password.
+**Settings > Data** erases what was collected: the repositories, the tickets, your snoozes, the
+tickets you hid and the log of the collections. aufait then reads it all again, a paused source once
+you resume it. It keeps the sources and their tokens, the settings, the spaces, your choices for the
+repositories, hidden ones included, and the password.
 
 To erase everything, tokens and password included, remove the container and its volume:
 
@@ -283,9 +294,10 @@ snoozes.
 
 ```bash
 docker stop aufait
-docker run --rm -v aufait-data:/data ghcr.io/sckyzo/aufait:0.2.0 node -e \
+docker run --rm -v aufait-data:/data ghcr.io/sckyzo/aufait:0.3.0 node -e \
   "new (require('node:sqlite').DatabaseSync)('/data/aufait.db').exec('DELETE FROM auth; DELETE FROM sessions')"
 docker start aufait
+sleep 5
 docker logs --tail 5 aufait
 ```
 
