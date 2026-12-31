@@ -1,7 +1,7 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, test } from 'vitest';
 import { createDemo } from '../../src/demo/dataset.ts';
 import { place } from '../../src/rules/lists.ts';
-import { RULE_DEFAULTS } from '../../src/rules/reasons.ts';
 import { lastEventAt } from '../../src/rules/snooze.ts';
 import { buildView } from '../../src/rules/view.ts';
 import { IDLE, type SubsetKey } from '../../src/shared/api.ts';
@@ -11,7 +11,7 @@ import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
 const D = 86_400_000;
 const MINUTE = 60_000;
 const NOW = Date.UTC(2026, 0, 12, 7, 30); // a Monday morning
-const OPT = { ...RULE_DEFAULTS, now: NOW };
+const OPT = { ...DEFAULT_SETTINGS.rules, now: NOW };
 
 type Demo = ReturnType<typeof createDemo>;
 
@@ -368,3 +368,66 @@ test('300 repositories and 10,000 open items make an overview in under 500 ms', 
   viewOf(demo).overview();
   expect(performance.now() - start).toBeLessThan(500);
 });
+
+// What the Overview, the Inbox and their lists gave in 0.2.0, taken before the other pages were
+// computed. To change only along with a rule or the demonstration, on purpose.
+const AS_IN_0_2_0 = {
+  normal: 'dca60bddd48a7558e9942d3545a6298791692a2cc78f34d9845cca9e36c05b80',
+  empty: '992493f94aeb5917e774b6843f6ff9bd5a6dc468d115bfd32a6c53b2edbddd68',
+  late: 'e0067a5d588a722fb4a83bf9d87bda178182a0b4303a8d77282d8e19d8209956',
+};
+
+/** Without the fields that 0.2.0 did not have. */
+const asBefore = <T extends object>(row: T) =>
+  Object.fromEntries(
+    Object.entries(row).filter(([key]) => !['sourceId', 'follow', 'ci', 'activeAt'].includes(key))
+  );
+
+test.each(Object.entries(AS_IN_0_2_0))(
+  'without a setting changed, the %s demonstration gives the figures of 0.2.0',
+  (variant, digest) => {
+    const demo = createDemo(NOW, variant as keyof typeof AS_IN_0_2_0);
+    const views = [null, 'personal', 'work'].flatMap((spaceId) =>
+      ([4, 12, 26] as const).map((weeks) => {
+        const view = buildView({
+          snapshot: demo.snapshot,
+          marks: demo.marks,
+          visitRef: demo.visit.reference,
+          options: OPT,
+          spaceId,
+          weeks,
+          lateMinutes: DEFAULT_SETTINGS.alerts.lateMinutes,
+          demo: true,
+        });
+        const overview = view.overview();
+        const keys: SubsetKey[] = [
+          'todo',
+          'waiting',
+          'nudge',
+          'new',
+          'snoozed',
+          'hidden',
+          'ci_failed',
+          'bots',
+          'tickets',
+          'asleep',
+          ...IDLE.map((bucket) => `idle:${bucket}` as const),
+          ...overview.flow
+            .map(({ weeksAgo }) => weeksAgo)
+            .reverse()
+            .flatMap((week) => [`opened:${week}` as const, `closed:${week}` as const]),
+          ...overview.repos.map(({ id }) => `repo:${id}` as const),
+        ];
+        return {
+          overview: { ...overview, rules: undefined, repos: overview.repos.map(asBefore) },
+          inbox: view.inbox(),
+          subsets: keys.map((key) => {
+            const subset = view.select(key);
+            return { ...subset, repos: subset.repos.map(asBefore) };
+          }),
+        };
+      })
+    );
+    expect(createHash('sha256').update(JSON.stringify(views)).digest('hex')).toBe(digest);
+  }
+);

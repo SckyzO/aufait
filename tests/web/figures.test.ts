@@ -28,6 +28,10 @@ const repo = (name: string, state: RepoState, codes: RepoReason[] = [], more = {
   ciUnknown: false,
   open: 0,
   bots: 0,
+  sourceId: '1',
+  follow: 'full',
+  ci: 'success',
+  activeAt: null,
   ...more,
 });
 

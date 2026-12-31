@@ -7,10 +7,33 @@ export function webAddress(value: string): URL | null {
   return url.username === '' && url.password === '' ? url : null;
 }
 
+/** What the Overview shows, and each of which can be hidden. */
+export const OVERVIEW_BLOCKS = [
+  'todo',
+  'new',
+  'nudge',
+  'ci_failed',
+  'bots',
+  'tickets',
+  'todo_list',
+  'flow',
+  'map',
+  'next',
+  'stock_repo',
+  'stock_age',
+] as const;
+export type OverviewBlock = (typeof OVERVIEW_BLOCKS)[number];
+
+const days = (min: number, max: number) => z.int().min(min).max(max);
+// Forges do not tell logins apart by their case.
+const distinct = (names: string[]) =>
+  new Set(names.map((name) => name.toLowerCase())).size === names.length;
+
 export const settingsSchema = z.object({
   general: z.object({
     language: z.enum(['auto', 'fr', 'en']),
     weeks: z.literal([4, 12, 26]),
+    home: z.enum(['overview', 'inbox', 'repos', 'stock', 'bots']),
   }),
   // Except `sidebar`, the values are the ids of cosmos (CosmosThemeChoice,
   // CosmosAccent…), copied because the server must not depend on a React package.
@@ -37,6 +60,15 @@ export const settingsSchema = z.object({
   }),
   overview: z.object({
     boxes: z.enum(['charts', 'bars', 'rings']), // what draws the figures at the top
+    hidden: z.array(z.enum(OVERVIEW_BLOCKS)),
+  }),
+  rules: z.object({
+    nudgeDays: days(1, 365),
+    replyDays: days(1, 90),
+    watchDays: days(7, 730),
+    asleepDays: days(7, 730),
+    teamReviews: z.boolean(), // a review asked of my team is asked of me
+    botNames: z.array(z.string().trim().min(1).max(100)).max(50).refine(distinct),
   }),
   repos: z.object({
     forks: z.boolean(),
@@ -53,7 +85,7 @@ export const settingsSchema = z.object({
 export type Settings = z.infer<typeof settingsSchema>;
 
 export const DEFAULT_SETTINGS: Settings = {
-  general: { language: 'auto', weeks: 12 },
+  general: { language: 'auto', weeks: 12, home: 'overview' },
   appearance: {
     theme: 'system',
     accent: 'blue',
@@ -62,7 +94,15 @@ export const DEFAULT_SETTINGS: Settings = {
     motion: 'full',
     sidebar: 'open',
   },
-  overview: { boxes: 'charts' },
+  overview: { boxes: 'charts', hidden: [] },
+  rules: {
+    nudgeDays: 14,
+    replyDays: 3,
+    watchDays: 90,
+    asleepDays: 180,
+    teamReviews: false,
+    botNames: [],
+  },
   repos: { forks: false, archived: false, newRepos: true },
   alerts: { lateMinutes: 120, heartbeatUrl: '' },
 };

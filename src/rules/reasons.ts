@@ -1,26 +1,15 @@
 import type { Item, PullState, ReasonCode, Repo } from '../shared/model.ts';
+import type { Settings } from '../shared/settings.ts';
 
 export type Reason = { code: ReasonCode; at: number };
-export type RuleOptions = {
-  now: number;
-  nudgeDays: number;
-  replyDays: number;
-  watchDays: number;
-  asleepDays: number;
-  teamReviews: boolean;
-  botNames: string[];
-};
-
-export const RULE_DEFAULTS: Omit<RuleOptions, 'now'> = {
-  nudgeDays: 14,
-  replyDays: 3,
-  watchDays: 90,
-  asleepDays: 180,
-  teamReviews: false,
-  botNames: [],
-};
+export type RuleOptions = Settings['rules'] & { now: number };
 
 export const DAY = 86_400_000;
+export const WEEK = 7 * DAY;
+
+/** Rolling weeks, so that no time zone matters. The clock of a forge may be ahead of mine. */
+export const weeksAgo = (at: number, now: number): number =>
+  Math.max(0, Math.floor((now - at) / WEEK));
 
 export function isBot(item: Item, opt: RuleOptions): boolean {
   const author = item.author.toLowerCase();

@@ -177,7 +177,7 @@ const source = (fields: Partial<SourceView> = {}): SourceView => ({
 
 function screen(path: string, repos: RepoSetting[], sources = [source()], settings = {}) {
   const client = createClient();
-  const general: Settings['general'] = { language: 'en', weeks: 12 };
+  const general: Settings['general'] = { ...DEFAULT_SETTINGS.general, language: 'en' };
   client.setQueryData(['session'], { state: 'open', demo: false, mode: 'password' });
   client.setQueryData(['settings'], { ...DEFAULT_SETTINGS, general, ...settings });
   client.setQueryData(['sources'], sources);

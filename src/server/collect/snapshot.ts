@@ -1,9 +1,9 @@
 /** From what is stored to what the rules read. It knows no forge. */
 import { lastActs } from '../../rules/acts.ts';
 import { followOf } from '../../rules/follow.ts';
-import { RULE_DEFAULTS } from '../../rules/reasons.ts';
 import { expiryOf } from '../../rules/tokens.ts';
 import type { HumanAct, Item, Repo, Snapshot, SourceStatus } from '../../shared/model.ts';
+import { DEFAULT_SETTINGS } from '../../shared/settings.ts';
 import type { StoredItem, StoredRepo } from '../db/forge-data.ts';
 import type { Source } from '../db/sources.ts';
 import type { Stores } from '../db/stores.ts';
@@ -51,7 +51,7 @@ function toItem(item: StoredItem, repoUrl: string, me: string | null): Item {
     assignedAt: item.assignedAt,
     reviewRequest: item.reviewRequest,
     mentionedAt: item.mentionedAt,
-    ...lastActs(item.acts, me ?? '', RULE_DEFAULTS.botNames),
+    ...lastActs(item.acts, me ?? '', DEFAULT_SETTINGS.rules.botNames),
     pr: pr && {
       ci: pr.ci,
       conflictSince: pr.conflictSince,

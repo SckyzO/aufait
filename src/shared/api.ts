@@ -1,8 +1,10 @@
-import type { Item, ReasonCode, SourceStatus, Space } from './model.ts';
+import type { CiState, Item, ReasonCode, Repo, SourceStatus, Space } from './model.ts';
+import type { Settings } from './settings.ts';
 
 export type RepoState = 'todo' | 'ci_failed' | 'watch' | 'open' | 'calm';
 export type RepoReason = 'todo' | 'ci_failed' | 'pr_blocked' | 'bot_failed' | 'idle';
 export const IDLE = ['lt_1w', 'w1_4', 'm1_3', 'm3_6', 'gt_6m'] as const; // bounds in days: 7, 28, 90, 180
+export type IdleBucket = (typeof IDLE)[number];
 export type SubsetKey =
   | 'todo'
   | 'waiting'
@@ -15,7 +17,11 @@ export type SubsetKey =
   | 'tickets'
   | 'asleep'
   | `repo:${string}`
-  | `idle:${(typeof IDLE)[number]}`
+  | `idle:${IdleBucket}`
+  | `cell:${IdleBucket}:${string}` // the open tickets of a repository that are of one age
+  | 'bots_ready'
+  | 'bots_failed'
+  | 'bots_waiting'
   | `opened:${number}`
   | `closed:${number}`; // number = weeks ago
 export type ItemRow = {
@@ -49,6 +55,10 @@ export type RepoRow = {
   ciUnknown: boolean;
   open: number;
   bots: number;
+  sourceId: string;
+  follow: Repo['follow'];
+  ci: CiState; // of the default branch, 'unknown' where it does not count
+  activeAt: number | null; // the last update of a ticket of its stock
 };
 export type Subset = {
   key: SubsetKey;
@@ -91,8 +101,9 @@ export type Overview = {
   todo: ItemRow[]; // 5 at most
   flow: { weeksAgo: number; opened: number; closed: number }[]; // oldest first
   repos: RepoRow[];
-  idle: { bucket: (typeof IDLE)[number]; count: number }[];
+  idle: { bucket: IdleBucket; count: number }[];
   asleep: number;
+  rules: Pick<Settings['rules'], 'nudgeDays' | 'watchDays' | 'asleepDays'>; // the texts name them
 };
 export type Inbox = {
   todo: ItemRow[];
@@ -101,8 +112,28 @@ export type Inbox = {
   snoozed: ItemRow[];
   hidden: ItemRow[];
 };
-export type ViewContext = Pick<Overview, 'demo' | 'now' | 'visitRef' | 'sources' | 'spaces'>;
+export type ViewContext = Pick<
+  Overview,
+  'demo' | 'now' | 'visitRef' | 'sources' | 'spaces' | 'rules'
+>;
 export type InboxResponse = Inbox & { context: ViewContext };
+
+export type ReposPage = {
+  repos: RepoRow[]; // those of the map, in its order
+  urgent: string[]; // ids among them, the most pressing first
+  elsewhere: RepoRow[]; // not followed, and an open ticket there involves me
+};
+export type StockPage = {
+  open: { weeksAgo: number; count: number }[]; // at the end of each week, oldest first
+  flow: Overview['flow'];
+  grid: { repoId: string; name: string; counts: Record<IdleBucket, number> }[]; // the biggest first
+  asleep: { count: number; first: ItemRow[] };
+};
+export type BotState = 'ready' | 'failed' | 'waiting';
+export type BotsPage = {
+  repos: ({ repoId: string; name: string } & Record<BotState, ItemRow[]>)[];
+};
+export type SearchResults = { repos: RepoRow[]; items: ItemRow[] };
 
 /** What a call of the heartbeat address gave. It never names the address. */
 export type HeartbeatTry =

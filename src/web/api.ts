@@ -183,6 +183,7 @@ export const mergeSettings = (settings: Settings, change: SettingsChange): Setti
   general: { ...settings.general, ...change.general },
   appearance: { ...settings.appearance, ...change.appearance },
   overview: { ...settings.overview, ...change.overview },
+  rules: { ...settings.rules, ...change.rules },
   repos: { ...settings.repos, ...change.repos },
   alerts: { ...settings.alerts, ...change.alerts },
 });

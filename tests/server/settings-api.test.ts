@@ -37,7 +37,10 @@ describe('settings', () => {
   test('are read, then changed in part', async () => {
     const { send } = start();
     expect(await (await send('GET', '/api/settings')).json()).toEqual(DEFAULT_SETTINGS);
-    const expected = { ...DEFAULT_SETTINGS, general: { language: 'en', weeks: 12 } };
+    const expected = {
+      ...DEFAULT_SETTINGS,
+      general: { language: 'en', weeks: 12, home: 'overview' },
+    };
     const res = await send('PATCH', '/api/settings', '{"general":{"language":"en"}}');
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(expected);
@@ -50,7 +53,7 @@ describe('settings', () => {
       send('PATCH', '/api/settings', JSON.stringify({ overview: { boxes } }));
     expect((await patch('rings')).status).toBe(200);
     expect((await patch('pies')).status).toBe(400);
-    expect(stores.settings.get().overview).toEqual({ boxes: 'rings' });
+    expect(stores.settings.get().overview).toEqual({ boxes: 'rings', hidden: [] });
   });
 
   test.each(['{"general":{"language":"xx"}}', '{"nothing":{}}', '[]', 'null', '{', ''])(

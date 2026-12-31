@@ -16,10 +16,15 @@ export function rememberSettings({ general, appearance }: Settings): void {
 
 export function recallSettings(): Settings {
   try {
-    const copy = remembered.parse(JSON.parse(localStorage.getItem(KEY) ?? ''));
+    const saved = JSON.parse(localStorage.getItem(KEY) ?? '') as Partial<Settings>;
+    // An older version did not write what was added since: that takes its default.
+    const copy = remembered.parse({
+      general: { ...DEFAULT_SETTINGS.general, ...saved.general },
+      appearance: { ...DEFAULT_SETTINGS.appearance, ...saved.appearance },
+    });
     return { ...DEFAULT_SETTINGS, ...copy };
   } catch {
-    // Nothing remembered, storage blocked, or written by another version.
+    // Nothing remembered, storage blocked, or a value this version does not know.
     return DEFAULT_SETTINGS;
   }
 }
