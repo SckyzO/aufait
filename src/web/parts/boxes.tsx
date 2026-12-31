@@ -17,6 +17,7 @@ type BoxesProps = {
   onOpen: OpenSubset;
   complete: boolean;
   look: Settings['overview']['boxes'];
+  hidden: Settings['overview']['hidden'];
 };
 
 type Box = Pick<ComponentProps<typeof BoxCard>, 'icon' | 'intent' | 'iconIntent' | 'sentence'> & {
@@ -30,39 +31,38 @@ type Box = Pick<ComponentProps<typeof BoxCard>, 'icon' | 'intent' | 'iconIntent'
 /** The colour of the text that stands out, kept where the colours are forced. */
 const STRONG = 'bg-gray-900 dark:bg-white forced-colors:bg-[CanvasText]';
 
-export function Boxes({ overview, onOpen, complete, look }: BoxesProps) {
+export function Boxes({ overview, onOpen, complete, look, hidden }: BoxesProps) {
   const { t, ago, date, day, number } = useI18n();
   const { boxes, charts, now, visitRef } = overview;
   const { todo, nudge, ci_failed: red, bots } = boxes;
 
-  const box = (
-    subset: keyof typeof boxes,
-    { parts, drawing, words, said, figure, ...card }: Box
-  ) => (
-    <BoxCard
-      {...card}
-      label={t(`subset.${subset}`)}
-      value={
-        <Count subset={subset} n={boxes[subset].count}>
-          {figure}
-        </Count>
-      }
-      onClick={() => onOpen(subset)}
-      look={look}
-      parts={parts}
-      words={look === 'charts' && words}
-      said={look === 'charts' && said}
-      drawing={
-        look === 'charts' ? (
-          drawing
-        ) : look === 'rings' ? (
-          <Ring parts={parts} />
-        ) : (
-          <Bar parts={parts} />
-        )
-      }
-    />
-  );
+  // Left out of the grid, which then shares its width among those that stay.
+  const box = (subset: keyof typeof boxes, { parts, drawing, words, said, figure, ...card }: Box) =>
+    !hidden.includes(subset) && (
+      <BoxCard
+        {...card}
+        label={t(`subset.${subset}`)}
+        value={
+          <Count subset={subset} n={boxes[subset].count}>
+            {figure}
+          </Count>
+        }
+        onClick={() => onOpen(subset)}
+        look={look}
+        parts={parts}
+        words={look === 'charts' && words}
+        said={look === 'charts' && said}
+        drawing={
+          look === 'charts' ? (
+            drawing
+          ) : look === 'rings' ? (
+            <Ring parts={parts} />
+          ) : (
+            <Bar parts={parts} />
+          )
+        }
+      />
+    );
 
   const empty = (key: 'box.todo.none' | 'box.nudge.none' | 'box.ci_failed.none') =>
     t(complete ? key : 'box.todo.unknown');

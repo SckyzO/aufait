@@ -6,7 +6,10 @@ export const inbox: typeof french = {
   'inbox.waiting': 'Waiting',
   'inbox.snoozed': 'Snoozed',
   'inbox.hidden': 'Hidden',
-  'inbox.waiting.desc': 'The next step is theirs. Worth a nudge after 14 days.',
+  'inbox.waiting.desc': {
+    one: 'The next step is theirs. Worth a nudge after {count} day.',
+    other: 'The next step is theirs. Worth a nudge after {count} days.',
+  },
   'inbox.new.desc': 'Since {date}',
   'inbox.snoozed.desc': 'Back on their date, or sooner if something there needs you',
   'inbox.hidden.desc': 'They never come back by themselves',

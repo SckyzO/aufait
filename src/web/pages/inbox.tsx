@@ -208,7 +208,8 @@ function ListCard({ list, items, overview, stale }: ListCardProps) {
     list === 'todo'
       ? t('todo.desc')
       : list !== 'new'
-        ? t(`inbox.${list}.desc`)
+        ? // Only what I wait for names a delay, the one of a nudge.
+          t(`inbox.${list}.desc`, { count: overview.rules.nudgeDays })
         : visitRef === null
           ? t('box.new.first')
           : t('inbox.new.desc', { date: date(visitRef) });

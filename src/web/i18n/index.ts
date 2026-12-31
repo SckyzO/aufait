@@ -9,6 +9,7 @@ import { common as enCommon } from './en/common.ts';
 import { inbox as enInbox } from './en/inbox.ts';
 import { overview as enOverview } from './en/overview.ts';
 import { repos as enRepos } from './en/repos.ts';
+import { rules as enRules } from './en/rules.ts';
 import { search as enSearch } from './en/search.ts';
 import { settings as enSettings } from './en/settings.ts';
 import { stock as enStock } from './en/stock.ts';
@@ -17,6 +18,7 @@ import { common as frCommon } from './fr/common.ts';
 import { inbox as frInbox } from './fr/inbox.ts';
 import { overview as frOverview } from './fr/overview.ts';
 import { repos as frRepos } from './fr/repos.ts';
+import { rules as frRules } from './fr/rules.ts';
 import { search as frSearch } from './fr/search.ts';
 import { settings as frSettings } from './fr/settings.ts';
 import { stock as frStock } from './fr/stock.ts';
@@ -30,8 +32,28 @@ type Joined<Parts> = Parts extends [infer First, ...infer Rest] ? First & Joined
 export const join = <Parts extends object[]>(...parts: Parts & Apart<Parts>): Joined<Parts> =>
   Object.assign({}, ...parts) as Joined<Parts>;
 
-const fr = join(frCommon, frOverview, frInbox, frSettings, frStock, frRepos, frBots, frSearch);
-const en = join(enCommon, enOverview, enInbox, enSettings, enStock, enRepos, enBots, enSearch);
+const fr = join(
+  frCommon,
+  frOverview,
+  frInbox,
+  frSettings,
+  frStock,
+  frRepos,
+  frBots,
+  frSearch,
+  frRules
+);
+const en = join(
+  enCommon,
+  enOverview,
+  enInbox,
+  enSettings,
+  enStock,
+  enRepos,
+  enBots,
+  enSearch,
+  enRules
+);
 
 /** French says which texts exist: each file of another language has to satisfy its twin. */
 type Dictionary = typeof fr;

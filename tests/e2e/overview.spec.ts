@@ -173,7 +173,11 @@ test('the space and the period survive a visit to the settings', async ({
 }) => {
   const follow = async (name: string) => {
     if (viewport!.width < 1000) await page.locator('header button').first().click();
-    await page.getByRole('link', { name }).first().click();
+    // Not a tab of the settings, which can bear the same name.
+    await page
+      .getByRole('navigation', { name: /^(Navigation principale|Main navigation)$/ })
+      .getByRole('link', { name })
+      .click();
   };
   await open(page, '/?space=work&weeks=4');
   await follow(say('Réglages', 'Settings'));

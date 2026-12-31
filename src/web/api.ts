@@ -174,6 +174,8 @@ export function useSettings({ enabled }: { enabled: boolean }) {
   return {
     data: pending.reduce<Settings>(mergeSettings, query.data),
     confirmed: query.data,
+    // What this browser remembered may be behind what was since chosen on another.
+    isRead: query.isFetched,
     error: query.error,
   };
 }
