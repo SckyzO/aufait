@@ -136,10 +136,11 @@ export function ViewFrame(props: ViewFrameProps) {
           description={sources.length > 0 ? props.description : undefined}
           actions={
             sources.length > 0 && (
-              <>
+              // The actions of the title never shrink nor wrap as a whole: long names would widen
+              // the page.
+              <div className="flex max-w-[100cqw] flex-wrap items-center gap-2">
                 {spaces.length > 0 && (
-                  // The actions of the title never shrink: long names would widen the page.
-                  <div className="max-w-[100cqw] overflow-x-auto">
+                  <div className="max-w-full overflow-x-auto">
                     <SegmentedControl
                       size="sm"
                       aria-label={t('overview.space')}
@@ -153,7 +154,7 @@ export function ViewFrame(props: ViewFrameProps) {
                   </div>
                 )}
                 {props.actions}
-              </>
+              </div>
             )
           }
         />

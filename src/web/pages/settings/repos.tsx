@@ -12,12 +12,14 @@ import {
   Toggle,
 } from '@sckyzo/cosmos-react';
 import { Pin } from 'lucide-react';
-import { memo, useCallback, useDeferredValue, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { DEFAULT_SETTINGS, type Settings } from '../../../shared/settings.ts';
+import type { SpaceSetting } from '../../../shared/spaces.ts';
 import type { OwnerMode, RepoChoice, RepoSetting, SourceView } from '../../../shared/sources.ts';
 import { useChangeRepo, useOwnerModes, useRepos, useSources } from '../../api.ts';
 import { errorText } from '../../error-text.ts';
 import { type I18n, useI18n } from '../../i18n/index.ts';
+import { ownerSpace, useSpaces } from '../../spaces-api.ts';
 
 type Follow = RepoChoice['follow'];
 const FOLLOWS = ['auto', 'full', 'mine', 'hidden'] as const satisfies Follow[];
@@ -119,6 +121,10 @@ function groups(sources: SourceView[], repos: RepoSetting[]): Group[] {
 
 const choiceField = (id: string) => `follow-${id}`;
 const modeField = ({ source, login }: Group) => `mode-${source.id}-${login}`;
+const spaceField = (id: string) => `space-${id}`;
+
+type SpaceOption = { value: string; label: string };
+const NO_SPACES: SpaceSetting[] = [];
 
 /** The last change, and what puts things back. */
 type Done = { text: string; field: string; undo: () => void };
@@ -133,6 +139,15 @@ export function ReposPage({ settings, onChange }: ReposPageProps) {
   const { t } = i18n;
   const repos = useRepos();
   const sources = useSources();
+  // The same array from one render to the next, or every row would be drawn again.
+  const spaces = useSpaces().data ?? NO_SPACES;
+  const spaceOptions = useMemo<SpaceOption[]>(
+    () => [
+      { value: 'none', label: t('spaces.repo.no_space') },
+      ...spaces.map(({ id, name }) => ({ value: id, label: name })),
+    ],
+    [spaces, t]
+  );
   const [name, setName] = useState('');
   const [exceptions, setExceptions] = useState(false);
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
@@ -159,6 +174,21 @@ export function ReposPage({ settings, onChange }: ReposPageProps) {
             ? t('repos.done.hidden', { name: full })
             : t('repos.done', { name: full, choice: t(`repos.choice.${next}`) }),
         field: choiceField(repo.id),
+        undo: () => send(previous),
+      });
+      send(next);
+    },
+    [changeRepo, t]
+  );
+  const place = useCallback(
+    (repo: RepoSetting, next: string, label: string) => {
+      const full = `${repo.owner}/${repo.name}`;
+      const previous = repo.choice.space;
+      const send = (space: string) => changeRepo({ id: repo.id, change: { space } });
+      setFailure(null);
+      setDone({
+        text: t('repos.done', { name: full, choice: label }),
+        field: spaceField(repo.id),
         undo: () => send(previous),
       });
       send(next);
@@ -262,6 +292,8 @@ export function ReposPage({ settings, onChange }: ReposPageProps) {
           (one) => one.sourceId === group.source.id && one.login === group.login
         );
         const reading = !group.source.paused && !group.source.problem;
+        const inherited =
+          ownerSpace(spaces, group.source.baseUrl, group.login)?.name ?? t('spaces.repo.none');
         return (
           <SectionCard key={`${group.source.id}/${group.login}`} as="h2" title={group.login}>
             <div className="grid gap-3">
@@ -292,7 +324,16 @@ export function ReposPage({ settings, onChange }: ReposPageProps) {
               )}
               <ul className="divide-y divide-gray-200 dark:divide-gray-700">
                 {rows.map((repo) => (
-                  <Row key={repo.id} repo={repo} reading={reading} onFollow={follow} onPin={pin} />
+                  <Row
+                    key={repo.id}
+                    repo={repo}
+                    reading={reading}
+                    spaces={spaces.length > 0 ? spaceOptions : null}
+                    inherited={inherited}
+                    onFollow={follow}
+                    onSpace={place}
+                    onPin={pin}
+                  />
                 ))}
               </ul>
             </div>
@@ -346,12 +387,18 @@ type RowProps = {
   repo: RepoSetting;
   /** Its source collects: what is not read yet is on its way. */
   reading: boolean;
+  /** What a space can be, apart from the owner's. Null while there is no space. */
+  spaces: SpaceOption[] | null;
+  /** The space of its owner, by name. */
+  inherited: string;
   onFollow: (repo: RepoSetting, follow: Follow) => void;
+  onSpace: (repo: RepoSetting, space: string, label: string) => void;
   onPin: (repo: RepoSetting) => void;
 };
 
 // A few hundred of them: only the one that changes is drawn again.
-const Row = memo(function Row({ repo, reading, onFollow, onPin }: RowProps) {
+const Row = memo(function Row(props: RowProps) {
+  const { repo, reading, spaces, inherited, onFollow, onSpace, onPin } = props;
   const { t } = useI18n();
   const full = `${repo.owner}/${repo.name}`;
   const state =
@@ -389,16 +436,19 @@ const Row = memo(function Row({ repo, reading, onFollow, onPin }: RowProps) {
         </p>
       </div>
       {/* Together, or the pin wraps alone under a choice short enough to stay up. */}
-      <div className="flex items-center gap-3">
-        <Select
-          id={choiceField(repo.id)}
-          size="sm"
-          fullWidth={false}
-          aria-label={t('repos.choice.label', { repo: full })}
-          value={repo.choice.follow}
-          options={FOLLOWS.map((value) => ({ value, label: t(`repos.choice.${value}`) }))}
-          onChange={(event) => onFollow(repo, event.target.value as Follow)}
-        />
+      <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Select
+            id={choiceField(repo.id)}
+            size="sm"
+            fullWidth={false}
+            aria-label={t('repos.choice.label', { repo: full })}
+            value={repo.choice.follow}
+            options={FOLLOWS.map((value) => ({ value, label: t(`repos.choice.${value}`) }))}
+            onChange={(event) => onFollow(repo, event.target.value as Follow)}
+          />
+          {spaces && <SpaceSelect {...{ repo, spaces, inherited, onSpace }} />}
+        </div>
         <IconButton
           aria-label={t('repos.pin', { repo: full })}
           aria-pressed={repo.choice.pinned}
@@ -411,3 +461,29 @@ const Row = memo(function Row({ repo, reading, onFollow, onPin }: RowProps) {
     </li>
   );
 });
+
+type SpaceSelectProps = Pick<RowProps, 'repo' | 'inherited' | 'onSpace'> & {
+  spaces: SpaceOption[];
+};
+
+function SpaceSelect({ repo, spaces, inherited, onSpace }: SpaceSelectProps) {
+  const { t } = useI18n();
+  // Beside the choice of what to follow, with no label to say that this one is about spaces.
+  const auto = t('spaces.repo.auto', { space: inherited });
+  const options = [{ value: 'auto', label: auto }, ...spaces];
+  return (
+    <Select
+      id={spaceField(repo.id)}
+      size="sm"
+      fullWidth={false}
+      // A space may have a long name, and a phone little room.
+      className="max-w-full min-w-0"
+      aria-label={t('spaces.repo', { repo: `${repo.owner}/${repo.name}` })}
+      value={repo.choice.space}
+      options={options}
+      onChange={({ target }) =>
+        onSpace(repo, target.value, options.find(({ value }) => value === target.value)!.label)
+      }
+    />
+  );
+}

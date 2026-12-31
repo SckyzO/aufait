@@ -21,12 +21,14 @@ import { RulesPage } from './rules.tsx';
 import { Section } from './section.tsx';
 import { SecurityPage } from './security.tsx';
 import { SourcesPage } from './sources.tsx';
+import { SpacesPage } from './spaces.tsx';
 
 // A tab for each page that exists, and its line in the `Switch`.
 const SECTIONS = [
   { path: '/settings', label: 'settings.general', description: 'settings.description' },
   { path: '/settings/sources', label: 'settings.tab.sources', description: 'sources.description' },
   { path: '/settings/repos', label: 'settings.tab.repos', description: 'repos.description' },
+  { path: '/settings/spaces', label: 'settings.tab.spaces', description: 'spaces.description' },
   { path: '/settings/rules', label: 'settings.tab.rules', description: 'rules.description' },
   { path: '/settings/overview', label: 'overview.title', description: 'show.description' },
   { path: '/settings/alerts', label: 'settings.tab.alerts', description: 'alerts.description' },
@@ -77,6 +79,9 @@ export function SettingsPage({ settings, onChange }: SettingsPageProps) {
         </Route>
         <Route path="/settings/repos">
           <ReposPage settings={settings.repos} onChange={(repos) => onChange({ repos })} />
+        </Route>
+        <Route path="/settings/spaces">
+          <SpacesPage />
         </Route>
         <Route path="/settings/rules">
           <RulesPage settings={settings.rules} onChange={(rules) => onChange({ rules })} />
