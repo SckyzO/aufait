@@ -120,7 +120,8 @@ describe('repoDetail', () => {
   test('does not repeat the label of the state', () => {
     const red = repo('a', 'ci_failed', ['ci_failed'], { open: 4 });
     expect(repoDetail(red, i18n, 90)).toBe('4 open tickets');
-    expect(repoDetail(repo('a', 'calm'), i18n, 90)).toBe('0 open tickets');
+    // The column of the tickets and the badge already say there is nothing.
+    expect(repoDetail(repo('a', 'calm'), i18n, 90)).toBe('');
   });
 
   test('keeps what the label does not say', () => {

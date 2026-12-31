@@ -86,7 +86,11 @@ export function RepoMap({ overview, onOpen, complete }: MapProps) {
       // The line of a group counts by state every node that is not OK, and the legend already does.
       status: 'OK',
       state,
-      detail: <TipDetail repo={repo} watchDays={rules.watchDays} />,
+      // With nothing open, the state above is all there is to say.
+      detail:
+        state === 'calm' && !repoDetail(repo, i18n, rules.watchDays) ? undefined : (
+          <TipDetail repo={repo} watchDays={rules.watchDays} />
+        ),
     };
   };
   const known = new Set(spaces.map(({ id }) => id));

@@ -95,10 +95,10 @@ test('a session that ends while I work asks for the password, then goes on', asy
   said,
 }) => {
   // Both are read while the page already shows. Refused, either would bring the sign-in page before
-  // the click.
+  // the click. The overview is read twice, the second time with the period of the settings.
   const read = Promise.all([
     page.waitForResponse(/api\/settings/),
-    page.waitForResponse(/api\/overview/),
+    page.waitForResponse(/api\/overview\?weeks=26/),
   ]);
   await open(page, 'http://real:8080/settings');
   await read;

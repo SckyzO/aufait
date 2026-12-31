@@ -5,6 +5,8 @@ import type { SpaceSetting } from '../../src/shared/spaces.ts';
 import { drawer, open, test } from './fixtures.ts';
 import { TOKEN } from './forge.ts';
 
+type Say = (fr: string, en: string) => string;
+
 const DEMO = 'http://demo:8080';
 const main = (page: Page) => page.locator('main');
 /** An instance of this worker alone, for what writes. */
@@ -29,6 +31,13 @@ async function figures(page: Page, address: string): Promise<ReposResponse> {
   return (await response.json()) as ReposResponse;
 }
 
+const PAGE_SIZE = 25;
+/** The line under the table that says how many rows there are in all. */
+const inAll = (page: Page, say: Say, total: number) =>
+  expect(main(page).getByRole('navigation', { name: /pagination/i })).toContainText(
+    say(`sur ${total}`, `of ${total}`)
+  );
+
 async function closeDrawer(page: Page) {
   await page.keyboard.press('Escape');
   await expect(drawer(page)).toHaveCount(0);
@@ -51,7 +60,7 @@ test('every number opens exactly what it counts', async ({ page, say }) => {
     all.map((element) => element.getAttribute('data-subset')!)
   );
   expect(keys).toEqual(expect.arrayContaining(['ci_failed', 'asleep', 'bots']));
-  expect(keys.filter((key) => key.startsWith('repo:')).length).toBeGreaterThan(95);
+  expect(keys.filter((key) => key.startsWith('repo:')).length).toBeGreaterThan(5);
   for (const [index, key] of keys.entries()) {
     const source = counted.nth(index);
     const n = Number(await source.getAttribute('data-count'));
@@ -76,7 +85,8 @@ test('every number opens exactly what it counts', async ({ page, say }) => {
   await expect(page).toHaveURL(/\/repos$/);
 
   const total = (await figures(page, DEMO)).repos.length;
-  await expect(rows(page)).toHaveCount(total);
+  await expect(rows(page)).toHaveCount(PAGE_SIZE);
+  await inAll(page, say, total);
   const bySource = await main(page)
     .locator('table')
     .filter({ has: page.getByText(say('CI de chaque source', 'CI of each source')) })
@@ -126,7 +136,7 @@ test('the filters live in the address, and come back with it', async ({ page, sa
   await open(page, `${DEMO}/repos?q=QuillF`);
   await expect(search).toHaveValue('QuillF');
   await expect(rows(page)).toHaveCount(1);
-  await open(page, `${DEMO}/repos?state=nope&source=nope&sort=nope&repo=nope`);
+  await open(page, `${DEMO}/repos?state=nope&source=nope&sort=nope&repo=nope&page=nope`);
   await expect(rows(page)).toHaveCount(all);
   await expect(drawer(page)).toHaveCount(0);
   await expect(page).not.toHaveURL(/repo=/);
@@ -168,6 +178,95 @@ test('the table is sorted from the keyboard, the pinned ones first', async ({ pa
   expect(await names(page)).toEqual(sorted);
 });
 
+test('the table shows one page at a time, and the address says which', async ({ page, say }) => {
+  const { repos } = await figures(page, DEMO);
+  const last = Math.ceil(repos.length / PAGE_SIZE);
+  await open(page, `${DEMO}/repos`);
+  await expect(rows(page)).toHaveCount(PAGE_SIZE);
+  const first = await names(page);
+  await main(page)
+    .getByRole('button', { name: say('Page suivante', 'Next page') })
+    .click();
+  await expect(page).toHaveURL(/page=2/);
+  await expect.poll(() => names(page)).not.toEqual(first);
+  const second = await names(page);
+  await open(page, page.url());
+  expect(await names(page)).toEqual(second);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/repos$/);
+  await expect.poll(() => names(page)).toEqual(first);
+
+  // Anything that rearranges the table starts it over.
+  await open(page, `${DEMO}/repos?page=2`);
+  await main(page)
+    .getByRole('combobox', { name: say('État', 'State'), exact: true })
+    .selectOption('calm');
+  await expect(page).toHaveURL(/\/repos\?state=calm$/);
+  await open(page, `${DEMO}/repos?page=2`);
+  await main(page).getByRole('radio', { name: 'Work', exact: true }).click();
+  await expect(page).toHaveURL(/space=work/);
+  await expect(page).not.toHaveURL(/page=/);
+
+  // Past the end is the last page, not an empty one.
+  await open(page, `${DEMO}/repos?page=999`);
+  await expect(rows(page)).toHaveCount(repos.length - PAGE_SIZE * (last - 1));
+
+  // The panel of a repository that is on another page opens all the same.
+  const far = repos.at(-1)!;
+  expect(first).not.toContain(far.name);
+  await open(page, `${DEMO}/repos?repo=${encodeURIComponent(far.id)}`);
+  await expect(drawer(page).getByRole('heading', { name: far.name })).toBeVisible();
+  await closeDrawer(page);
+  await expect(page).toHaveURL(/\/repos$/);
+});
+
+test('on a phone, the names of the sources and the ages stay whole', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, `${DEMO}/repos`);
+  const source = main(page)
+    .locator('thead bdi')
+    .filter({ hasText: /^GitHub$/ });
+  // One box of text for each line it takes.
+  expect(await source.evaluate((name) => name.getClientRects().length)).toBe(1);
+  const clipped = () =>
+    main(page)
+      .locator('[data-box-words]')
+      .evaluateAll((all) => all.filter((words) => words.scrollWidth > words.clientWidth).length);
+  expect(await clipped()).toBe(0);
+  await page.evaluate(() => {
+    document.documentElement.dataset['textSize'] = 'xl';
+  });
+  expect(await clipped(), 'at the largest text').toBe(0);
+});
+
+test('sorting from a further page is one step back', async ({ page, say }) => {
+  await open(page, `${DEMO}/repos?page=2`);
+  const before = await names(page);
+  if (page.viewportSize()!.width < 640) {
+    await main(page)
+      .getByRole('combobox', { name: say('Trier par', 'Sort by') })
+      .selectOption('tickets:desc');
+  } else {
+    await main(page)
+      .getByRole('columnheader')
+      .getByRole('button', { name: 'Tickets', exact: true })
+      .click();
+  }
+  await expect(page).toHaveURL(/sort=-?tickets/);
+  await expect(page).not.toHaveURL(/page=/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/repos\?page=2$/);
+  await expect.poll(() => names(page)).toEqual(before);
+
+  // Going back to the first page by its button is a step of its own.
+  await main(page)
+    .getByRole('button', { name: say('Page précédente', 'Previous page') })
+    .click();
+  await expect(page).toHaveURL(/\/repos$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/repos\?page=2$/);
+});
+
 test('the panel of a repository lives in the address, and gives the focus back', async ({
   page,
 }) => {
@@ -206,7 +305,7 @@ test('a demonstration hides a repository, and gives it back where it was', async
     await open(page, `${address}/repos`);
     const inTable = await names(page);
     const onMap = await marks(page);
-    expect(onMap).toHaveLength(inTable.length);
+    expect(onMap).toHaveLength(repos.length);
     await row(page, target.name).focus();
     await page.keyboard.press('Enter');
     await expect(drawer(page).getByRole('button', { name: say('Épingler', 'Pin') })).toHaveCount(0);
@@ -215,7 +314,7 @@ test('a demonstration hides a repository, and gives it back where it was', async
       .click();
     await expect(drawer(page)).toHaveCount(0);
     await expect(row(page, target.name)).toHaveCount(0);
-    await expect(rows(page)).toHaveCount(inTable.length - 1);
+    await inAll(page, say, repos.length - 1);
     await expect(page).not.toHaveURL(/repo=/);
     await page.getByRole('button', { name: say('Annuler', 'Undo') }).click();
     await expect(row(page, target.name)).toHaveCount(1);
@@ -280,7 +379,10 @@ async function crowded(page: Page) {
   });
 }
 
-test('133 repositories and long names never make the page scroll sideways', async ({ page }) => {
+test('133 repositories and long names never make the page scroll sideways', async ({
+  page,
+  say,
+}) => {
   test.setTimeout(180_000);
   await crowded(page);
   await open(page, `${DEMO}/repos`);
@@ -289,7 +391,8 @@ test('133 repositories and long names never make the page scroll sideways', asyn
   });
   for (const width of [1440, 768, 390]) {
     await page.setViewportSize({ width, height: 844 });
-    await expect(rows(page)).toHaveCount(133);
+    await expect(rows(page)).toHaveCount(PAGE_SIZE);
+    await inAll(page, say, 133);
     const beyond = await page.evaluate(() => {
       const page = document.querySelector('main')!;
       return [document.documentElement, page].filter((one) => one.scrollWidth > one.clientWidth)
