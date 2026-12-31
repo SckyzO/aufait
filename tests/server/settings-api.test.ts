@@ -44,6 +44,15 @@ describe('settings', () => {
     expect(await (await send('GET', '/api/settings')).json()).toEqual(expected);
   });
 
+  test('the look of the boxes is one of three', async () => {
+    const { stores, send } = start();
+    const patch = (boxes: string) =>
+      send('PATCH', '/api/settings', JSON.stringify({ overview: { boxes } }));
+    expect((await patch('rings')).status).toBe(200);
+    expect((await patch('pies')).status).toBe(400);
+    expect(stores.settings.get().overview).toEqual({ boxes: 'rings' });
+  });
+
   test.each(['{"general":{"language":"xx"}}', '{"nothing":{}}', '[]', 'null', '{', ''])(
     'the change %s is refused',
     async (body) => {

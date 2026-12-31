@@ -1,5 +1,5 @@
-import { type Locator, type Page, expect } from '@playwright/test';
-import type { Subset } from '../../src/shared/api.ts';
+import { type Locator, type Page, type Route, expect } from '@playwright/test';
+import type { Overview, Subset } from '../../src/shared/api.ts';
 import { drawer, open, test } from './fixtures.ts';
 
 const counts = (page: Page) => page.locator('main [data-subset]');
@@ -416,4 +416,165 @@ test('another period does not doubt the figures while they load', async ({ page,
   await (await shown).finished();
   await expect(page.locator('main .opacity-50')).toHaveCount(0);
   expect(await doubts.jsonValue()).toEqual([]);
+});
+
+const LOOKS = ['charts', 'bars', 'rings'] as const;
+type Look = (typeof LOOKS)[number];
+// The settings of appearance, as they are set on <html>.
+const SIZES = [
+  { textSize: 'sm', density: 'compact' },
+  { textSize: '', density: '' },
+  { textSize: 'lg', density: '' },
+  { textSize: 'xl', density: 'comfortable' },
+];
+const WIDTHS = [1920, 1440, 1024, 390];
+/** What has to be at one height across a row of boxes, from top to bottom. */
+const LEVELS = {
+  title: '.uppercase',
+  figure: '.text-3xl',
+  drawing: '[data-box-drawing]',
+  words: '[data-box-words]',
+  legend: '[data-box-legend]',
+  sentence: '[data-box-sentence]',
+};
+
+/** The tops of each level, the bottom of the drawings and the height of the boxes, row by row. */
+const measure = (page: Page) =>
+  page.locator('main button:has([data-box-drawing])').evaluateAll((boxes, levels) => {
+    const rows: Record<string, Record<string, number[]>> = {};
+    for (const box of boxes) {
+      const { top, height } = box.getBoundingClientRect();
+      const row = (rows[Math.round(top)] ??= {});
+      const add = (level: string, value: number) => (row[level] ??= []).push(value);
+      add('height', height);
+      for (const [level, selector] of Object.entries(levels)) {
+        // Rings have no line of words under them.
+        const found = box.querySelector(selector)?.getBoundingClientRect();
+        if (found) add(level, found.top - top);
+        if (found && level === 'drawing') add('drawing bottom', found.bottom - top);
+      }
+    }
+    return Object.values(rows);
+  }, LEVELS);
+
+async function expectAligned(page: Page, where: string) {
+  const rows = await measure(page);
+  expect(rows.flatMap(({ height }) => height!)).toHaveLength(6);
+  for (const row of rows) {
+    for (const [level, values] of Object.entries(row)) {
+      const spread = Math.max(...values) - Math.min(...values);
+      expect(spread, `${where}, ${level}: ${values.join(' ')}`).toBeLessThan(0.5);
+    }
+  }
+  // Nothing of a box is wider than the box.
+  const tooWide = await page
+    .locator('main button:has([data-box-drawing])')
+    .evaluateAll((boxes) => boxes.filter((box) => box.scrollWidth > box.clientWidth).length);
+  expect(tooWide, `${where}, boxes too narrow for what they hold`).toBe(0);
+}
+
+/** An instance of this worker alone, since the look is saved. */
+const own = (index: number) => `http://inbox${index}:8080`;
+const keepLook = async (page: Page, address: string, boxes: Look) =>
+  expect(
+    (await page.request.patch(`${address}/api/settings`, { data: { overview: { boxes } } })).ok()
+  ).toBe(true);
+
+test('the boxes of a row line up, whatever they draw and however large the text', async ({
+  page,
+  viewport,
+}, testInfo) => {
+  test.skip(viewport!.width < 1000, 'one browser for each language goes through every width');
+  test.setTimeout(240_000);
+  const address = own(testInfo.parallelIndex);
+  try {
+    for (const look of LOOKS) {
+      await keepLook(page, address, look);
+      await open(page, `${address}/`);
+      for (const { textSize, density } of SIZES) {
+        await page.evaluate(
+          ([text, dense]) =>
+            Object.assign(document.documentElement.dataset, { textSize: text, density: dense }),
+          [textSize, density]
+        );
+        for (const width of WIDTHS) {
+          await page.setViewportSize({ width, height: 900 });
+          await expectAligned(page, `${look} ${textSize || 'md'} at ${width}`);
+        }
+      }
+    }
+  } finally {
+    await keepLook(page, address, 'charts');
+  }
+});
+
+test('a figure at zero or a first visit changes no height', async ({ page }, testInfo) => {
+  const heights = async () => (await measure(page)).map(({ height }) => height![0]);
+  const address = own(testInfo.parallelIndex);
+  const nothing = async (route: Route) => {
+    const overview = await (await route.fetch()).json();
+    const none = (value: unknown): unknown => {
+      if (typeof value === 'number') return 0;
+      if (Array.isArray(value)) return value.map(none);
+      if (value === null || typeof value !== 'object') return value;
+      return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, none(one)]));
+    };
+    const charts = none(overview.charts) as Overview['charts'];
+    charts.ci_failed.repos = [];
+    charts.bots.repos = [];
+    await route.fulfill({
+      json: {
+        ...overview,
+        visitRef: null,
+        boxes: {
+          ...(none(overview.boxes) as object),
+          todo: { count: 0, oldest: null },
+          ci_failed: { count: 0, first: null },
+        },
+        charts,
+      },
+    });
+  };
+  try {
+    for (const look of LOOKS) {
+      await keepLook(page, address, look);
+      await open(page, `${address}/`);
+      const usual = await heights();
+      await page.route(/api\/overview/, nothing);
+      await open(page, `${address}/`);
+      await expect(box(page, 'tickets')).toHaveText('0');
+      await expectAligned(page, `${look}, all at zero`);
+      expect(await heights(), `${look}, all at zero`).toEqual(usual);
+      await page.unroute(/api\/overview/, nothing);
+    }
+  } finally {
+    await keepLook(page, address, 'charts');
+  }
+});
+
+test('"Display" changes what the boxes draw, at once and for good', async ({
+  page,
+  say,
+}, testInfo) => {
+  const address = own(testInfo.parallelIndex);
+  const ring = page.locator('main [data-box-drawing] circle').first();
+  const choose = async (name: string) => {
+    await page.getByRole('button', { name: say('Affichage', 'Display') }).click();
+    await page.getByRole('radio', { name }).click();
+    await page.keyboard.press('Escape');
+  };
+  try {
+    await open(page, `${address}/`);
+    const tickets = await box(page, 'tickets').textContent();
+    await expect(ring).toHaveCount(0);
+    await choose(say('Anneaux', 'Rings'));
+    await expect(ring).toBeVisible();
+    await expect(box(page, 'tickets')).toHaveText(tickets!);
+    await open(page, `${address}/`);
+    await expect(ring).toBeVisible();
+    await choose(say('Graphiques', 'Charts'));
+    await expect(ring).toHaveCount(0);
+  } finally {
+    await keepLook(page, address, 'charts');
+  }
 });

@@ -16,6 +16,7 @@ import type {
   SourceStatus,
   Space,
 } from '../shared/model.ts';
+import { boxCharts } from './boxes.ts';
 import { place, type Placement } from './lists.ts';
 import { DAY, isBot, type RuleOptions } from './reasons.ts';
 import { ciFailed, type Placed, repoState } from './repos.ts';
@@ -154,7 +155,11 @@ export function buildView(input: ViewInput): View {
     else subsets.set(key, [row]);
   };
 
+  // For the charts: what the loop below has sorted, and what of it counts in the backlog.
+  const sorted: Item[] = [];
+  const stock: Item[] = [];
   function addToStock(item: Item, row: ItemRow): void {
+    stock.push(item);
     if (item.state === 'open') {
       const age = now - item.updatedAt;
       add('tickets', row);
@@ -184,6 +189,7 @@ export function buildView(input: ViewInput): View {
       if (item.state === 'open') add('hidden', row);
       continue;
     }
+    sorted.push(item);
     if (placement.snoozed) add('snoozed', row);
     if (placement.list !== null) add(placement.list, row);
     if (placement.nudge) add('nudge', row);
@@ -258,6 +264,16 @@ export function buildView(input: ViewInput): View {
           },
           tickets: { count: count('tickets') },
         },
+        charts: boxCharts({
+          items: sorted,
+          repos,
+          rowsOf,
+          stock,
+          repoRows,
+          visitRef,
+          options,
+          weeks,
+        }),
         todo: todo.slice(0, TODO_ON_OVERVIEW),
         flow: Array.from({ length: weeks }, (_, i) => weeks - 1 - i).map((week) => ({
           weeksAgo: week,

@@ -205,7 +205,11 @@ function Dashboard({ session, settings, loadError }: ScreenProps) {
           <MarksProvider>
             <Switch>
               <Route path="/">
-                <OverviewPage defaultWeeks={settings.general.weeks} />
+                <OverviewPage
+                  defaultWeeks={settings.general.weeks}
+                  look={settings.overview.boxes}
+                  onLook={(boxes) => save.mutate({ overview: { boxes } })}
+                />
               </Route>
               <Route path="/inbox">
                 <InboxPage defaultWeeks={settings.general.weeks} lists={lists} />

@@ -13,6 +13,7 @@ import {
   type Overview,
   type Subset,
 } from '../../src/shared/api.ts';
+import type { Settings } from '../../src/shared/settings.ts';
 import type { Mark, Snapshot } from '../../src/shared/model.ts';
 import { D, type ItemFields, mk } from '../rules/build.ts';
 
@@ -116,6 +117,14 @@ describe('views', () => {
         ci_failed: { count: 0, first: null },
         bots: { count: 0, failed: 0 },
         tickets: { count: 0 },
+      },
+      charts: {
+        todo: { parts: { reply: 0, review: 0, fix: 0, merge: 0 }, ages: expect.any(Array) },
+        new: { parts: { replies: 0, opened: 0, closed: 0 }, days: expect.any(Array), unseen: 0 },
+        nudge: { parts: { nudge: 0, recent: 0 }, ages: expect.any(Array) },
+        ci_failed: { parts: { failed: 0, green: 0, other: 0 }, repos: [] },
+        bots: { parts: { failed: 0, green: 0, other: 0 }, repos: [] },
+        tickets: { parts: { issue: 0, pr: 0 }, open: expect.any(Array) },
       },
       todo: [],
       flow: Array.from({ length: 12 }, (_, i) => ({ weeksAgo: 11 - i, opened: 0, closed: 0 })),
@@ -821,6 +830,14 @@ describe('the demonstration', () => {
       state.now = NOW + later;
       expect(await count()).toBe(late);
     }
+  });
+
+  test('keeps the look of the boxes, as any other look', async () => {
+    const { get, send } = demo();
+    expect((await send('PATCH', '/api/settings', { overview: { boxes: 'bars' } })).status).toBe(
+      200
+    );
+    expect((await get<Settings>('/api/settings')).body.overview).toEqual({ boxes: 'bars' });
   });
 
   test('what I snooze stays so, and can be undone', async () => {

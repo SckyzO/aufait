@@ -3,9 +3,11 @@ import { Check, CircleHelp } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { useSearch } from 'wouter';
 import type { Overview, SubsetKey } from '../../shared/api.ts';
+import type { Settings } from '../../shared/settings.ts';
 import { useOverview } from '../api.ts';
 import { type Filter, pageHref, type Weeks, WEEKS } from '../filter.ts';
 import { type I18n, useI18n } from '../i18n/index.ts';
+import { DisplayButton } from '../parts/box-display.tsx';
 import { Boxes } from '../parts/boxes.tsx';
 import type { OpenSubset } from '../parts/count.tsx';
 import { isCalm, isComplete, syncedAt, unreadable } from '../parts/figures.ts';
@@ -17,7 +19,13 @@ import { StockByAge, StockByRepo } from '../parts/stock.tsx';
 import { SubsetDrawer } from '../parts/subset-drawer.tsx';
 import { useFilter, ViewFrame } from '../parts/view-frame.tsx';
 
-export function OverviewPage({ defaultWeeks }: { defaultWeeks: Weeks }) {
+type OverviewPageProps = {
+  defaultWeeks: Weeks;
+  look: Settings['overview']['boxes'];
+  onLook: (look: Settings['overview']['boxes']) => void;
+};
+
+export function OverviewPage({ defaultWeeks, look, onLook }: OverviewPageProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const [open, setOpen] = useState<SubsetKey | null>(null);
@@ -49,26 +57,29 @@ export function OverviewPage({ defaultWeeks }: { defaultWeeks: Weeks }) {
       filter={filter}
       onFilter={setFilter}
       actions={
-        <SegmentedControl
-          size="sm"
-          aria-label={t('overview.weeks')}
-          value={String(filter.weeks)}
-          onChange={(value) =>
-            setFilter({
-              ...filter,
-              weeks: WEEKS.find((weeks) => String(weeks) === value) ?? filter.weeks,
-            })
-          }
-          options={WEEKS.map((weeks) => ({
-            value: String(weeks),
-            label: t('overview.weeks.option', { count: weeks }),
-          }))}
-        />
+        <>
+          <SegmentedControl
+            size="sm"
+            aria-label={t('overview.weeks')}
+            value={String(filter.weeks)}
+            onChange={(value) =>
+              setFilter({
+                ...filter,
+                weeks: WEEKS.find((weeks) => String(weeks) === value) ?? filter.weeks,
+              })
+            }
+            options={WEEKS.map((weeks) => ({
+              value: String(weeks),
+              label: t('overview.weeks.option', { count: weeks }),
+            }))}
+          />
+          <DisplayButton look={look} onLook={onLook} />
+        </>
       }
     >
       {overview && (
         <>
-          <Figures overview={overview} onOpen={setOpen} complete={complete} />
+          <Figures overview={overview} onOpen={setOpen} complete={complete} look={look} />
           <SubsetDrawer
             subset={open}
             overview={overview}
@@ -101,12 +112,17 @@ function descriptionOf({ repos, sources, now }: Overview, { t, ago }: I18n): str
   ].join(' ');
 }
 
-type FiguresProps = { overview: Overview; onOpen: OpenSubset; complete: boolean };
+type FiguresProps = {
+  overview: Overview;
+  onOpen: OpenSubset;
+  complete: boolean;
+  look: Settings['overview']['boxes'];
+};
 
-function Figures({ overview, onOpen, complete }: FiguresProps) {
+function Figures({ overview, onOpen, complete, look }: FiguresProps) {
   return (
     <>
-      <Boxes overview={overview} onOpen={onOpen} complete={complete} />
+      <Boxes overview={overview} onOpen={onOpen} complete={complete} look={look} />
       <Row columns="lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
         <Todo overview={overview} calm={complete && isCalm(overview)} />
         <FlowChart overview={overview} onOpen={onOpen} />

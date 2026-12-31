@@ -35,6 +35,9 @@ export const settingsSchema = z.object({
     motion: z.enum(['full', 'reduced']),
     sidebar: z.enum(['open', 'collapsed']),
   }),
+  overview: z.object({
+    boxes: z.enum(['charts', 'bars', 'rings']), // what draws the figures at the top
+  }),
   repos: z.object({
     forks: z.boolean(),
     archived: z.boolean(),
@@ -59,6 +62,7 @@ export const DEFAULT_SETTINGS: Settings = {
     motion: 'full',
     sidebar: 'open',
   },
+  overview: { boxes: 'charts' },
   repos: { forks: false, archived: false, newRepos: true },
   alerts: { lateMinutes: 120, heartbeatUrl: '' },
 };
