@@ -10,7 +10,7 @@ need a look. I run it myself, in one container.
 
 The name is French: _être au fait_ means knowing where things stand.
 
-![The overview of the demonstration: six boxes of figures, the list of what needs me, and the tickets opened and closed each week](docs/overview.png)
+![The overview of the demonstration: six boxes, each with a figure and a chart of what it counts, the list of what needs me, and the tickets opened and closed each week](docs/overview.png)
 
 ## Where it stands
 

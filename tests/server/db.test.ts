@@ -326,6 +326,13 @@ describe('settings', () => {
     });
   });
 
+  test('an instance from before the looks of the boxes draws charts', () => {
+    const db = open(':memory:');
+    write(db, 'general.language', 'fr');
+    write(db, 'appearance.sidebar', 'collapsed');
+    expect(createStores(db).settings.get().overview).toEqual({ boxes: 'charts' });
+  });
+
   test('a value or a setting that no longer exists does not take the others with it', () => {
     const db = open(':memory:');
     write(db, 'appearance.accent', 'mauve');

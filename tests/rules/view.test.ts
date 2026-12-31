@@ -685,7 +685,13 @@ test('an item that is back is one more news, and changes nothing else', () => {
     ['0/0', NOW - D / 4, NOW - D / 4],
     ['0/1', NOW - D / 2, null],
   ]);
-  expect(v.overview()).toEqual({ ...before, boxes: { ...before.boxes, new: { count: 2 } } });
+  // One more news in the figure, so in its parts too.
+  const { new: news } = before.charts;
+  expect(v.overview()).toEqual({
+    ...before,
+    boxes: { ...before.boxes, new: { count: 2 } },
+    charts: { ...before.charts, new: { ...news, parts: { ...news.parts, opened: 2 } } },
+  });
 });
 
 test('a snooze that has ended leaves no date on the row', () => {
@@ -790,6 +796,10 @@ describe('late sources', () => {
 
 describe('nothing to show is not an error', () => {
   const EMPTY = { items: [], repos: [], bots: [] };
+  const NO_GESTURE = { reply: 0, review: 0, fix: 0, merge: 0 };
+  const NO_WAIT = { nudge: 0, recent: 0 };
+  const NO_CI = { failed: 0, green: 0, other: 0 };
+  const zeros = (length: number) => Array.from({ length }, () => 0);
 
   test('no repository, no source', () => {
     const v = viewOf({ repos: [], items: [], spaces: [], sources: [] }, { visitRef: null });
@@ -806,6 +816,14 @@ describe('nothing to show is not an error', () => {
         ci_failed: { count: 0, first: null },
         bots: { count: 0, failed: 0 },
         tickets: { count: 0 },
+      },
+      charts: {
+        todo: { parts: NO_GESTURE, ages: [NO_GESTURE, NO_GESTURE, NO_GESTURE, NO_GESTURE] },
+        new: { parts: { replies: 0, opened: 0, closed: 0 }, days: zeros(14), unseen: 0 },
+        nudge: { parts: NO_WAIT, ages: [NO_WAIT, NO_WAIT, NO_WAIT, NO_WAIT] },
+        ci_failed: { parts: NO_CI, repos: [] },
+        bots: { parts: NO_CI, repos: [] },
+        tickets: { parts: { issue: 0, pr: 0 }, open: zeros(12 * 7 + 1) },
       },
       todo: [],
       flow: Array.from({ length: 12 }, (_, i) => ({ weeksAgo: 11 - i, opened: 0, closed: 0 })),

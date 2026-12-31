@@ -4,6 +4,7 @@ import type axe from 'axe-core';
 import { type Page, expect } from '@playwright/test';
 import { drawer, open, test } from './fixtures.ts';
 import { FORGE, TOKEN } from './forge.ts';
+import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
 
 // The console, the requests that leave and the dialogs are checked by the fixtures, on every test.
 
@@ -57,8 +58,27 @@ const openSnooze = async (page: Page, say: Say) => {
   await expect(page.getByRole('menu')).toBeVisible();
 };
 
+// Answered here: `demo` keeps its look for the other tests.
+const drawAs =
+  (boxes: 'bars' | 'rings', fr: string, en: string) => async (page: Page, say: Say) => {
+    await page.route(/api\/settings/, (route) =>
+      route.fulfill({ json: { ...DEFAULT_SETTINGS, overview: { boxes } } })
+    );
+    await page.getByRole('button', { name: say('Affichage', 'Display') }).click();
+    await page.getByRole('radio', { name: say(fr, en) }).click();
+    await expect(page.getByRole('radio', { name: say(fr, en) })).toBeChecked();
+  };
+
 const SCREENS: Record<string, Screen> = {
   'the overview': { at: 'http://demo:8080/' },
+  'the overview in bars, the display menu open': {
+    at: 'http://demo:8080/',
+    act: drawAs('bars', 'Barres', 'Bars'),
+  },
+  'the overview in rings, the display menu open': {
+    at: 'http://demo:8080/',
+    act: drawAs('rings', 'Anneaux', 'Rings'),
+  },
   'the overview as tables': {
     at: 'http://demo:8080/',
     act: async (page, say) => {

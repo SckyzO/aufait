@@ -182,6 +182,7 @@ export type SettingsChange = { [Section in keyof Settings]?: Partial<Settings[Se
 export const mergeSettings = (settings: Settings, change: SettingsChange): Settings => ({
   general: { ...settings.general, ...change.general },
   appearance: { ...settings.appearance, ...change.appearance },
+  overview: { ...settings.overview, ...change.overview },
   repos: { ...settings.repos, ...change.repos },
   alerts: { ...settings.alerts, ...change.alerts },
 });

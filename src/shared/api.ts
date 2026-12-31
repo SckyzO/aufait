@@ -56,6 +56,23 @@ export type Subset = {
   repos: RepoRow[]; // one of these two is always empty
   bots: ItemRow[]; // the robot updates of a repository, apart from its tickets
 };
+/** How many of each part. The words and the looks are those of the interface. */
+export type Split<K extends string> = Record<K, number>;
+export type TodoKind = 'reply' | 'review' | 'fix' | 'merge';
+export type NewKind = 'replies' | 'opened' | 'closed';
+export type NudgeKind = 'nudge' | 'recent';
+export type CiKind = 'failed' | 'green' | 'other';
+export type TicketKind = 'issue' | 'pr';
+/** What the boxes of the Overview draw. Columns by age or by wait go from the youngest. */
+export type BoxCharts = {
+  todo: { parts: Split<TodoKind>; ages: Split<TodoKind>[] };
+  // A day each, oldest first: the last `unseen` of them are since my visit.
+  new: { parts: Split<NewKind>; days: number[]; unseen: number };
+  nudge: { parts: Split<NudgeKind>; ages: Split<NudgeKind>[] };
+  ci_failed: { parts: Split<CiKind>; repos: { id: string; name: string; kind: CiKind }[] };
+  bots: { parts: Split<CiKind>; repos: { id: string; name: string; parts: Split<CiKind> }[] };
+  tickets: { parts: Split<TicketKind>; open: number[] }; // a day each, oldest first
+};
 export type Overview = {
   demo: boolean;
   now: number;
@@ -70,6 +87,7 @@ export type Overview = {
     bots: { count: number; failed: number };
     tickets: { count: number };
   };
+  charts: BoxCharts;
   todo: ItemRow[]; // 5 at most
   flow: { weeksAgo: number; opened: number; closed: number }[]; // oldest first
   repos: RepoRow[];
