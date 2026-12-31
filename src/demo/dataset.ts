@@ -889,6 +889,24 @@ export function createDemo(now: number, variant: Variant, size: Size = DEFAULT_S
     }
   });
 
+  // Two updates that cannot merge yet, without being broken: a CI still running, and a conflict.
+  // Added last, so that the draws of all the rest stay the same.
+  add('ferry-backup', {
+    type: 'pr',
+    title: 'Update base image to the latest digest',
+    author: 'upkeep-bot',
+    opened: 0.2,
+    ci: 'pending',
+    ciAge: 0.1,
+  });
+  add('paperkite', {
+    type: 'pr',
+    title: 'Refresh the lockfile',
+    author: 'upkeep-bot',
+    opened: 9,
+    conflict: 3,
+  });
+
   // Numbers follow the dates of opening, as they do on a forge.
   items.sort((a, b) => a.item.createdAt - b.item.createdAt);
   const numbers = new Map<string, number>();
