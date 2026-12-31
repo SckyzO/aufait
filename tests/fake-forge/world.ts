@@ -74,9 +74,19 @@ export type FakeRequest = {
   operation: string | null;
   status: 200 | 304 | null; // null: a query, or a call that failed
 };
-/** `down`: 502; `slow`: no answer; `rateLimited`: 403; `partial`: data with an error next to it;
- * `forbidden`: the same, for a refusal that does not say of what. */
-export type Fault = 'down' | 'slow' | 'rateLimited' | 'partial' | 'forbidden' | 'incomplete';
+/** `down`: 502; `gatewayTimeout`: 504; `slow`: no answer; `rateLimited`: 403; `partial`: data with
+ * an error next to it; `forbidden`: the same, for a refusal that does not say of what;
+ * `resourceLimit`: the same, for a query that takes too much; `gaveUp`: a timeout told with a 200. */
+export type Fault =
+  | 'down'
+  | 'gatewayTimeout'
+  | 'slow'
+  | 'rateLimited'
+  | 'partial'
+  | 'forbidden'
+  | 'resourceLimit'
+  | 'gaveUp'
+  | 'incomplete';
 export type World = {
   me: string;
   now: () => number; // for its allowances, which start again with each minute or hour

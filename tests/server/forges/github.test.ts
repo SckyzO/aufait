@@ -29,15 +29,19 @@ const github = connectors.github!;
 const ANN = user('ann');
 const BOB = user('bob');
 
+type Limits = { signal?: AbortSignal; maxMegabytes?: number };
 let forge: FakeForge;
 let given: World;
 let connection: Connection;
 
 /** `bare`: the end of the calls that are answered without a header. */
-function connect(as = TOKEN, bare?: string): Connection {
+function connect(
+  as = TOKEN,
+  bare?: string,
+  { signal = new AbortController().signal, maxMegabytes }: Limits = {}
+): Connection {
   const budget = { take: async () => {}, giveBack: () => {}, report: () => {} };
-  const { signal } = new AbortController();
-  const http = createHttp({ fetch, budget, signal, now: () => NOW });
+  const http = createHttp({ fetch, budget, signal, now: () => NOW, maxMegabytes });
   const get: typeof http.get = async (url, headers) => {
     const response = await http.get(url, headers);
     const isBare = bare !== undefined && new URL(url).pathname.endsWith(bare);
@@ -867,6 +871,158 @@ describe('what the token may not read', () => {
     given.fault = () => 'forbidden';
     expect(await problem(connection.items(REFS.slice(0, 3)))).toBe('forge_error');
     expect(await problem(connection.checks(REFS.slice(0, 2)))).toBe('forge_error');
+  });
+});
+
+describe('a query that GitHub cannot answer whole', () => {
+  const numbers = (count: number) => Array.from({ length: count }, (_, i) => i + 1);
+  const issues = (count: number) => numbers(count).map((number) => item(1, number, 'issue'));
+  const refs = (count: number) => numbers(count).map((number) => `I_1_${number}`);
+  /** A limit of a tenth of a megabyte, instead of thirty-two. */
+  const narrow = () => connect(TOKEN, undefined, { maxMegabytes: 0.1 });
+  const heavy = (kilobytes: number) => 'x'.repeat(kilobytes * 1024);
+  /** The variables of each query of this name. */
+  function asked(name: string) {
+    const calls: Record<string, unknown>[] = [];
+    given.fault = ({ operation }, variables) => {
+      if (operation === name) calls.push(variables);
+      return null;
+    };
+    return calls;
+  }
+  beforeEach(() => {
+    given.repos = [repo(1)];
+  });
+
+  test('in the middle of a list: read in halves, and nothing is lost', async () => {
+    given.items = issues(60);
+    for (const at of [30, 31]) given.items[at]!.title = heavy(60);
+    const calls = asked('Items');
+    const read = await narrow().items(refs(60));
+    expect([...read.keys()]).toEqual(refs(60));
+    expect([...read.values()].every((one) => one !== null)).toBe(true);
+    const sizes = calls.map(({ ids }) => (ids as string[]).length);
+    // The two heavy ones are apart once the list is read six by six, and it stays so.
+    expect(sizes).toEqual([25, 25, 12, 6, 6, 6, 6, 6, 5]);
+  });
+
+  test('in a page of a repository: the same page, at the same place, half as large', async () => {
+    given.items = issues(120);
+    for (const at of [61, 62]) given.items[at]!.title = heavy(60);
+    const [target] = await connection.repos();
+    const calls = asked('RepositoryIssues');
+    const read = await narrow().everything(target!, NOW);
+    expect(read.map(({ number }) => number)).toEqual(numbers(120));
+    expect(calls.map(({ first, after }) => [first, after ?? null])).toEqual([
+      [50, null],
+      [50, '50'],
+      [25, '50'],
+      [12, '50'],
+      [12, '62'],
+      [12, '74'],
+      [12, '86'],
+      [12, '98'],
+      [12, '110'],
+      [50, null], // what is closed, which is read apart
+    ]);
+  });
+
+  test('in the old events of a long discussion', async () => {
+    const at = NOW - 5 * DAY;
+    const events = [
+      ...numbers(30).map((i) => review(at + i * 1000, BOB, 'COMMENTED', { body: heavy(10) })),
+      ...numbers(40).map((i) => comment(at + (30 + i) * 1000, BOB)),
+    ];
+    given.items = [item(1, 1, 'pr', { events })];
+    const calls = asked('OlderEvents');
+    const read = (await narrow().items(['PR_1_1'])).get('PR_1_1');
+    expect(read?.acts.map((act) => act.at).slice(1)).toEqual(numbers(70).map((i) => at + i * 1000));
+    expect(calls.map(({ last }) => last)).toEqual([100, 50, 25, 12, 6, 6, 6, 6, 6]);
+  });
+
+  test.each(['down', 'gatewayTimeout', 'resourceLimit', 'gaveUp'] as const)(
+    'once, then all is well: %s',
+    async (fault) => {
+      given.items = issues(30);
+      let left = 1;
+      given.fault = ({ operation }) => (operation === 'Items' && left-- > 0 ? fault : null);
+      const read = await connection.items(refs(30));
+      expect([...read.keys()]).toEqual(refs(30));
+      // 25 that fail, then 12, 12 and 6.
+      expect(operations('Items')).toBe(4);
+    }
+  );
+
+  test('one alone that is still too heavy is a failure, which names the reading', async () => {
+    given.items = issues(3);
+    given.items[1]!.title = heavy(120);
+    const reading = narrow().items(refs(3));
+    await expect(reading).rejects.toThrow('Items: the answer is larger than 0.1 MB');
+    expect(await problem(reading)).toBe('forge_error');
+  });
+
+  // What a real breakdown costs: a handful of calls, then the source says that it failed.
+  test.each<[string, string, number, () => Promise<unknown>]>([
+    ['a hundred states', 'Checks', 7, () => connection.checks(refs(150))],
+    ['twenty-five items', 'Items', 5, () => connection.items(refs(150))],
+    ['a single one', 'Items', 1, () => connection.items(refs(1))],
+  ])('a breakdown costs few calls: %s', async (_, operation, calls, read) => {
+    given.fault = (request) => (request.operation === operation ? 'down' : null);
+    expect(await problem(read())).toBe('forge_error');
+    expect(operations(operation)).toBe(calls);
+  });
+
+  test.each<[string, number]>([
+    ['RepositoryIssues', 6],
+    ['RepositoryPullRequests', 5],
+  ])('a breakdown of %s costs %i calls', async (operation, calls) => {
+    const [target] = await connection.repos();
+    given.fault = (request) => (request.operation === operation ? 'down' : null);
+    expect(await problem(connection.everything(target!, NOW))).toBe('forge_error');
+    expect(operations(operation)).toBe(calls);
+  });
+
+  test('a breakdown of the old events costs seven calls', async () => {
+    given.items = [
+      item(1, 1, 'issue', { events: numbers(50).map((i) => comment(NOW - DAY + i, BOB)) }),
+    ];
+    given.fault = ({ operation }) => (operation === 'OlderEvents' ? 'down' : null);
+    expect(await problem(connection.items(['I_1_1']))).toBe('forge_error');
+    expect(operations('OlderEvents')).toBe(7);
+  });
+
+  test('a stop is heeded between two attempts', async () => {
+    const stop = new AbortController();
+    const stopped = new Error('stopped');
+    given.items = issues(30);
+    let attempts = 0;
+    given.fault = ({ operation }) => {
+      if (operation !== 'Items') return null;
+      if (++attempts === 2) stop.abort(stopped);
+      return 'down';
+    };
+    const stoppable = connect(TOKEN, undefined, { signal: stop.signal });
+    await expect(stoppable.items(refs(30))).rejects.toBe(stopped);
+    expect(operations('Items')).toBe(2);
+  });
+
+  test('when all goes well, a first reading asks no more than before', async () => {
+    given.tokens[TOKEN] = token({ contents: true });
+    given.items = [...issues(120), ...numbers(60).map((i) => item(1, 200 + i, 'pr'))];
+    const [target] = await connection.repos();
+    await connection.everything(target!, NOW);
+    await connection.items(refs(120));
+    await connection.checks(numbers(60).map((i) => `PR_1_${200 + i}`));
+    const count = (name: string) => [name, operations(name)];
+    expect(
+      ['Branches', 'RepositoryIssues', 'RepositoryPullRequests', 'Items', 'Checks'].map(count)
+    ).toEqual([
+      ['Branches', 1],
+      ['RepositoryIssues', 4], // three pages of fifty, and one for what is closed
+      ['RepositoryPullRequests', 4],
+      ['Items', 5],
+      ['Checks', 1],
+    ]);
   });
 });
 

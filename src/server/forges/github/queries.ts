@@ -68,33 +68,32 @@ export const ITEMS = `query Items($ids: [ID!]!) {
     ... on PullRequest {${PULL} repository {${REPOSITORY} } }
   }
 }`;
-export const OLDER_EVENTS = `query OlderEvents($id: ID!, $before: String!) {
+export const OLDER_EVENTS = `query OlderEvents($id: ID!, $before: String!, $last: Int!) {
   node(id: $id) {
     ... on Issue {
-      timelineItems(last: 100, before: $before, itemTypes: [${ISSUE_EVENTS}]) {${ISSUE_TIMELINE}
+      timelineItems(last: $last, before: $before, itemTypes: [${ISSUE_EVENTS}]) {${ISSUE_TIMELINE}
       }
     }
     ... on PullRequest {
-      timelineItems(last: 100, before: $before, itemTypes: [${PULL_EVENTS}]) {${PULL_TIMELINE}
+      timelineItems(last: $last, before: $before, itemTypes: [${PULL_EVENTS}]) {${PULL_TIMELINE}
       }
     }
   }
 }`;
-const inRepository = (type: string, list: string, first: number, fields: string) =>
-  `query Repository${type}s($owner: String!, $name: String!, $states: [${type}State!], $order: IssueOrder, $after: String) {
+const inRepository = (type: string, list: string, fields: string) =>
+  `query Repository${type}s($owner: String!, $name: String!, $states: [${type}State!], $order: IssueOrder, $after: String, $first: Int!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
     databaseId
-    items: ${list}(first: ${first}, after: $after, states: $states, orderBy: $order) {
+    items: ${list}(first: $first, after: $after, states: $states, orderBy: $order) {
       totalCount
       pageInfo { hasNextPage endCursor }
       nodes {${fields} }
     }
   }
 }`;
-// Larger pages of pull requests take GitHub close to the ten seconds it allows itself.
-export const REPOSITORY_ISSUES = inRepository('Issue', 'issues', 50, ISSUE);
-export const REPOSITORY_PULLS = inRepository('PullRequest', 'pullRequests', 25, PULL);
+export const REPOSITORY_ISSUES = inRepository('Issue', 'issues', ISSUE);
+export const REPOSITORY_PULLS = inRepository('PullRequest', 'pullRequests', PULL);
 export const CHECKS = `query Checks($ids: [ID!]!) {
   nodes(ids: $ids) {
     ... on PullRequest {

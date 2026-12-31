@@ -497,6 +497,7 @@ export async function startFakeForge(
     try {
       if (atOnce >= BURST) throw new Answer(429, 'You have exceeded a secondary rate limit');
       if (fault === 'down') throw new Answer(502, 'Bad Gateway');
+      if (fault === 'gatewayTimeout') throw new Answer(504, 'Gateway Timeout');
       if (fault === 'rateLimited') {
         throw new Answer(403, 'API rate limit exceeded', { 'x-ratelimit-remaining': '0' });
       }
@@ -510,6 +511,15 @@ export async function startFakeForge(
       if (isGraphql) {
         if (request.method !== 'POST') throw notFound();
         const body = graphql(reader, posted.query, posted.variables);
+        if (fault === 'resourceLimit') {
+          const message = 'Resource limits for this query exceeded.';
+          return send(200, { ...body, errors: [{ type: 'RESOURCE_LIMITS_EXCEEDED', message }] });
+        }
+        if (fault === 'gaveUp') {
+          const message =
+            'Something went wrong while executing your query. This may be the result of a timeout, or it could be a GitHub bug.';
+          return send(200, { data: null, errors: [{ message }] });
+        }
         if (fault === 'forbidden') {
           return send(200, { ...body, errors: [{ type: 'FORBIDDEN', message: 'Not accessible' }] });
         }

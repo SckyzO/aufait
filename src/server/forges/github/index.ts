@@ -12,6 +12,7 @@ import {
   type Identity,
   type ItemRef,
 } from '../connector.ts';
+import { TooHeavy } from '../http.ts';
 import * as ask from './queries.ts';
 import * as translate from './translate.ts';
 
@@ -97,16 +98,20 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
     return { data: parse(answer, data, name), gone, refused };
   }
 
-  /** The nodes in the order of their identifiers, `size` at a time. */
+  /** The nodes in the order of their identifiers, `most` at a time. */
   async function* nodes<N, A extends { nodes: (N | null)[] }>(
     document: string,
     refs: string[],
-    size: number,
+    most: number,
     answer: z.ZodType<A>
   ) {
-    for (let from = 0; from < refs.length; from += size) {
+    for (let from = 0, size = most; from < refs.length; from += size) {
+      const page = await shrinking(Math.min(size, refs.length - from), (count) =>
+        query(document, { ids: refs.slice(from, from + count) }, answer)
+      );
+      size = page.size;
       const ids = refs.slice(from, from + size);
-      const { data, gone, refused } = await query(document, { ids }, answer);
+      const { data, gone, refused } = page.read;
       // One that is missing without a word is not known to be gone.
       const missing = data.nodes.filter((node) => node === null).length;
       if (data.nodes.length !== ids.length || missing !== gone + refused.size) {
@@ -317,9 +322,14 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
     const { timelineItems } = node;
     let { pageInfo } = timelineItems;
     // All of them: missing my own words would tell that I never answered.
+    let size = 100;
     while (pageInfo.hasPreviousPage) {
       const asked = { id: node.id, before: pageInfo.startCursor };
-      const older = (await query(ask.OLDER_EVENTS, asked, ask.olderEventsAnswer)).data.node;
+      const page = await shrinking(size, (last) =>
+        query(ask.OLDER_EVENTS, { ...asked, last }, ask.olderEventsAnswer)
+      );
+      size = page.size;
+      const older = page.read.data.node;
       if (!older) throw new ForgeError('forge_error', null, 'OlderEvents: gone while it was read');
       if (older.timelineItems.totalCount !== timelineItems.totalCount) {
         throw new ForgeError('forge_error', null, 'OlderEvents: the discussion changed');
@@ -346,17 +356,22 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
   /** The issues or the pull requests of a repository, page by page. */
   async function* inRepository(
     repo: ForgeRepo,
-    document: string,
+    { document, most }: { document: string; most: number },
     states: string[],
     order: { field: string; direction: string }
   ) {
+    let size = most;
     let after: string | null = null;
     let total: number | undefined;
     const seen = new Set<string>();
     do {
       const variables = { owner: repo.owner.login, name: repo.name, states, order, after };
-      const data: ask.RepositoryAnswer = (await query(document, variables, ask.repositoryAnswer))
-        .data;
+      const page: { size: number; read: { data: ask.RepositoryAnswer } } = await shrinking(
+        size,
+        (first) => query(document, { ...variables, first }, ask.repositoryAnswer)
+      );
+      size = page.size;
+      const { data } = page.read;
       if (!data.repository || String(data.repository.databaseId) !== repo.forgeId) {
         throw new ForgeError('no_access', null, 'repository: no longer at this address');
       }
@@ -467,15 +482,16 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
       const items = new Map<string, ForgeItem>();
       const oldest = { field: 'CREATED_AT', direction: 'ASC' };
       const latest = { field: 'UPDATED_AT', direction: 'DESC' };
-      for (const [document, over] of [
-        [ask.REPOSITORY_ISSUES, ['CLOSED']],
-        [ask.REPOSITORY_PULLS, ['CLOSED', 'MERGED']],
+      // Larger pages of pull requests take GitHub close to the ten seconds it allows itself.
+      for (const [list, over] of [
+        [{ document: ask.REPOSITORY_ISSUES, most: 50 }, ['CLOSED']],
+        [{ document: ask.REPOSITORY_PULLS, most: 25 }, ['CLOSED', 'MERGED']],
       ] as const) {
-        for await (const { me, nodes } of inRepository(repo, document, ['OPEN'], oldest)) {
+        for await (const { me, nodes } of inRepository(repo, list, ['OPEN'], oldest)) {
           for (const node of nodes) items.set(node.id, await toItem(node, repo, me, teams));
         }
         // After what is open: what is closed in the meantime is read twice, and not missed.
-        for await (const { me, nodes } of inRepository(repo, document, [...over], latest)) {
+        for await (const { me, nodes } of inRepository(repo, list, [...over], latest)) {
           for (const node of nodes) {
             if ((node.closedAt ?? 0) < closedSince) continue;
             items.set(node.id, await toItem(node, repo, me, teams));
@@ -521,6 +537,25 @@ function connect(baseUrl: string, token: string, http: Http): Connection {
       return { state: state === 'none' && actions?.green ? 'success' : state, at: null };
     },
   };
+}
+
+/**
+ * What is too heavy for GitHub or for us is asked again for half as many, down to one. One alone
+ * that still is fails as any reading does: nothing is ever left out. `size` is what got through, for
+ * the pages that follow.
+ */
+async function shrinking<T>(
+  size: number,
+  read: (size: number) => Promise<T>
+): Promise<{ size: number; read: T }> {
+  for (;;) {
+    try {
+      return { size, read: await read(size) };
+    } catch (error) {
+      if (!(error instanceof TooHeavy) || size === 1) throw error;
+      size = Math.floor(size / 2);
+    }
+  }
 }
 
 function parse<T>(answer: z.ZodType<T>, body: unknown, name: string): T {
