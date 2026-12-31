@@ -41,6 +41,7 @@ export async function readInFull(cycle: Cycle, failed: ReadonlySet<string>): Pro
       const before = new Map(previous.map((item) => [item.id, item]));
       const read = toStored(cycle, items, before, new Map([[repo.id, current]]));
       stores.forge.replaceItems(repo.id, read, readAt);
+      for (const { id } of read) cycle.tally.items.add(id);
       wake(deps, read);
     });
   }

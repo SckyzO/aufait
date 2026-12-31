@@ -100,6 +100,18 @@ export type SourceTest =
     }
   | { problem: NonNullable<SourceStatus['problem']> };
 
+/** One finished collection of a source: what it read and asked, not what is stored. */
+export type CycleRow = {
+  startedAt: number;
+  endedAt: number;
+  problem: SourceStatus['problem']; // null: it went well
+  repos: number; // listed by the forge
+  items: number; // stored by this collection
+  graphql: number; // calls, like the next two
+  rest: number;
+  searches: number;
+};
+
 export type RepoSetting = {
   id: string;
   sourceId: string;

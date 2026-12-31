@@ -12,6 +12,7 @@ export type StoredRepo = ForgeRepo & {
   /** False: the forge did not list it among mine. It is only here for its items. */
   listed: boolean;
   missing?: true; // absent from the last listing; a fresh repoData clears it
+  firstReading?: true; // not all that was there is read yet: what is found in it is history
   readAt: number | null; // the last complete reading, null before the first
   readable: boolean;
   /** With the branch it is about: another one now means asking again. Null: never asked. */
@@ -37,6 +38,7 @@ type RepoRow = {
   listed: number;
   readAt: number | null;
   readable: number;
+  firstReading: number;
   defaultCi: string | null;
   data: string;
   follow: RepoChoice['follow'] | null;
@@ -45,9 +47,10 @@ type RepoRow = {
 type ItemColumns = 'id' | 'repoId' | 'ref' | 'state' | 'updatedAt' | 'closedAt';
 type ItemRow = Pick<StoredItem, ItemColumns> & { mine: number; data: string };
 
-const toRepo = ({ data, follow, pinned, ...row }: RepoRow): StoredRepo => ({
+const toRepo = ({ data, follow, pinned, firstReading, ...row }: RepoRow): StoredRepo => ({
   ...(JSON.parse(data) as ForgeRepo),
   ...row,
+  ...(firstReading === 1 && { firstReading: true }),
   listed: row.listed === 1,
   readable: row.readable === 1,
   defaultCi: row.defaultCi === null ? null : JSON.parse(row.defaultCi),
@@ -81,7 +84,7 @@ function repoData(repo: ForgeRepo): string {
 export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { count: number }) {
   const selectRepos = db.prepare(
     `SELECT id, CAST(source_id AS TEXT) AS sourceId, listed, read_at AS readAt, readable,
-       default_ci AS defaultCi, data, follow, pinned
+       first_reading AS firstReading, default_ci AS defaultCi, data, follow, pinned
      FROM repos LEFT JOIN repo_choices ON repo_id = id ORDER BY id`
   );
   const selectBaseUrl = db.prepare('SELECT base_url AS baseUrl FROM sources WHERE id = ?');
@@ -102,6 +105,12 @@ export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { co
   );
   const setRead = db.prepare('UPDATE repos SET readable = 1, read_at = ? WHERE id = ?');
   const forgetRead = db.prepare('UPDATE repos SET read_at = NULL WHERE id = ?');
+  const beginFirstReading = db.prepare('UPDATE repos SET first_reading = 1 WHERE id = ?');
+  // Of this source only: another one may have taken a repository, and not have read it yet.
+  const endFirstReading = db.prepare(
+    `UPDATE repos SET first_reading = 0
+     WHERE first_reading = 1 AND source_id = ? AND id IN (SELECT value FROM json_each(?))`
+  );
   const removeIfEmpty = db.prepare(
     `DELETE FROM repos WHERE id = ? AND listed = 0
      AND NOT EXISTS (SELECT 1 FROM items WHERE repo_id = repos.id)`
@@ -191,6 +200,10 @@ export function forgeStore(db: Db, atomic: <T>(run: () => T) => T, changes: { co
     setMissing: (repoId: string): void => write(() => missing.run(repoId)),
     saveBranchCi: (repoId: string, ci: BranchCi & { askedAt?: number }): void =>
       write(() => setBranchCi.run(JSON.stringify(ci), repoId)),
+    beginFirstReading: (repoIds: string[]): void =>
+      write(() => repoIds.forEach((id) => beginFirstReading.run(id))),
+    endFirstReading: (sourceId: string, repoIds: string[]): void =>
+      write(() => endFirstReading.run(sourceId, JSON.stringify(repoIds))),
     /** To be read in full again, as if it never had been. */
     forgetReading: (repoId: string): void => write(() => forgetRead.run(repoId)),
     choose: (repoId: string, choice: Partial<RepoChoice>): void =>

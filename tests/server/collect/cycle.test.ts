@@ -1,10 +1,13 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test } from 'vitest';
 import { DAY, RULE_DEFAULTS } from '../../../src/rules/reasons.ts';
 import { buildView } from '../../../src/rules/view.ts';
 import { createBudgets, type Budgets } from '../../../src/server/collect/budget.ts';
 import { runCycle } from '../../../src/server/collect/cycle.ts';
 import { createSnapshot } from '../../../src/server/collect/snapshot.ts';
-import { openDatabase } from '../../../src/server/db/database.ts';
+import { type Db, openDatabase } from '../../../src/server/db/database.ts';
 import { hostOf, tokenContext, type SourceOwner } from '../../../src/server/db/sources.ts';
 import { createStores, type Stores } from '../../../src/server/db/stores.ts';
 import { connectors } from '../../../src/server/forges/registry.ts';
@@ -32,6 +35,7 @@ import {
   type World,
   type WorldItem,
 } from '../../fake-forge/world.ts';
+import { V0_2_0 } from '../released.ts';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -41,6 +45,7 @@ const BOB = user('bob');
 
 let given: World;
 let forge: FakeForge;
+let db: Db;
 let stores: Stores;
 let snapshot: () => Snapshot;
 let vault: Vault;
@@ -53,11 +58,10 @@ beforeEach(async () => {
   logged = [];
   given = world({ now: () => clock });
   forge = await startFakeForge(given);
-  const db = openDatabase(':memory:');
-  onTestFinished(() => db.close());
-  stores = createStores(db);
-  snapshot = createSnapshot(stores, () => clock);
-  budgets = createBudgets(() => clock);
+  const opened = openDatabase(':memory:');
+  onTestFinished(() => opened.close());
+  db = opened;
+  restart();
   vault = createVault('a long secret, for the tests only', '/nowhere', log());
 });
 afterEach(async () => {
@@ -66,6 +70,33 @@ afterEach(async () => {
 });
 
 const log = () => createLogger('debug', (line) => void logged.push(line));
+
+/** All that the process keeps in memory starts again, and the database stays. */
+function restart() {
+  stores = createStores(db);
+  snapshot = createSnapshot(stores, () => clock);
+  budgets = createBudgets(() => clock);
+}
+
+/** What is stored, moved to a database as 0.2.0 made it, then opened as an update does. */
+function upgradeFrom020() {
+  const dir = mkdtempSync(join(tmpdir(), 'aufait-'));
+  const path = join(dir, 'aufait.db');
+  openDatabase(path, V0_2_0).close();
+  db.exec(`ATTACH '${path}' AS old;
+    INSERT INTO old.sources SELECT * FROM sources;
+    INSERT INTO old.owners SELECT * FROM owners;
+    INSERT INTO old.repos SELECT id, source_id, listed, read_at, readable, default_ci, data FROM repos;
+    INSERT INTO old.items SELECT * FROM items;
+    DETACH old`);
+  db = openDatabase(path);
+  const upgraded = db;
+  onTestFinished(() => {
+    upgraded.close();
+    rmSync(dir, { recursive: true });
+  });
+  restart();
+}
 
 const owner = (login: string, fields: Partial<SourceOwner> = {}): SourceOwner => ({
   login,
@@ -151,6 +182,16 @@ function readings() {
   };
   return names;
 }
+
+/** Closed by somebody else after a word of mine: nothing to do about it, so only "new" may show it. */
+const justOver = (n: number, number: number): WorldItem =>
+  item(n, number, 'issue', {
+    createdAt: clock - DAY,
+    updatedAt: clock - MINUTE,
+    state: 'CLOSED',
+    closedAt: clock - MINUTE,
+    events: [comment(clock - 2 * MINUTE, ANN), closed(clock - MINUTE, BOB)],
+  });
 
 const inbox = (visitRef: number | null) =>
   buildView({
@@ -338,6 +379,37 @@ describe('what was learnt, and when', () => {
     expect(storedItems()).toEqual([id(2, 1), id(2, 2)]);
     expect(itemOf(2, 2).mine).toBe(true);
     expect(news(NOW)).toEqual([]);
+  });
+
+  test('followed in full, a repository is history until read in full, whatever was searched', async () => {
+    given.repos = [repo(1), repo(2, { owner: 'globex', permission: null })];
+    given.items = [item(2, 1, 'issue', { createdAt: NOW - DAY })];
+    addSource();
+    await collect();
+    given.repos[1]!.permission = 'ADMIN';
+    stores.sources.update('1', { owners: [owner('acme'), owner('globex')] });
+    const visit = clock;
+    given.fault = ({ operation }, { name }) =>
+      operation === 'RepositoryIssues' && name === 'widget-2' ? 'down' : null;
+    await collect();
+    expect(repoOf(2).readAt).toBeNull();
+    given.fault = () => null;
+    await collect();
+    expect(storedItems()).toEqual([id(2, 1)]);
+    expect(news(visit)).toEqual([]);
+  });
+
+  test('a database of 0.2.0 turns nothing it had read back into history', async () => {
+    given.repos = [repo(1)];
+    given.items = [justOver(1, 1)];
+    addSource([owner('acme', { mode: 'involved' })]);
+    await collect();
+    const visit = clock;
+    upgradeFrom020();
+    // Over before my visit and only found now: learnt now, so it is news.
+    given.items.push(justOver(1, 2));
+    await collect();
+    expect(news(visit)).toEqual([id(1, 2)]);
   });
 
   test('in a repository now followed in full, what is said on an item I had is news', async () => {
@@ -1222,6 +1294,56 @@ describe('what is long to read', () => {
     }
   );
 
+  describe('the first reading of an owner added to a source that is read', () => {
+    const involved = (login: string) => owner(login, { mode: 'involved' });
+
+    /** acme is read, then globex is added, where 60 issues were already over. */
+    async function ownerAdded() {
+      given.repos = [repo(1), repo(2, { owner: 'globex', permission: null })];
+      addSource([involved('acme')]);
+      await collect();
+      given.items = Array.from({ length: 60 }, (_, n) => justOver(2, n + 1));
+      given.repos[1]!.permission = 'ADMIN';
+      stores.sources.update('1', { owners: [involved('acme'), involved('globex')] });
+      return clock; // my last visit: all that these issues say is older
+    }
+
+    test.each(['down', 'stopped'] as const)(
+      'that is %s halfway tells no news, of what it had not read either',
+      async (how) => {
+        const visit = await ownerAdded();
+        const reason = new Error('stopping');
+        const controller = new AbortController();
+        batches((n) => {
+          if (n < 2) return null;
+          if (how === 'down') return 'down';
+          controller.abort(reason);
+          return 'slow';
+        });
+        const cycle = collect('1', controller.signal);
+        if (how === 'stopped') await expect(cycle).rejects.toBe(reason);
+        else await cycle;
+        expect(storedItems()).toHaveLength(25);
+        if (how === 'stopped') restart();
+        given.fault = () => null;
+        await collect();
+        expect(storedItems()).toHaveLength(60);
+        expect(news(visit)).toEqual([]);
+      }
+    );
+
+    test('halfway, what is said next on an item already read is news', async () => {
+      const visit = await ownerAdded();
+      const asked = batches((n) => (n < 2 ? null : 'down'));
+      await collect();
+      const read = Number(asked[0]![0]!.split('_')[2]);
+      given.fault = () => null;
+      happens(2, read, comment(clock, user('eve')));
+      await collect();
+      expect(news(visit)).toEqual([id(2, read)]);
+    });
+  });
+
   test('a failure halfway erases nothing, not even what an answer said was gone', async () => {
     given.repos = [repo(1)];
     given.items = issues(60);
@@ -2094,4 +2216,105 @@ test('a hundred repositories are read within the hour, and an ordinary cycle cos
   expect(next.graphql).toBeLessThan(10);
   expect(next.rest).toBeLessThan(30);
   expect(next.search).toBe(10);
+});
+
+describe('the log of the collections', () => {
+  const lines = () => stores.cycles.of('1');
+  /** The calls that reached the forge, by the allowance each is counted on. */
+  const made = () => ({
+    graphql: forge.requests.filter((r) => r.operation).length,
+    rest: forge.requests.filter((r) => !r.operation && !r.path.includes('/search/')).length,
+    searches: calls('/search/'),
+  });
+  beforeEach(() => {
+    given.repos = [repo(1), repo(2)];
+    given.items = [
+      item(1, 1, 'issue', { assignees: ['ann'] }),
+      item(1, 2, 'pr'),
+      item(2, 1, 'issue'),
+    ];
+  });
+
+  test('one line for a collection, of what it read and asked', async () => {
+    addSource();
+    let firstCall = 0;
+    given.fault = () => {
+      firstCall ||= clock;
+      clock += 1000;
+      return null;
+    };
+    await collect();
+    // The one that is mine is found by the search, then read again with its repository: one item.
+    expect(lines()).toEqual([
+      { startedAt: firstCall, endedAt: clock, problem: null, repos: 2, items: 3, ...made() },
+    ]);
+    const { graphql, rest, searches } = made();
+    expect(Math.min(graphql, rest, searches)).toBeGreaterThan(0);
+
+    given.fault = () => null;
+    happens(1, 2, comment(clock, BOB));
+    await collect();
+    expect(lines()).toHaveLength(2);
+    expect(lines()[0]).toMatchObject({ startedAt: clock, repos: 2, items: 1 });
+    expect(lines()[0]).toMatchObject({ graphql: made().graphql, searches: made().searches });
+  });
+
+  test('one that fails has its problem', async () => {
+    addSource();
+    given.tokens[TOKEN] = token({ state: 'expired' });
+    await collect();
+    expect(lines()).toEqual([
+      {
+        ...{ startedAt: clock, endedAt: clock, problem: 'unauthorized' },
+        ...{ repos: 0, items: 0 },
+        ...made(),
+      },
+    ]);
+  });
+
+  test('one that could not read an owner says so', async () => {
+    addSource([owner('acme'), owner('globex')]);
+    await collect();
+    expect(lines()).toMatchObject([{ problem: 'no_access', repos: 2 }]);
+  });
+
+  test('one that is stopped, or that does not begin, has no line', async () => {
+    addSource();
+    const reason = new Error('stopping');
+    const controller = new AbortController();
+    given.fault = () => {
+      controller.abort(reason);
+      return 'slow';
+    };
+    await expect(collect('1', controller.signal)).rejects.toBe(reason);
+    given.fault = () => null;
+    stores.sources.saveRun('1', { resumeAt: clock + HOUR });
+    await collect();
+    expect(lines()).toEqual([]);
+  });
+
+  test.each(['/user/repos', 'RepositoryIssues'])(
+    'a source removed at the call of %s has no line, and nothing fails',
+    async (asked) => {
+      addSource();
+      given.fault = ({ operation, path }) => {
+        if (operation === asked || path.includes(asked)) stores.sources.remove('1');
+        return null;
+      };
+      await collect();
+      expect(stores.sources.all()).toEqual([]);
+      expect(lines()).toEqual([]);
+      expect(logged.join('\n')).not.toContain('cycle_not_logged');
+    }
+  );
+
+  test('a line that cannot be written does not fail the collection', async () => {
+    db.exec("CREATE TRIGGER no_log BEFORE INSERT ON cycles BEGIN SELECT RAISE(ABORT, 'full'); END");
+    addSource();
+    await collect();
+    expect(source()).toMatchObject({ problem: null, lastSuccessAt: clock });
+    expect(storedItems()).toHaveLength(3);
+    expect(lines()).toEqual([]);
+    expect(logged.join('\n')).toContain('cycle_not_logged');
+  });
 });
