@@ -106,6 +106,23 @@ const MIGRATIONS = [
    END;`,
 
   `ALTER TABLE marks ADD COLUMN hidden_at INTEGER; -- null: not hidden`,
+
+  // 1 until a search for what involves me has been read to its end since the repository was listed.
+  `ALTER TABLE repos ADD COLUMN first_reading INTEGER NOT NULL DEFAULT 0;`,
+
+  `CREATE TABLE cycles (
+     id INTEGER PRIMARY KEY,
+     source_id INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,
+     started_at INTEGER NOT NULL,
+     ended_at INTEGER NOT NULL,
+     problem TEXT, -- null: it went well
+     repos INTEGER NOT NULL,
+     items INTEGER NOT NULL,
+     graphql INTEGER NOT NULL,
+     rest INTEGER NOT NULL,
+     searches INTEGER NOT NULL
+   ) STRICT;
+   CREATE INDEX cycles_of_source ON cycles (source_id);`,
 ];
 
 // Node does not wait at all by default: any write of another process (a backup,

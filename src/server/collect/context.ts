@@ -5,6 +5,7 @@ import type { StoredRepo } from '../db/forge-data.ts';
 import type { Source } from '../db/sources.ts';
 import type { Stores } from '../db/stores.ts';
 import { type Connection, type Connector, ForgeError } from '../forges/connector.ts';
+import type { CallKind } from '../forges/http.ts';
 import type { Logger } from '../log.ts';
 import { currentMarks } from '../marks.ts';
 import type { Vault } from '../secrets.ts';
@@ -24,6 +25,9 @@ export type CollectDeps = {
 /** What the charts show, and the week that has begun. */
 export const KEPT = 27 * 7 * DAY;
 
+/** What one cycle has read and asked, for its line in the log. */
+export type Tally = { repos: number; items: Set<string>; calls: Record<CallKind, number> };
+
 /** What the steps of a cycle share, once the repositories are known. */
 export type Cycle = {
   deps: CollectDeps;
@@ -33,10 +37,10 @@ export type Cycle = {
   connection: Connection;
   budget: AccountBudget;
   listed: ReadonlySet<string>; // the repositories that the forge has just listed
-  previous: ReadonlySet<string>; // those already known before this listing
   /** The repositories of an owner are all gone: the token has lost them, nobody deleted them. */
   hasLost: boolean;
   full: ReadonlySet<string>; // the repositories followed in full
+  tally: Tally;
 };
 
 /** Forges do not tell logins apart by their case. */

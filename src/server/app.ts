@@ -14,6 +14,7 @@ import type { Env } from './env.ts';
 import { connectors } from './forges/registry.ts';
 import { callHeartbeat } from './heartbeat.ts';
 import type { Logger } from './log.ts';
+import { cyclesRoutes } from './routes/cycles.ts';
 import { marksRoutes } from './routes/marks.ts';
 import { reposRoutes } from './routes/repos.ts';
 import { logoutRoute, signInRoutes } from './routes/session.ts';
@@ -155,6 +156,7 @@ export function createApp(deps: {
   }
   app.route('/api', sourcesRoutes({ ...deps, connectors: sources?.connectors ?? connectors }));
   app.route('/api', reposRoutes(deps));
+  app.route('/api', cyclesRoutes(stores));
   // The stored address, and no other: what is asked cannot make the server call anything.
   app.post('/api/heartbeat/try', async (c) => {
     if (demo) return c.json<ErrorBody>({ error: 'demo' }, 403);

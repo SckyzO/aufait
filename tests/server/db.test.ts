@@ -8,6 +8,7 @@ import { DataDirError, type Db, openDatabase } from '../../src/server/db/databas
 import { createStores } from '../../src/server/db/stores.ts';
 import { recordVisit } from '../../src/server/routes/view.ts';
 import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
+import { LOT_1, LOT_2 } from './released.ts';
 
 const NOW = Date.UTC(2026, 0, 15, 12);
 const D = 86_400_000;
@@ -76,88 +77,6 @@ describe('migrations', () => {
   });
 });
 
-// As the first release created it, copied here so that a change to the code cannot change it too.
-const LOT_1 = `
-  CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
-  CREATE TABLE marks (
-    item_id TEXT PRIMARY KEY, snoozed_at INTEGER, snoozed_until INTEGER, seen_at INTEGER
-  ) STRICT;
-  CREATE TABLE visit (
-    id INTEGER PRIMARY KEY CHECK (id = 1), reference INTEGER, last_request_at INTEGER
-  ) STRICT;
-  CREATE TABLE auth (id INTEGER PRIMARY KEY CHECK (id = 1), password_hash TEXT NOT NULL) STRICT;
-  CREATE TABLE sessions (id_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL) STRICT;
-  INSERT INTO settings VALUES ('general.weeks', '26');
-  INSERT INTO marks VALUES ('a#1', 1, 2, NULL), ('a#2', 3, NULL, 4);
-  INSERT INTO visit VALUES (1, 5, 6);
-  INSERT INTO auth VALUES (1, 'the hash');
-  INSERT INTO sessions VALUES ('session', 1000);`;
-
-// What 0.1.0 adds to the tables above: a database of that release is on someone's disk.
-const LOT_2 = `CREATE TABLE sources (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind TEXT NOT NULL,
-    base_url TEXT NOT NULL,
-    public_url TEXT NOT NULL,
-    name TEXT NOT NULL,
-    every_minutes INTEGER NOT NULL,
-    warn_days INTEGER NOT NULL,
-    paused INTEGER NOT NULL DEFAULT 0,
-    added_at INTEGER NOT NULL,
-    token BLOB NOT NULL,
-    next_token BLOB,
-    me TEXT,
-    rights TEXT,
-    expires_at INTEGER,
-    last_try_at INTEGER,
-    last_success_at INTEGER,
-    read_until INTEGER,
-    problem TEXT,
-    resume_at INTEGER,
-    next_missing INTEGER
-  ) STRICT;
-  CREATE TABLE owners (
-    host TEXT NOT NULL,
-    login TEXT NOT NULL COLLATE NOCASE,
-    source_id INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,
-    kind TEXT NOT NULL,
-    mode TEXT NOT NULL,
-    PRIMARY KEY (host, login)
-  ) STRICT;
-  CREATE TABLE repos (
-    id TEXT PRIMARY KEY,
-    source_id INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,
-    listed INTEGER NOT NULL,
-    read_at INTEGER,
-    readable INTEGER NOT NULL DEFAULT 1,
-    default_ci TEXT,
-    data TEXT NOT NULL
-  ) STRICT;
-  CREATE INDEX repos_of_source ON repos (source_id);
-
-  CREATE TABLE repo_choices (
-    repo_id TEXT PRIMARY KEY,
-    follow TEXT NOT NULL,
-    pinned INTEGER NOT NULL
-  ) STRICT;
-  CREATE TABLE items (
-    id TEXT PRIMARY KEY,
-    repo_id TEXT NOT NULL REFERENCES repos ON DELETE CASCADE,
-    ref TEXT NOT NULL,
-    state TEXT NOT NULL,
-    updated_at INTEGER NOT NULL,
-    closed_at INTEGER,
-    mine INTEGER NOT NULL,
-    data TEXT NOT NULL
-  ) STRICT;
-  CREATE INDEX items_of_repo ON items (repo_id);
-
-  CREATE TRIGGER item_removed AFTER DELETE ON items BEGIN
-    DELETE FROM marks WHERE item_id = OLD.id;
-    DELETE FROM repos WHERE id = OLD.repo_id AND listed = 0
-      AND NOT EXISTS (SELECT 1 FROM items WHERE repo_id = OLD.repo_id);
-  END;`;
-
 test('a database from before the sources opens with all it holds', () => {
   open(path, [LOT_1]).close();
   const stores = createStores(open(path));
@@ -176,7 +95,7 @@ test('a database from before the sources opens with all it holds', () => {
 test('a database of 0.1.0 keeps its marks, none of them hidden', () => {
   open(path, [LOT_1, LOT_2]).close();
   const db = open(path);
-  expect(pragma(db, 'user_version')).toBe(3);
+  expect(pragma(db, 'user_version')).toBe(5);
   const { marks } = createStores(db);
   expect(marks.all()).toEqual([
     { itemId: 'a#1', snooze: { at: 1, until: 2 }, seenAt: null, hiddenAt: null },

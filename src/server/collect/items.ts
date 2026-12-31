@@ -129,6 +129,7 @@ function saveItems(cycle: Cycle, read: ForgeItem[], mine: ReadonlySet<string>): 
     );
     const items = toStored(cycle, kept, known, repos);
     stores.forge.saveItems(items.map((item) => ({ ...item, mine: mine.has(item.ref) })));
+    for (const { id } of items) cycle.tally.items.add(id);
     wake(deps, items);
   });
 }
@@ -162,7 +163,7 @@ const itemId = (repoId: string, { number }: ForgeItem): string => `${repoId}#${n
  * shown while the forge was answering did not have it.
  */
 export function toStored(
-  { deps, source, startedAt, clockOffset, full, previous, listed }: Cycle,
+  { deps, source, startedAt, clockOffset, full }: Cycle,
   read: ForgeItem[],
   known: ReadonlyMap<string, StoredItem>,
   repos: ReadonlyMap<string, StoredRepo>
@@ -178,7 +179,7 @@ export function toStored(
     // What was there before I followed the repository is history, and not news.
     const first = full.has(repoId)
       ? (repos.get(repoId)?.readAt ?? null) === null
-      : source.readUntil === null || (listed.has(repoId) && !previous.has(repoId));
+      : source.readUntil === null || repos.get(repoId)?.firstReading === true;
     const history = !before && first;
     const learnt = mergeActs(before?.acts ?? [], acts, history ? null : at);
     if (history) for (const act of learnt) act.knownAt = Math.min(at, act.knownAt);

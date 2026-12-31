@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Mark, Visit } from '../../shared/model.ts';
 import { DEFAULT_SETTINGS, type Settings, settingsSchema } from '../../shared/settings.ts';
+import { cyclesStore } from './cycles.ts';
 import { type Db, transaction } from './database.ts';
 import { forgeStore } from './forge-data.ts';
 import { sourcesStore } from './sources.ts';
@@ -25,6 +26,7 @@ export function createStores(db: Db) {
     sessions,
     sources: sourcesStore(db, atomic, () => forgeChanges.count++),
     forge: forgeStore(db, atomic, forgeChanges),
+    cycles: cyclesStore(db, atomic),
   };
 }
 
