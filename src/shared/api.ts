@@ -16,6 +16,7 @@ export type SubsetKey =
   | 'bots'
   | 'tickets'
   | 'asleep'
+  | `item:${string}` // one ticket, by its id
   | `repo:${string}`
   | `idle:${IdleBucket}`
   | `cell:${IdleBucket}:${string}` // the open tickets of a repository that are of one age
@@ -67,7 +68,10 @@ export type Subset = {
   repos: RepoRow[]; // one of these two is always empty
   bots: ItemRow[]; // the robot updates of a repository, apart from its tickets
   repo: RepoRow | null; // of a repository or a cell, whether or not a page lists it
+  place?: Place; // of the one ticket of an `item:`
 };
+/** The list of the Inbox that holds a ticket, if one does. A robot update is in none of them. */
+export type Place = keyof Inbox | 'bots' | null;
 /** How many of each part. The words and the looks are those of the interface. */
 export type Split<K extends string> = Record<K, number>;
 export type TodoKind = 'reply' | 'review' | 'fix' | 'merge';
@@ -135,7 +139,20 @@ export type BotState = 'ready' | 'failed' | 'waiting';
 export type BotsPage = {
   repos: ({ repoId: string; name: string } & Record<BotState, ItemRow[]>)[];
 };
-export type SearchResults = { repos: RepoRow[]; items: ItemRow[] };
+export type SearchResults = {
+  repos: RepoRow[];
+  items: ItemRow[];
+  /** With a pasted address of a ticket: where the one of `items` stands. */
+  place?: Place;
+  /** With a pasted address of something that is not there. */
+  unfound?: Unfound;
+};
+export type Unfound = {
+  why: 'hidden_repo' | 'unfollowed_repo' | 'unknown_repo' | 'unreadable_repo' | 'unknown_ticket';
+  kind: string; // of the forge
+  name: string; // `owner/name`, with `#number` for a ticket
+  url: string; // made again from the address of the source and what was recognised
+};
 export type ReposResponse = ReposPage & { context: ViewContext };
 export type StockResponse = StockPage & { context: ViewContext };
 export type BotsResponse = BotsPage & { context: ViewContext };

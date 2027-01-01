@@ -6,6 +6,7 @@ import {
   type Inbox,
   type ItemRow,
   type Overview,
+  type Place,
   type ReposPage,
   type RepoRow,
   type SearchResults,
@@ -24,7 +25,17 @@ import type {
 } from '../shared/model.ts';
 import { boxCharts } from './boxes.ts';
 import { place, type Placement } from './lists.ts';
-import { botsPage, type Entry, inState, openAt, search, stockPage, urgentFirst } from './pages.ts';
+import {
+  botsPage,
+  type Entry,
+  type Forge,
+  type Found,
+  inState,
+  openAt,
+  search,
+  stockPage,
+  urgentFirst,
+} from './pages.ts';
 import { DAY, isBot, type RuleOptions, weeksAgo } from './reasons.ts';
 import { ciFailed, ciOf, repoState } from './repos.ts';
 import { lastEventAt } from './snooze.ts';
@@ -48,7 +59,7 @@ export type View = {
   repos(): ReposPage;
   stock(): StockPage;
   bots(): BotsPage;
-  search(text: string): SearchResults;
+  search(text: string, forges?: Forge[]): SearchResults;
 };
 
 /** Repositories followed in full count whole; the others only through what involves me, or not at all. */
@@ -279,10 +290,37 @@ export function buildView(input: ViewInput): View {
 
   /** Drawn again for the few lists that need it, rather than every row kept for them. */
   function redrawnRow(item: Item): ItemRow {
+    return found(item).row;
+  }
+
+  function found(item: Item): Found {
     const { repo } = repos.get(item.repoId)!;
     const mark = marks.get(item.id) ?? null;
     const placement = place(item, repo, mark, visitRef, options);
-    return itemRow(item, repo, placement, mark, options);
+    const where: Place =
+      mark && mark.hiddenAt !== null
+        ? 'hidden'
+        : isBot(item, options) // no list takes it, and a snooze does nothing to it
+          ? 'bots'
+          : placement.snoozed
+            ? 'snoozed'
+            : placement.list;
+    return { row: itemRow(item, repo, placement, mark, options), place: where };
+  }
+
+  const itemsOfSpace = () => snapshot.items.filter((item) => repos.has(item.repoId));
+
+  function oneItem(key: `item:${string}`): Subset {
+    const item = itemsOfSpace().find(({ id }) => key === `item:${id}`);
+    const one = item && found(item);
+    return {
+      key,
+      items: one ? [one.row] : [],
+      repos: [],
+      bots: [],
+      repo: null,
+      place: one?.place ?? null,
+    };
   }
 
   /** The line of the repository that a list is about, if it is about one that I may open. */
@@ -348,13 +386,18 @@ export function buildView(input: ViewInput): View {
       snoozed: rowsOf('snoozed'),
       hidden: rowsOf('hidden'),
     }),
-    select: (key) => ({
-      key,
-      items: listed(key),
-      repos: key === 'ci_failed' ? redRepos : [],
-      bots: key.startsWith('repo:') ? (repos.get(key.slice('repo:'.length))?.updateRows ?? []) : [],
-      repo: repoOfKey(key),
-    }),
+    select: (key) =>
+      key.startsWith('item:')
+        ? oneItem(key as `item:${string}`)
+        : {
+            key,
+            items: listed(key),
+            repos: key === 'ci_failed' ? redRepos : [],
+            bots: key.startsWith('repo:')
+              ? (repos.get(key.slice('repo:'.length))?.updateRows ?? [])
+              : [],
+            repo: repoOfKey(key),
+          },
     repos() {
       const elsewhere = [...repos.values()].filter(
         ({ repo, tickets }) => repo.follow === 'elsewhere' && tickets.length > 0
@@ -371,7 +414,7 @@ export function buildView(input: ViewInput): View {
     },
     stock: () => stockPage({ onMap, stock, flow: flow(), rowsOf: listed, now }),
     bots: () => botsPage([...repos.values()]),
-    search(text) {
+    search(text, forges = []) {
       // Elsewhere a repository is known only through my visible items, even closed ones.
       const involved = new Set(sorted.filter((item) => item.involvesMe).map((item) => item.repoId));
       return search(text, {
@@ -382,6 +425,8 @@ export function buildView(input: ViewInput): View {
         repoOf: (item) => repos.get(item.repoId)!.repo,
         repoRow: rowOf,
         itemRow: (item) => ({ ...redrawnRow(item), since: item.updatedAt }),
+        forges,
+        all: { repos: [...repos.values()], items: itemsOfSpace(), placed: found },
       });
     },
   };

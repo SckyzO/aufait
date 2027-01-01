@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { IDLE, type ItemRow } from '../../src/shared/api.ts';
-import type { Mark } from '../../src/shared/model.ts';
+import type { Mark, Repo } from '../../src/shared/model.ts';
 import {
   bot,
   closed,
@@ -486,5 +486,185 @@ describe('the repository of a subset', () => {
     for (const key of ['tickets', 'idle:lt_1w', 'bots_ready', 'opened:0'] as const) {
       expect(view.select(key).repo).toBeNull();
     }
+  });
+});
+
+describe('a pasted address', () => {
+  const HOST = 'https://forge.example';
+  const FORGE = { url: HOST, kind: 'forgejo', leftOut: [] as { path: string; hidden: boolean }[] };
+  const at = (name: string, more: Partial<Repo> = {}): Partial<Repo> => ({
+    name,
+    url: `${HOST}/acme/${name}`,
+    ...more,
+  });
+  const snapshot = world(
+    [at('Widget'), [quiet(D, { number: 12, title: 'an issue' })]],
+    [at('gadget'), [quiet(D, { number: 12, title: 'a pull request', type: 'pr', pr: pull() })]]
+  );
+  const search = (text: string, forges = [FORGE], more: Parameters<typeof viewOf>[1] = {}) =>
+    viewOf(snapshot, more).search(text, forges);
+
+  test.each([
+    'https://forge.example/acme/Widget/issues/12',
+    'http://forge.example/acme/Widget/issues/12',
+    'forge.example/acme/Widget/issues/12',
+    '  HTTPS://Forge.Example/ACME/widget/issues/12 ',
+    'https://forge.example/acme/widget/pull/12',
+    'https://forge.example/acme/widget/pulls/12',
+    'https://forge.example/acme/widget/issues/012',
+    'https://forge.example/acme/widget/pull/12/files',
+    'https://forge.example/acme/widget/pull/12/commits/0a1b2c',
+    'https://forge.example/acme/widget/issues/12?notification=x',
+    'https://forge.example/acme/widget/issues/12#issuecomment-345',
+    'https://forge.example/acme/widget/issues/12/',
+  ])('"%s" finds that ticket, and nothing else', (text) => {
+    const { repos, items, unfound } = search(text);
+    expect(titlesOf(items)).toEqual(['an issue']);
+    expect(repos).toEqual([]);
+    expect(unfound).toBeUndefined();
+  });
+
+  test.each([
+    'https://forge.example/acme/widget',
+    'forge.example/ACME/WIDGET/',
+    'https://forge.example/acme/widget/actions/runs/4',
+    'https://forge.example/acme/widget/issues',
+    'https://forge.example/acme/widget/tree/main#readme',
+  ])('"%s" finds that repository', (text) => {
+    const { repos, items } = search(text);
+    expect(namesOf(repos)).toEqual(['Widget']);
+    expect(items).toEqual([]);
+  });
+
+  test('the same owner and name on two forges stay apart', () => {
+    const OTHER = 'https://other.example/git';
+    const both = world(
+      [at('widget'), [quiet(D, { number: 1, title: 'here' })]],
+      [{ name: 'widget', url: `${OTHER}/acme/widget` }, [quiet(D, { number: 1, title: 'there' })]]
+    );
+    const forges = [FORGE, { url: OTHER, kind: 'forgejo', leftOut: [] }];
+    const found = (text: string) => titlesOf(viewOf(both).search(text, forges).items);
+    expect(found('forge.example/acme/widget/issues/1')).toEqual(['here']);
+    expect(found('other.example/git/acme/widget/issues/1')).toEqual(['there']);
+  });
+
+  test.each([
+    'https://elsewhere.example/acme/widget/issues/12',
+    'https://forge.example.evil.example/acme/widget/issues/12',
+    'https://forge.example/acme',
+    'forge.example/acme/../issues/12',
+    'see forge.example/acme/widget/issues/12',
+    'ftp://forge.example/acme/widget/issues/12',
+  ])('"%s" is not one: words of a title, as before', (text) => {
+    const titled = world([at('widget'), [quiet(D, { number: 3, title: `about ${text}` })]]);
+    const found = viewOf(titled).search(text, [FORGE]);
+    expect(titlesOf(found.items)).toEqual([`about ${text}`]);
+    expect(found.unfound).toBeUndefined();
+  });
+
+  const place = (fields: ItemFields, marks: Mark[] = []) => {
+    const one = world([at('widget'), [{ ...fields, number: 5 }]]);
+    const found = viewOf(one, { marks }).search('forge.example/acme/widget/issues/5', [FORGE]);
+    expect(found.items).toHaveLength(1);
+    return found.place;
+  };
+  const snoozed: Mark = {
+    itemId: 'forge.example/0#0',
+    snooze: { at: NOW, until: NOW + D },
+    seenAt: null,
+    hiddenAt: null,
+  };
+
+  test('says where the ticket stands', () => {
+    expect(place(todo(D))).toBe('todo');
+    expect(place(quiet(9 * D))).toBe('waiting');
+    expect(place({ createdAt: NOW - D })).toBe('new');
+    expect(place(todo(D), [snoozed])).toBe('snoozed');
+    expect(place(todo(D), [hide('forge.example/0#0')])).toBe('hidden');
+    expect(place({ lastHuman: null })).toBeNull();
+    expect(place(closed(NOW - 9 * D), [hide('forge.example/0#0')])).toBe('hidden');
+  });
+
+  test('says that a robot opened a ticket, unless I hid it', () => {
+    expect(place(bot())).toBe('bots');
+    expect(place(bot(), [snoozed])).toBe('bots');
+    expect(place(bot(), [hide('forge.example/0#0')])).toBe('hidden');
+  });
+
+  test('takes the address to clone for that of the repository', () => {
+    for (const text of [
+      'forge.example/acme/widget.git',
+      'https://forge.example/acme/widget.GIT/',
+    ]) {
+      expect(namesOf(search(text).repos), text).toEqual(['Widget']);
+    }
+    expect(search('forge.example/acme/Nowhere.git').unfound).toMatchObject({
+      name: 'acme/Nowhere',
+      url: `${HOST}/acme/Nowhere`,
+    });
+  });
+
+  test('finds a hidden ticket, which words and numbers still do not', () => {
+    const marks = [hide('forge.example/0#0')];
+    const url = 'forge.example/acme/widget/issues/12';
+    expect(titlesOf(search(url, [FORGE], { marks }).items)).toEqual(['an issue']);
+    for (const text of ['an issue', 'widget#12']) {
+      expect(search(text, [FORGE], { marks }).items).toEqual([]);
+    }
+  });
+
+  test('gives the row as its list has it', () => {
+    const one = world([at('widget'), [{ ...todo(3 * D), number: 5 }]]);
+    const view = viewOf(one);
+    const [row] = view.search('forge.example/acme/widget/issues/5', [FORGE]).items;
+    expect(row).toEqual(view.inbox().todo[0]);
+  });
+
+  test('says why a ticket is not there, with an address made again from its pieces', () => {
+    const forge = {
+      ...FORGE,
+      leftOut: [
+        { path: 'acme/Secret', hidden: true },
+        { path: 'acme/attic', hidden: false },
+      ],
+    };
+    const known = world([at('Widget'), []], [at('shut', { readable: false }), []]);
+    const why = (text: string) => viewOf(known).search(text, [forge]);
+    const pasted = (path: string) => `FORGE.example/acme/${path}/pull/7/files?x=1#y`;
+    const cases = [
+      ['secret', 'hidden_repo', 'Secret'],
+      ['attic', 'unfollowed_repo', 'attic'],
+      ['nowhere', 'unknown_repo', 'nowhere'],
+      ['widget', 'unknown_ticket', 'Widget'],
+      ['shut', 'unreadable_repo', 'shut'],
+    ] as const;
+    for (const [path, reason, name] of cases) {
+      expect(why(pasted(path)), path).toEqual({
+        repos: [],
+        items: [],
+        unfound: {
+          why: reason,
+          kind: 'forgejo',
+          name: `acme/${name}#7`,
+          url: `${HOST}/acme/${name}/issues/7`,
+        },
+      });
+    }
+    expect(why('forge.example/acme/secret').unfound).toEqual({
+      why: 'hidden_repo',
+      kind: 'forgejo',
+      name: 'acme/Secret',
+      url: `${HOST}/acme/Secret`,
+    });
+  });
+
+  test('`item:` opens that one ticket, hidden or not, with its place', () => {
+    const marks = [hide('forge.example/0#0')];
+    const view = viewOf(snapshot, { marks });
+    const shown = view.select('item:forge.example/0#0');
+    expect(titlesOf(shown.items)).toEqual(['an issue']);
+    expect(shown).toMatchObject({ place: 'hidden', repos: [], bots: [], repo: null });
+    expect(view.select('item:forge.example/1#0').place).toBe('waiting');
+    expect(view.select('item:forge.example/9#0').items).toEqual([]);
   });
 });

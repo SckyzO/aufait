@@ -1,5 +1,6 @@
 import { type Context, Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
+import type { Forge } from '../../rules/pages.ts';
 import { buildView, type View } from '../../rules/view.ts';
 import { nextVisit } from '../../rules/visit.ts';
 import {
@@ -45,6 +46,7 @@ const FIXED_KEYS: Record<FixedKey, true> = {
 
 function isSubsetKey(key: string): key is SubsetKey {
   return (
+    /^item:.+$/.test(key) ||
     Object.hasOwn(FIXED_KEYS, key) ||
     IDLE.some((bucket) => key === `idle:${bucket}`) ||
     IDLE.some((bucket) => key.startsWith(`cell:${bucket}:`) && !key.endsWith(':')) ||
@@ -112,9 +114,27 @@ export function viewRoutes(deps: {
     return Number(value);
   }
 
+  /** The sources as a pasted address is matched against them. */
+  function forges(snapshot: Snapshot): Forge[] {
+    const shown = new Set(snapshot.repos.map(({ id }) => id));
+    const left = stores.forge.repos().filter(({ id }) => !shown.has(id));
+    const leftOut = Map.groupBy(left, ({ sourceId }) => sourceId);
+    return stores.sources.all().map(({ id, publicUrl, kind }) => ({
+      url: publicUrl,
+      kind,
+      leftOut: (leftOut.get(id) ?? []).map(({ owner, name, choice }) => ({
+        path: `${owner.login}/${name}`,
+        hidden: choice.follow === 'hidden',
+      })),
+    }));
+  }
+
   /** `shown`: the clock and the visit of the figures on screen, to repeat what they counted. */
-  function read(c: Context, shown?: { now: number; visitRef: number | null }): View {
-    const snapshot = deps.snapshot();
+  function read(
+    c: Context,
+    shown?: { now: number; visitRef: number | null },
+    snapshot = deps.snapshot()
+  ): View {
     const now = deps.now();
     const spaceId = c.req.query('space') ?? null;
     if (spaceId !== null && !snapshot.spaces.some(({ id }) => id === spaceId)) {
@@ -159,7 +179,9 @@ export function viewRoutes(deps: {
         if (text === undefined || others.length > 0 || text.length > SEARCH_MAX) {
           throw new HTTPException(400);
         }
-        return c.json<SearchResults>(read(c).search(text));
+        const snapshot = deps.snapshot();
+        const view = read(c, undefined, snapshot);
+        return c.json<SearchResults>(view.search(text, forges(snapshot)));
       })
       // The name of a repository contains a slash, which some proxies decode on the way.
       .get('/subset/:key{.+}', (c) => {

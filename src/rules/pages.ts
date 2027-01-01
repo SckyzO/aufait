@@ -5,6 +5,7 @@ import {
   IDLE,
   type IdleBucket,
   type ItemRow,
+  type Place,
   type RepoRow,
   type RepoState,
   type SearchResults,
@@ -169,13 +170,93 @@ const fold = (text: string): string =>
     .replaceAll('œ', 'oe')
     .replaceAll('æ', 'ae');
 
+/** A source, as far as a pasted address needs one. */
+export type Forge = {
+  url: string; // its public address
+  kind: string;
+  leftOut: { path: string; hidden: boolean }[]; // `owner/name` of what is kept and not shown
+};
+export type Found = { row: ItemRow; place: Place };
+
 type Input<R> = {
   repos: R[]; // those of the space
   items: Item[]; // theirs, without the hidden ones
   repoOf: (item: Item) => Repo;
   repoRow: (entry: R) => RepoRow;
   itemRow: (item: Item) => ItemRow;
+  forges: Forge[];
+  /** All there is, for an address: what is hidden or does not involve me included. */
+  all: { repos: R[]; items: Item[]; placed: (item: Item) => Found };
 };
+
+const schemeless = (url: string): string => url.replace(/^https?:\/\//i, '');
+const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+// What the login of an owner or the name of a repository is made of. `..` would climb the address.
+const SEGMENT = /^(?!\.\.?$)[\w.-]+$/;
+
+/** What an address names, if it is one of a source. */
+function pasted(text: string, forges: Forge[]) {
+  if (/\s/.test(text)) return null;
+  const address = schemeless(text.split(/[?#]/)[0]!);
+  const root = ({ url }: Forge) => `${schemeless(url)}/`;
+  // Two sources may read the same host.
+  const on = forges.filter((forge) => same(address.slice(0, root(forge).length), root(forge)));
+  const forge = on[0];
+  if (!forge) return null;
+  const [owner = '', repo = '', kind, digits = ''] = address.slice(root(forge).length).split('/');
+  // The address to clone ends so, and no forge lets a name end so.
+  const name = repo.replace(/\.git$/i, '');
+  if (!SEGMENT.test(owner) || !SEGMENT.test(name)) return null;
+  const isTicket = /^(issues|pull|pulls)$/i.test(kind ?? '') && /^\d+$/.test(digits);
+  return {
+    kind: forge.kind,
+    url: `${forge.url}/${owner}/${name}`,
+    path: `${owner}/${name}`,
+    number: isTicket ? Number(digits) : null,
+    leftOut: on.flatMap(({ leftOut }) => leftOut),
+  };
+}
+
+type Pasted = NonNullable<ReturnType<typeof pasted>>;
+
+/** The one thing an address names, or why it is not there. */
+function byAddress<R extends { repo: Repo }>(
+  { kind, url, path, number, leftOut }: Pasted,
+  { all, repoRow }: Input<R>
+): SearchResults {
+  const entry = all.repos.find(({ repo }) => same(schemeless(repo.url), schemeless(url)));
+  if (entry) {
+    if (number === null) return { repos: [repoRow(entry)], items: [] };
+    const item = all.items.find((one) => one.repoId === entry.repo.id && one.number === number);
+    if (item) {
+      const { row, place } = all.placed(item);
+      return { repos: [], items: [row], place };
+    }
+  }
+  const out = leftOut.find((one) => same(one.path, path));
+  const why = entry
+    ? entry.repo.readable
+      ? 'unknown_ticket'
+      : 'unreadable_repo'
+    : out
+      ? out.hidden
+        ? 'hidden_repo'
+        : 'unfollowed_repo'
+      : 'unknown_repo';
+  // The case the forge writes it in, where it is known.
+  const known = entry ? `${entry.repo.owner}/${entry.repo.name}` : (out?.path ?? path);
+  const repoUrl = entry?.repo.url ?? url.slice(0, -path.length) + known;
+  return {
+    repos: [],
+    items: [],
+    unfound: {
+      why,
+      kind,
+      name: number === null ? known : `${known}#${number}`,
+      url: number === null ? repoUrl : `${repoUrl}/issues/${number}`,
+    },
+  };
+}
 
 /** A number, or `name#number`, asks for tickets by number. Anything else, for words of a title. */
 function matcher(wanted: string, repoOf: (item: Item) => Repo): (item: Item) => boolean {
@@ -194,6 +275,8 @@ function matcher(wanted: string, repoOf: (item: Item) => Repo): (item: Item) => 
 export function search<R extends { repo: Repo }>(text: string, input: Input<R>): SearchResults {
   const wanted = fold(text.trim());
   if (wanted.length < SHORTEST) return { repos: [], items: [] };
+  const address = pasted(text.trim(), input.forges);
+  if (address) return byAddress(address, input);
 
   const { compare } = new Intl.Collator('en');
   const starts = ({ repo }: R) => Number(fold(repo.name).startsWith(wanted));

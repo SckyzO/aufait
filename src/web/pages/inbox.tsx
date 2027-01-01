@@ -1,4 +1,4 @@
-import { EmptyState, IconButton, Button, SectionCard, Tabs } from '@sckyzo/cosmos-react';
+import { EmptyState, Button, SectionCard, Tabs } from '@sckyzo/cosmos-react';
 import { AlarmClockOff, Check, CircleHelp, Eye, Undo2 } from 'lucide-react';
 import { useSearch } from 'wouter';
 import type { Inbox, ItemRow, ViewContext } from '../../shared/api.ts';
@@ -9,6 +9,7 @@ import type { MarksChange } from '../marks.ts';
 import { isComplete, unreadable } from '../parts/figures.ts';
 import { ItemList } from '../parts/item-list.tsx';
 import { useLeavingRows } from '../parts/leaving-rows.ts';
+import { RowActions } from '../parts/row-actions.tsx';
 import { SnoozeMenu } from '../parts/snooze-menu.tsx';
 import { useHideRepo, useMarksChange } from '../parts/undo-toast.tsx';
 import { useFilter, ViewFrame } from '../parts/view-frame.tsx';
@@ -111,53 +112,15 @@ function ListCard({ list, items, overview, stale }: ListCardProps) {
   const open = kept.filter(({ state }) => state === 'open');
 
   const rowActions = (item: ItemRow) => (
-    <div className="flex items-center gap-1">
-      {list === 'hidden' ? (
-        <IconButton
-          size="sm"
-          aria-label={t('act.on', { action: t('act.show'), title: item.title })}
-          title={t('act.show')}
-          onClick={() => act({ action: 'show' }, [item])}
-        >
-          <Undo2 aria-hidden />
-        </IconButton>
-      ) : list === 'snoozed' ? (
-        <IconButton
-          size="sm"
-          aria-label={t('act.on', { action: t('act.wake'), title: item.title })}
-          title={t('act.wake')}
-          onClick={() => act({ action: 'wake' }, [item])}
-        >
-          <AlarmClockOff aria-hidden />
-        </IconButton>
-      ) : (
-        item.state === 'open' && (
-          <SnoozeMenu
-            title={item.title}
-            onSnooze={(until) => act({ action: 'snooze', until }, [item])}
-            count={1}
-            onHide={() => act({ action: 'hide' }, [item])}
-            repo={{
-              name: item.repo,
-              onHide: () => {
-                leave([item]);
-                hideRepo(item);
-              },
-            }}
-          />
-        )
-      )}
-      {canBeSeen && (
-        <IconButton
-          size="sm"
-          aria-label={t('act.on', { action: t('act.seen'), title: item.title })}
-          title={t('act.seen')}
-          onClick={() => act({ action: 'seen' }, [item])}
-        >
-          <Eye aria-hidden />
-        </IconButton>
-      )}
-    </div>
+    <RowActions
+      item={item}
+      list={list}
+      onAct={(marksChange) => act(marksChange, [item])}
+      onHideRepo={() => {
+        leave([item]);
+        hideRepo(item);
+      }}
+    />
   );
 
   const bulkActions =
