@@ -12,6 +12,7 @@ import {
 import { useState } from 'react';
 import type { StockPage, ViewContext } from '../../shared/api.ts';
 import { useI18n } from '../i18n/index.ts';
+import { CountButton, type OpenSubset } from './count.tsx';
 import { syncedAt } from './figures.ts';
 import { weekStart } from './flow-chart.tsx';
 import { ViewSwitch, type ViewMode } from './view-switch.tsx';
@@ -20,9 +21,10 @@ type StockLineProps = {
   open: StockPage['open'];
   now: number;
   sources: ViewContext['sources'];
+  onOpen: OpenSubset;
 };
 
-export function StockLine({ open, now, sources }: StockLineProps) {
+export function StockLine({ open, now, sources, onOpen }: StockLineProps) {
   const i18n = useI18n();
   const { t, number } = i18n;
   const [mode, setMode] = useState<ViewMode>('chart');
@@ -63,7 +65,9 @@ export function StockLine({ open, now, sources }: StockLineProps) {
             {open.map(({ weeksAgo, count }, i) => (
               <TableRow key={weeksAgo}>
                 <TableCell>{dates[i]}</TableCell>
-                <TableCell>{number(count)}</TableCell>
+                <TableCell>
+                  <CountButton subset={`open:${weeksAgo}`} n={count} onOpen={onOpen} />
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>

@@ -62,6 +62,25 @@ describe('the stock of the past weeks', () => {
     ]);
   });
 
+  test('each past week opens exactly the tickets it counts, the oldest first', () => {
+    const items = [at(5, 2), at(2), at(9), at(9, 4), bot(at(5)), at(5)];
+    const view = viewOf(world([{}, items]), { marks: [hide('forge.example/0#5')], weeks: 12 });
+    for (const { weeksAgo, count } of view.stock().open) {
+      expect(view.select(`open:${weeksAgo}`).items).toHaveLength(count);
+    }
+    const { items: rows } = view.select('open:3');
+    expect(titlesOf(rows)).toEqual(['0/2', '0/0']);
+    expect(rows.map(({ since }) => since)).toEqual([NOW - 9 * W - D, NOW - 5 * W - D]);
+    // Each row says where its ticket stands today, not where it stood then.
+    expect(rows.map(({ state }) => state)).toEqual(['open', 'closed']);
+  });
+
+  test('a week before the period shown lists nothing, like what was opened or closed then', () => {
+    const view = viewOf(world([{}, [at(30)]]), { weeks: 4 });
+    expect(view.select('open:3').items).toHaveLength(1);
+    expect(view.select('open:4').items).toEqual([]);
+  });
+
   test('goes over the whole period, oldest first', () => {
     const { open } = viewOf(world(), { weeks: 4 }).stock();
     expect(open).toEqual([3, 2, 1, 0].map((weeksAgo) => ({ weeksAgo, count: 0 })));

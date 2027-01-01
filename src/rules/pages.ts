@@ -83,14 +83,17 @@ type StockInput = {
   now: number;
 };
 
+/**
+ * Open at the end of that week: opened by then, and not yet closed. The line counts with it and its
+ * lists are cut with it, so that both always agree.
+ */
+export const openAt =
+  (week: number, now: number) =>
+  ({ createdAt, closedAt, state }: Item): boolean =>
+    weeksAgo(createdAt, now) >= week &&
+    (state === 'open' || (closedAt !== null && weeksAgo(closedAt, now) < week));
+
 export function stockPage({ onMap, stock, flow, rowsOf, now }: StockInput): StockPage {
-  /** Open at the end of that week: opened by then, and not yet closed. */
-  const openAt = (week: number): number =>
-    stock.filter(
-      ({ createdAt, closedAt, state }) =>
-        weeksAgo(createdAt, now) >= week &&
-        (state === 'open' || (closedAt !== null && weeksAgo(closedAt, now) < week))
-    ).length;
   const { compare } = new Intl.Collator('en');
   const grid = onMap
     .map(({ repo }) => ({ repo, open: rowsOf(`repo:${repo.id}`).length }))
@@ -110,7 +113,10 @@ export function stockPage({ onMap, stock, flow, rowsOf, now }: StockInput): Stoc
   const snoozed = new Set(rowsOf('snoozed').map(({ id }) => id));
   const awake = asleep.filter(({ id }) => !snoozed.has(id));
   return {
-    open: flow.map(({ weeksAgo: week }) => ({ weeksAgo: week, count: openAt(week) })),
+    open: flow.map(({ weeksAgo: week }) => ({
+      weeksAgo: week,
+      count: stock.filter(openAt(week, now)).length,
+    })),
     flow,
     grid,
     asleep: { count: asleep.length, first: awake.slice(0, ASLEEP_ON_STOCK) },

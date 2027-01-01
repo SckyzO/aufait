@@ -18,8 +18,8 @@ const tab = (page: Page, name: string) =>
     .getByRole('link', { name, exact: true });
 
 /** Clicks each number in turn: the drawer lists exactly as many tickets as it says. */
-async function checkEveryNumber(page: Page) {
-  const counts = page.locator('main [data-subset]');
+async function checkEveryNumber(page: Page, within = page.locator('main')) {
+  const counts = within.locator('[data-subset]');
   const keys = await counts.evaluateAll((all) =>
     all.map((element) => element.getAttribute('data-subset')!)
   );
@@ -93,6 +93,30 @@ test('the stock line ends on what is open today', async ({ page, say }) => {
   const table = page.getByRole('table', { name: /hors robots|without bots/ });
   await expect(table.getByRole('row')).toHaveCount(13);
   await expect(table.getByRole('row').last().getByRole('cell').last()).toHaveText(total);
+});
+
+test('a past week of the line opens what was open then', async ({ page, say }) => {
+  await open(page, `${STOCK}?weeks=4`);
+  await page
+    .getByRole('radiogroup', {
+      name: say('Affichage : Évolution du stock', 'View: Backlog over time'),
+    })
+    .getByRole('radio', { name: say('Tableau', 'Table') })
+    .click();
+  const table = page.getByRole('table', { name: /hors robots|without bots/ });
+  const keys = await checkEveryNumber(page, table);
+  expect(keys).toEqual(['open:3', 'open:2', 'open:1', 'open:0']);
+
+  const oldest = table.getByRole('row').nth(1);
+  const date = await oldest.getByRole('cell').first().innerText();
+  const button = oldest.getByRole('button');
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await expect(
+    drawer(page).getByRole('heading', { name: say(`Ouverts au ${date}`, `Open on ${date}`) })
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(button).toBeFocused();
 });
 
 test('the period is chosen on the page', async ({ page, say }) => {

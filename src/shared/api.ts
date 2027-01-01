@@ -22,6 +22,7 @@ export type SubsetKey =
   | 'bots_ready'
   | 'bots_failed'
   | 'bots_waiting'
+  | `open:${number}` // what was open at the end of that week
   | `opened:${number}`
   | `closed:${number}`; // number = weeks ago
 export type ItemRow = {

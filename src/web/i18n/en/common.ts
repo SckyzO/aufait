@@ -104,6 +104,7 @@ export const common: typeof french = {
   'subset.tickets': 'Tickets',
   'subset.asleep': 'Sleeping tickets',
   'subset.idle': 'Idle: {age}',
+  'subset.open': 'Open on {day}',
   'subset.opened': 'Opened, week of {day}',
   'subset.closed': 'Closed, week of {day}',
   'subset.empty': 'Nothing here',
