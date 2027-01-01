@@ -1,7 +1,7 @@
 import { type Page, expect } from '@playwright/test';
 import { DEFAULT_SETTINGS, type Settings } from '../../src/shared/settings.ts';
 import type { RepoSetting, SourceView } from '../../src/shared/sources.ts';
-import { open, test as base } from './fixtures.ts';
+import { open, test as base, wasRefused } from './fixtures.ts';
 import { FORGE, TOKEN } from './forge.ts';
 
 /** The instance of this worker, with a source added, and left as it was. */
@@ -46,13 +46,6 @@ const test = base.extend<{ instance: { url: string; add: (owners?: string[]) => 
     expect(res.ok()).toBe(true);
   },
 });
-
-/** The browser itself writes each refusal in the console: takes those out, and wants at least one. */
-async function wasRefused(said: string[], status: number) {
-  const isRefusal = (line: string) => line.includes(`status of ${status}`);
-  await expect.poll(() => said.some(isRefusal)).toBe(true);
-  said.splice(0, said.length, ...said.filter((line) => !isRefusal(line)));
-}
 
 const main = (page: Page) => page.locator('main');
 const card = (page: Page, title: string) =>
@@ -174,7 +167,7 @@ test('a choice the server refuses goes back, and says so', async ({
   await expect(main(page)).toContainText(say('Erreur du serveur', 'Server error'));
   await expect(choice).toHaveValue('auto');
   await expect(main(page)).not.toContainText(say('est masqué', 'is hidden'));
-  await wasRefused(said, 500);
+  await wasRefused(page, said, 500);
 });
 
 /** What no collection of the fake forge gives: 300 repositories, in states of every kind. */

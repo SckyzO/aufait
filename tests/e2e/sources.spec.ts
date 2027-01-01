@@ -1,6 +1,6 @@
 import { type Page, expect } from '@playwright/test';
 import type { SourceView } from '../../src/shared/sources.ts';
-import { open, test as base } from './fixtures.ts';
+import { open, test as base, wasRefused } from './fixtures.ts';
 import { FORGE, FORGE_ADDED, FORGE_PENDING, PENDING, REFUSED, TOKEN } from './forge.ts';
 
 type Instance = {
@@ -44,13 +44,6 @@ const test = base.extend<{ instance: Instance }>({
     }
   },
 });
-
-/** The browser itself writes each refusal in the console: takes those out, and wants at least one. */
-async function wasRefused(said: string[], status: number) {
-  const isRefusal = (line: string) => line.includes(`status of ${status}`);
-  await expect.poll(() => said.some(isRefusal)).toBe(true);
-  said.splice(0, said.length, ...said.filter((line) => !isRefusal(line)));
-}
 
 const main = (page: Page) => page.locator('main');
 const tokenField = (page: Page) => main(page).locator('input[type="password"]');
@@ -210,7 +203,7 @@ test('an owner that another source reads is said so', async ({ page, instance, s
   await expect(main(page)).toContainText(
     say('Une autre source lit déjà', 'Another source already reads')
   );
-  await wasRefused(said, 409);
+  await wasRefused(page, said, 409);
   await main(page).getByLabel(say('Organisation à lire', 'Organization to read')).fill('other');
   await button(page, say('Enregistrer la source', 'Save the source')).click();
   await expect(card(page, 'other').getByRole('heading', { level: 2 })).toBeFocused();
@@ -393,7 +386,7 @@ test('a token is replaced', async ({ page, instance, say, said }) => {
   await tokenField(page).fill(REFUSED);
   await work.getByRole('button', { name: say('Remplacer', 'Replace'), exact: true }).click();
   await expect(work).toContainText(say('Crée un nouveau jeton', 'Create a new token'));
-  await wasRefused(said, 422);
+  await wasRefused(page, said, 422);
 
   await tokenField(page).fill(`${TOKEN} `);
   await work.getByRole('button', { name: say('Remplacer', 'Replace'), exact: true }).click();
@@ -611,5 +604,5 @@ test('a demonstration reads its two sources and writes nothing', async ({ page, 
     .first()
     .click();
   await expect(main(page).locator('section').first()).toContainText(refusal);
-  await wasRefused(said, 403);
+  await wasRefused(page, said, 403);
 });

@@ -31,7 +31,9 @@ pull the images first. GitHub runs the same two commands on each pull request.
 ```
 
 There are four projects: `desktop-fr-dark`, `desktop-en-light`, `phone-fr-light` and
-`phone-en-dark`. Every test also fails on a message in the console, on a request that leaves the
+`phone-en-dark`, all in Chromium. A fifth one, `desktop-fr-firefox`, runs only
+`data-settings.spec.ts` and `search.spec.ts`. Every test also fails on a message in the console, on
+an answer that refuses (`wasRefused` says which one is expected), on a request that leaves the
 instance, or on a dialog of the browser.
 
 ### Dependencies

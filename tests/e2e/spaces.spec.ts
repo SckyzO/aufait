@@ -2,7 +2,7 @@ import { type Page, expect } from '@playwright/test';
 import { DEFAULT_SETTINGS } from '../../src/shared/settings.ts';
 import type { SourceView } from '../../src/shared/sources.ts';
 import type { SpaceSetting } from '../../src/shared/spaces.ts';
-import { open, test as base } from './fixtures.ts';
+import { open, test as base, wasRefused } from './fixtures.ts';
 import { TOKEN } from './forge.ts';
 
 /** The real instance of this worker, left without a source or a space. */
@@ -47,13 +47,6 @@ const test = base.extend<{ instance: { url: string; add: () => Promise<void> } }
 });
 
 type Say = (fr: string, en: string) => string;
-
-/** The browser itself writes each refusal in the console: takes those out, and wants at least one. */
-async function wasRefused(said: string[], status: number) {
-  const isRefusal = (line: string) => line.includes(`status of ${status}`);
-  await expect.poll(() => said.some(isRefusal)).toBe(true);
-  said.splice(0, said.length, ...said.filter((line) => !isRefusal(line)));
-}
 
 const main = (page: Page) => page.locator('main');
 const card = (page: Page, title: string) =>
@@ -242,7 +235,7 @@ test('spaces are created, filled, ordered, renamed and deleted, and every page f
     );
     await create(page, say, 'Extra');
     await expect(newName(page, say)).toBeFocused();
-    await wasRefused(said, 400);
+    await wasRefused(page, said, 400);
     await page.unroute(`${url}/api/spaces/order`);
     const list = (await (await page.request.get(`${url}/api/spaces`)).json()) as SpaceSetting[];
     const extra = list.find(({ name }) => name === 'Extra')!;
@@ -302,7 +295,7 @@ test('spaces are created, filled, ordered, renamed and deleted, and every page f
       await expect(page, path).not.toHaveURL(/space=/);
       expect(new URL(page.url()).pathname).toBe(path);
     }
-    await wasRefused(said, 400);
+    await wasRefused(page, said, 400);
   });
 
   await test.step('eight long names fit on a phone, in larger text', async () => {

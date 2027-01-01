@@ -3,10 +3,21 @@ import { type Page, expect, test as base } from '@playwright/test';
 /** Every test also checks that the console stays empty and that nothing leaves the instance. */
 export const test = base.extend<{ said: string[]; say: (fr: string, en: string) => string }>({
   said: [
-    async ({ page }, use, testInfo) => {
+    async ({ page, browserName }, use, testInfo) => {
       const said: string[] = [];
-      page.on('console', (message) => said.push(message.text()));
+      // Firefox warns of any password field over plain HTTP, and the instances of the tests have
+      // nothing else: this line only, for Firefox only.
+      const plainHttp =
+        browserName === 'firefox' &&
+        '[JavaScript Warning: "Password fields present on an insecure (http://) page. This is a security risk that allows user login credentials to be stolen."';
+      page.on('console', (message) => {
+        if (!plainHttp || !message.text().startsWith(plainHttp)) said.push(message.text());
+      });
       page.on('pageerror', (error) => said.push(String(error)));
+      // Firefox writes no line in the console for a refusal: the answer itself says it.
+      page.on('response', (response) => {
+        if (response.status() >= 400) said.push(`refused: ${response.status()} ${response.url()}`);
+      });
       page.on('request', (request) => {
         const { host, protocol } = new URL(request.url());
         if (
@@ -33,6 +44,18 @@ export const test = base.extend<{ said: string[]; say: (fr: string, en: string) 
   ],
   say: async ({ locale }, use) => use((fr, en) => (locale?.startsWith('fr') ? fr : en)),
 });
+
+/**
+ * Takes the server's refusals with this status out of what the page said, and wants at least one.
+ * Chromium also writes each of them in the console, after the answer or before it.
+ */
+export async function wasRefused(page: Page, said: string[], status: number) {
+  const echoes = page.context().browser()!.browserType().name() === 'chromium';
+  const expected = [(line: string) => line.startsWith(`refused: ${status} `)];
+  if (echoes) expected.push((line) => line.includes(`status of ${status}`));
+  await expect.poll(() => expected.every((is) => said.some(is))).toBe(true);
+  said.splice(0, said.length, ...said.filter((line) => !expected.some((is) => is(line))));
+}
 
 export const drawer = (page: Page) => page.getByRole('dialog');
 

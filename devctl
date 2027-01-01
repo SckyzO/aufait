@@ -146,7 +146,7 @@ start_forge() {
   # name of its own for each of these tests that add a source, `github-<word>-<browser>`.
   local word look aliases=()
   for word in mode hidden choice panel spaces data dataimport datafirst; do
-    for look in desktop-fr-dark desktop-en-light phone-fr-light phone-en-dark; do
+    for look in desktop-fr-dark desktop-en-light phone-fr-light phone-en-dark desktop-fr-firefox; do
       aliases+=(--network-alias "github-$word-$look")
     done
   done
