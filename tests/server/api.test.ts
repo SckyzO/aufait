@@ -204,6 +204,7 @@ describe('subsets', () => {
     'opened:0',
     'closed:25',
     'opened:99999',
+    'open:99999',
   ])('%s without anything in it is an empty list', async (key) => {
     const res = await start().get(`/api/subset/${encodeURIComponent(key)}`);
     const body = { key, items: [], repos: [], bots: [], repo: null };
@@ -213,6 +214,7 @@ describe('subsets', () => {
   test.each([
     ...['nonsense', 'TODO', 'todo:1', 'repo:', 'repo', 'idle:', 'idle:gt_9y', 'opened:', 'opened'],
     ...['opened:-1', 'opened:1.5', 'opened:01', 'opened:x', 'closed:1 ', 'toString', '__proto__'],
+    ...['open', 'open:', 'open:01'],
     ...['cell', 'cell:', 'cell:lt_1w', 'cell:lt_1w:', 'cell::forge.example/1'],
     ...['cell:gt_9y:forge.example/1', 'bots_', 'bots_gone'],
   ])('"%s" is not found', async (key) => {
@@ -318,6 +320,7 @@ describe('the other pages', () => {
         const { weeksAgo, opened, closed } = week;
         expect(stock.open.at(-1 - weeksAgo)).toEqual({ weeksAgo, count: open });
         expect(charts.tickets.open.at(-1 - 7 * weeksAgo)).toBe(open);
+        expect((await subset(`open:${weeksAgo}`)).items).toHaveLength(open);
         expect((await subset(`opened:${weeksAgo}`)).items).toHaveLength(opened);
         expect((await subset(`closed:${weeksAgo}`)).items).toHaveLength(closed);
         open += closed - opened;

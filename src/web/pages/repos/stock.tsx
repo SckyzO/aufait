@@ -67,7 +67,12 @@ export function StockPage({ defaultWeeks, look, tabs }: StockPageProps) {
           <StockBoxes data={data} onOpen={setOpen} complete={complete} look={look} />
           <div className="grid grid-cols-[minmax(0,1fr)] items-stretch gap-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
             <FlowChart overview={{ ...data.context, flow: data.flow }} onOpen={setOpen} />
-            <StockLine open={data.open} now={data.context.now} sources={data.context.sources} />
+            <StockLine
+              open={data.open}
+              now={data.context.now}
+              sources={data.context.sources}
+              onOpen={setOpen}
+            />
           </div>
           <IdleGrid
             grid={data.grid}

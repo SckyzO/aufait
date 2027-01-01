@@ -7,8 +7,10 @@ import { buildView } from '../../src/rules/view.ts';
 import type { StockPage, ViewContext } from '../../src/shared/api.ts';
 import type { Settings } from '../../src/shared/settings.ts';
 import { createI18n, I18nContext } from '../../src/web/i18n/index.ts';
+import { weekStart } from '../../src/web/parts/flow-chart.tsx';
 import { IdleGrid } from '../../src/web/parts/idle-grid.tsx';
 import { StockBoxes } from '../../src/web/parts/stock.tsx';
+import { titleOf } from '../../src/web/parts/subset-drawer.tsx';
 import { NOW, OPT } from '../rules/build.ts';
 
 function stock(asleepDays = OPT.asleepDays): StockPage & { context: ViewContext } {
@@ -112,5 +114,15 @@ describe('the grid of the repositories by idle time', () => {
     expect(grid(stock(90)).text).toContain(
       'These ages are fixed. A ticket is “asleep” after 90 days without activity.'
     );
+  });
+});
+
+describe.each(['fr', 'en'] as const)('a week of the backlog line, in %s', (lang) => {
+  const i18n = createI18n(lang);
+  const day = weekStart(2, NOW, i18n);
+
+  test('names its list by the date that the line gives that week', () => {
+    // The line dates the end of a week, which is the start of the next one.
+    expect(titleOf('open:3', undefined, NOW, i18n)).toBe(i18n.t('subset.open', { day }));
   });
 });

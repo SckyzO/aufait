@@ -24,7 +24,7 @@ import type {
 } from '../shared/model.ts';
 import { boxCharts } from './boxes.ts';
 import { place, type Placement } from './lists.ts';
-import { botsPage, type Entry, inState, search, stockPage, urgentFirst } from './pages.ts';
+import { botsPage, type Entry, inState, openAt, search, stockPage, urgentFirst } from './pages.ts';
 import { DAY, isBot, type RuleOptions, weeksAgo } from './reasons.ts';
 import { ciFailed, ciOf, repoState } from './repos.ts';
 import { lastEventAt } from './snooze.ts';
@@ -266,15 +266,23 @@ export function buildView(input: ViewInput): View {
       const updates = [...repos.values()].flatMap((entry) => entry.updates);
       return inState(key.slice('bots_'.length) as BotState, rowsOf('bots'), updates);
     }
+    if (key.startsWith('open:')) {
+      const week = Number(key.slice('open:'.length));
+      if (week >= weeks) return [];
+      return stock
+        .filter(openAt(week, now))
+        .map((item) => ({ ...redrawnRow(item), since: item.createdAt }))
+        .sort(oldestFirst);
+    }
     return rowsOf(key);
   }
 
-  /** Drawn again for the few that a search finds, rather than all of them kept for it. */
-  function foundRow(item: Item): ItemRow {
+  /** Drawn again for the few lists that need it, rather than every row kept for them. */
+  function redrawnRow(item: Item): ItemRow {
     const { repo } = repos.get(item.repoId)!;
     const mark = marks.get(item.id) ?? null;
     const placement = place(item, repo, mark, visitRef, options);
-    return { ...itemRow(item, repo, placement, mark, options), since: item.updatedAt };
+    return itemRow(item, repo, placement, mark, options);
   }
 
   /** The line of the repository that a list is about, if it is about one that I may open. */
@@ -373,7 +381,7 @@ export function buildView(input: ViewInput): View {
         items: sorted,
         repoOf: (item) => repos.get(item.repoId)!.repo,
         repoRow: rowOf,
-        itemRow: foundRow,
+        itemRow: (item) => ({ ...redrawnRow(item), since: item.updatedAt }),
       });
     },
   };

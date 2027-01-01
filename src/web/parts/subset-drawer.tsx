@@ -71,6 +71,9 @@ export function titleOf(
       return t('subset.cell', { repo: name, age: t(`idle.${value as IdleBucket}`) });
     case 'idle':
       return t('subset.idle', { age: t(`idle.${value as IdleBucket}`) });
+    case 'open':
+      // The end of a week, as the line dates it, is the start of the next one.
+      return t('subset.open', { day: weekStart(Number(value) - 1, now, i18n) });
     case 'opened':
     case 'closed':
       return t(`subset.${kind}`, { day: weekStart(Number(value), now, i18n) });

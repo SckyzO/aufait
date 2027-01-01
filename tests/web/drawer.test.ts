@@ -6,7 +6,7 @@ import { IDLE, type RepoRow, type Subset, type SubsetKey } from '../../src/share
 import { createI18n, I18nContext, LANGUAGES, type Lang } from '../../src/web/i18n/index.ts';
 import { SubsetDrawer, titleOf } from '../../src/web/parts/subset-drawer.tsx';
 import { MarksProvider } from '../../src/web/parts/undo-toast.tsx';
-import { bot, NOW, OPT, viewOf, world } from '../rules/build.ts';
+import { bot, closed, D, NOW, OPT, viewOf, world } from '../rules/build.ts';
 
 // Render the contents in place: the real drawer uses a portal into the browser document.
 vi.mock('@sckyzo/cosmos-react', async (original) => ({
@@ -27,6 +27,7 @@ const KEYS: SubsetKey[] = [
   'repo:forge.example/1',
   'opened:0',
   'closed:3',
+  'open:3',
 ];
 const repo = { id: 'forge.example/1', name: 'widget' } as RepoRow;
 
@@ -81,6 +82,13 @@ test('a repository removed since the page was drawn leaves no stale details or l
   expect(gone).toContain(fr.t('subset.empty'));
   expect(gone).not.toContain('Widget.js');
   expect(gone).not.toContain(known!.url);
+});
+
+test('a past week shows a ticket closed since as closed', () => {
+  const since = closed(NOW - D, { title: 'Closed since' });
+  const html = render('open:1', viewOf(world([{}, [since]])).select('open:1'));
+  expect(html).toContain('Closed since');
+  expect(html).toContain(`>${fr.t('item.closed')}<`);
 });
 
 test('an unreadable repository is never announced as empty after losing access', () => {

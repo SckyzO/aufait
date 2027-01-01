@@ -101,6 +101,7 @@ export const common = {
   'subset.tickets': 'Tickets',
   'subset.asleep': 'Tickets endormis',
   'subset.idle': 'Sans activité\u00a0: {age}',
+  'subset.open': 'Ouverts au {day}',
   'subset.opened': 'Ouverts, semaine du {day}',
   'subset.closed': 'Fermés, semaine du {day}',
   'subset.empty': 'Rien ici',

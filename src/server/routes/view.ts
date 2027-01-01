@@ -48,7 +48,7 @@ function isSubsetKey(key: string): key is SubsetKey {
     Object.hasOwn(FIXED_KEYS, key) ||
     IDLE.some((bucket) => key === `idle:${bucket}`) ||
     IDLE.some((bucket) => key.startsWith(`cell:${bucket}:`) && !key.endsWith(':')) ||
-    /^(repo:.+|(opened|closed):(0|[1-9]\d*))$/.test(key)
+    /^(repo:.+|(open|opened|closed):(0|[1-9]\d*))$/.test(key)
   );
 }
 
