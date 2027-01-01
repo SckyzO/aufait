@@ -1,5 +1,6 @@
 import { type Page, expect } from '@playwright/test';
-import type { SearchResults } from '../../src/shared/api.ts';
+import type { BotsResponse, InboxResponse, ItemRow, SearchResults } from '../../src/shared/api.ts';
+import type { Mark } from '../../src/shared/model.ts';
 import { drawer, open, test } from './fixtures.ts';
 
 type Say = (fr: string, en: string) => string;
@@ -246,4 +247,139 @@ test('the shortcut types nothing in the field one was in', async ({ page, say })
   await page.keyboard.press('Escape');
   await expect(address).toHaveValue('abc');
   await expect(address).toBeFocused();
+});
+
+/** The instance of this worker, left with the marks it had: `changed` holds what to put back. */
+const writing = test.extend<{ origin: string; changed: Promise<Mark[]>[] }>({
+  changed: async ({ page }, use) => {
+    const changed: Promise<Mark[]>[] = [];
+    page.on('response', (response) => {
+      if (!response.url().endsWith('/api/marks')) return;
+      if (response.request().method() !== 'POST' || !response.ok()) return;
+      changed.push(response.json().then(({ previous }: { previous: Mark[] }) => previous));
+    });
+    await use(changed);
+  },
+  origin: async ({ page, changed }, use, { parallelIndex }) => {
+    const origin = `http://inbox${parallelIndex}:8080`;
+    await use(origin);
+    // The latest first: each gives back what was there before it.
+    for (const marks of (await Promise.all(changed)).reverse()) {
+      expect((await page.request.put(`${origin}/api/marks`, { data: { marks } })).ok()).toBe(true);
+    }
+  },
+});
+
+/** A ticket that asks something of me, without being a visit. */
+async function waitingForMe(page: Page, origin: string): Promise<ItemRow> {
+  const headers = { 'X-Background': '1' };
+  const answer = await page.request.get(`${origin}/api/inbox`, { headers });
+  const { todo }: InboxResponse = await answer.json();
+  return todo.find(({ url }) => url.startsWith('https://github'))!;
+}
+
+const paste = async (page: Page, address: string) => {
+  await field(page).fill(address);
+  await expect(options(page)).toHaveCount(1);
+};
+const ticketDrawer = async (page: Page, title: string) => {
+  await page.keyboard.press('Enter');
+  await expect(drawer(page)).toHaveCount(1);
+  await expect(drawer(page).getByRole('heading', { name: 'Ticket' })).toBeVisible();
+  await expect(drawer(page).getByRole('listitem')).toHaveCount(1);
+  await expect(drawer(page).getByRole('listitem')).toContainText(title);
+};
+
+writing('a pasted address opens that ticket, with its gestures', async ({ page, say, origin }) => {
+  await open(page, `${origin}/overview?space=work`);
+  await trigger(page, say).click();
+  const { url, title } = await waitingForMe(page, origin);
+  await paste(page, `${url}/files?from=mail#note`);
+  const toDo = say('À traiter :', 'Needs action:');
+  await expect(options(page)).toContainText(title);
+  await expect(options(page)).toContainText(toDo);
+  await ticketDrawer(page, title);
+  await expect(drawer(page)).toContainText(toDo);
+  await expect(drawer(page).getByRole('listitem').getByRole('link')).toHaveAttribute(
+    'target',
+    '_blank'
+  );
+
+  await drawer(page)
+    .getByRole('button', { name: new RegExp(`^${say('Reporter', 'Snooze')}`) })
+    .click();
+  await page.getByRole('menuitem', { name: say('Demain', 'Tomorrow') }).click();
+  const snoozed = say('Reporté jusqu’au', 'Snoozed until');
+  await expect(drawer(page)).toContainText(snoozed);
+  await expect(drawer(page).getByRole('listitem')).toHaveCount(1);
+  // The button that was used is gone: the row has the focus.
+  await expect(drawer(page).getByRole('listitem').locator('[data-row-main]')).toBeFocused();
+
+  // Over the drawer, as it is over the page.
+  await page
+    .getByRole('status')
+    .getByRole('button', { name: say('Annuler', 'Undo') })
+    .click();
+  await expect(drawer(page)).toContainText(toDo);
+  // From the banner, back into the drawer: a modal one keeps the focus.
+  await expect(drawer(page).getByRole('listitem').locator('[data-row-main]')).toBeFocused();
+
+  await page.keyboard.press('Escape');
+  await expect(drawer(page)).toHaveCount(0);
+  await expect(trigger(page, say)).toBeFocused();
+});
+
+writing('a hidden ticket is found by its address only', async ({ page, say, origin, changed }) => {
+  await open(page, `${origin}/overview`);
+  await trigger(page, say).click();
+  const { id, url, title, repo, number } = await waitingForMe(page, origin);
+  const hidden = await page.request.post(`${origin}/api/marks`, {
+    data: { action: 'hide', ids: [id] },
+  });
+  const { previous }: { previous: Mark[] } = await hidden.json();
+  changed.push(Promise.resolve(previous));
+
+  await field(page).fill(`${repo}#${number}`);
+  await expect(said(page)).toHaveText(say('Aucun résultat', 'No result'));
+  await paste(page, url);
+  await expect(options(page)).toContainText(say('Masqué', 'Hidden'));
+  await ticketDrawer(page, title);
+  await drawer(page)
+    .getByRole('button', { name: new RegExp(`^${say('Montrer à nouveau', 'Show again')}`) })
+    .click();
+  await expect(drawer(page)).toContainText(say('À traiter :', 'Needs action:'));
+  // The overview of every space was already read: the drawer opens at once, and still gives back.
+  await page.keyboard.press('Escape');
+  await expect(drawer(page)).toHaveCount(0);
+  await expect(trigger(page, say)).toBeFocused();
+});
+
+test('a ticket a robot opened is said so, with nothing to do to it', async ({ page, say }) => {
+  await openSearch(page);
+  const headers = { 'X-Background': '1' };
+  const answer = await page.request.get('/api/pages/bots', { headers });
+  const { repos }: BotsResponse = await answer.json();
+  const update = repos
+    .flatMap(({ ready, failed, waiting }) => [...ready, ...failed, ...waiting])
+    .find(({ url }) => url.startsWith('https://github'))!;
+  const robot = say('Ouvert par un robot', 'Opened by a robot');
+  await paste(page, update.url);
+  await expect(options(page)).toContainText(robot);
+  await ticketDrawer(page, update.title);
+  await expect(drawer(page)).toContainText(robot);
+  await expect(drawer(page).getByRole('listitem').getByRole('button')).toHaveCount(0);
+});
+
+test('an address aufait knows nothing of leads to the forge, made again', async ({ page, say }) => {
+  await openSearch(page);
+  await paste(page, 'github.example.com/nobody/nothing/pull/4/files?token=hush#x');
+  await expect(options(page)).toContainText(
+    say('Dépôt qu’aufait ne connaît pas', 'Repository unknown to aufait')
+  );
+  await expect(options(page)).toContainText(say('Ouvrir sur GitHub', 'Open on GitHub'));
+  await expect(options(page)).toHaveAttribute(
+    'href',
+    'https://github.example.com/nobody/nothing/issues/4'
+  );
+  await expect(options(page)).toHaveAttribute('target', '_blank');
 });

@@ -26,7 +26,8 @@ import {
 } from '../../api.ts';
 import { errorText, problemText } from '../../error-text.ts';
 import { useI18n } from '../../i18n/index.ts';
-import { CreateToken, forgeName, readToken, TokenField, tokenMistake } from './token-form.tsx';
+import { forgeName } from '../../forge-name.ts';
+import { CreateToken, readToken, TokenField, tokenMistake } from './token-form.tsx';
 
 const EVERY = [5, 10, 15, 30, 60];
 const MODES = ['all', 'involved', 'manual'] as const satisfies OwnerMode[];

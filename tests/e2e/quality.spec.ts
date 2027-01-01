@@ -4,6 +4,7 @@ import type axe from 'axe-core';
 import { type Locator, type Page, type Route, expect } from '@playwright/test';
 import { drawer, open, test } from './fixtures.ts';
 import { FORGE, TOKEN } from './forge.ts';
+import type { InboxResponse } from '../../src/shared/api.ts';
 import { DEFAULT_SETTINGS, OVERVIEW_BLOCKS } from '../../src/shared/settings.ts';
 
 // The console, the requests that leave and the dialogs are checked by the fixtures, on every test.
@@ -50,6 +51,32 @@ const search = (text: string, shown: (say: Say) => string) => async (page: Page,
   await page.getByRole('combobox').fill(text);
   await expect(drawer(page).getByText(shown(say)).first()).toBeVisible();
 };
+
+/** Searches the address of the first ticket that waits for me. */
+async function pasted(page: Page) {
+  const answer = await page.request.get('/api/inbox', { headers: { 'X-Background': '1' } });
+  const { todo }: InboxResponse = await answer.json();
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('combobox').fill(todo.find(({ url }) => url.includes('github'))!.url);
+  await expect(page.getByRole('option')).toHaveCount(1);
+}
+async function pastedDrawer(page: Page) {
+  await pasted(page);
+  await page.keyboard.press('Enter');
+  await expect(drawer(page).getByRole('listitem')).toHaveCount(1);
+}
+/** Snoozes the ticket of the drawer, with this for an answer, and waits for what it says. */
+const changeFromDrawer =
+  (answer: Parameters<Route['fulfill']>[0], button: RegExp) => async (page: Page, say: Say) => {
+    await page.route(/api\/marks/, (route) => route.fulfill(answer));
+    await pastedDrawer(page);
+    await drawer(page)
+      .getByRole('button', { name: new RegExp(`^${say('Reporter', 'Snooze')}`) })
+      .click();
+    await page.getByRole('menuitem', { name: say('Demain', 'Tomorrow') }).click();
+    // Really on top: a click lands on it.
+    await page.getByRole('button', { name: button }).last().click({ trial: true });
+  };
 
 const openNumber = (key: string) => async (page: Page) => {
   await page.locator(`main [data-subset="${key}"]`).first().click();
@@ -214,6 +241,23 @@ const SCREENS: Record<string, Screen> = {
   'the search with nothing found': {
     at: 'http://demo:8080/',
     act: search('zzzz', (say) => say('Aucun résultat', 'No result')),
+  },
+  'the search with a pasted address': { at: 'http://demo:8080/', act: pasted },
+  'the search with an unknown address': {
+    at: 'http://demo:8080/',
+    act: search('github.example.com/nobody/nothing/pull/4', (say) =>
+      say('Ouvrir sur GitHub', 'Open on GitHub')
+    ),
+  },
+  'the drawer of a pasted ticket': { at: 'http://demo:8080/', act: pastedDrawer },
+  // Answered here: nothing is written to `demo`.
+  'a change to undo, over a pasted ticket': {
+    at: 'http://demo:8080/',
+    act: changeFromDrawer({ json: { previous: [{}] } }, /^(Annuler|Undo)/),
+  },
+  'a failed change, over a pasted ticket': {
+    at: 'http://demo:8080/',
+    act: changeFromDrawer({ body: 'not JSON' }, /^(Fermer|Dismiss|Close)/),
   },
   'the sources': { at: 'http://demo:8080/settings/sources' },
   'the first source being added': { at: 'http://real:8080/settings/sources' },

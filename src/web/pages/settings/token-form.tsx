@@ -5,10 +5,8 @@ import type { SourceView } from '../../../shared/sources.ts';
 import { sourceTokenBody } from '../../../shared/sources.ts';
 import { useReplaceToken } from '../../api.ts';
 import { errorText } from '../../error-text.ts';
+import { forgeName } from '../../forge-name.ts';
 import { useI18n } from '../../i18n/index.ts';
-
-const FORGES: Record<string, string> = { github: 'GitHub' };
-export const forgeName = (kind: string): string => FORGES[kind] ?? kind;
 
 /** As the forge names them: they are what to look for in its page. */
 const PERMISSIONS = ['Issues', 'Pull requests', 'Actions', 'Commit statuses'];

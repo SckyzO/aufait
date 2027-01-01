@@ -157,70 +157,75 @@ function Dashboard({ session, settings, isRead, loadError }: ScreenProps) {
     [t('problem.logout'), logout.error],
   ] as const;
 
+  // Around the top bar too: the search opens a ticket that can be acted upon.
   return (
-    <Shell
-      sidebarCollapsed={appearance.sidebar === 'collapsed'}
-      onCollapsedChange={(collapsed) =>
-        save.mutate({ appearance: { sidebar: collapsed ? 'collapsed' : 'open' } })
-      }
-      topbar={
-        <Topbar
-          pageTitle={t(current.title)}
-          center={<Search defaultWeeks={settings.general.weeks} />}
-          endActions={
-            <AppearanceMenu
-              themes={[COSMOS_SYSTEM_THEME, ...COSMOS_THEMES]}
-              theme={appearance.theme}
-              accent={appearance.accent}
-              onThemeChange={(theme) => save.mutate({ appearance: { theme } })}
-              onAccentChange={(accent) => save.mutate({ appearance: { accent } })}
-            />
-          }
-        />
-      }
-      sidebar={
-        <Sidebar
-          footer={
-            // Behind a proxy, only the proxy can sign out; the demo has no password.
-            session.mode === 'password' && (
-              <Sidebar.Item icon={LogOut} label={t('logout')} onClick={() => logout.mutate()} />
-            )
-          }
-        >
-          <Sidebar.Brand title="aufait" logo={<Layers className="size-5" aria-hidden />} href="/" />
-          <Sidebar.Section>
-            {PAGES.map((page) => (
-              <Sidebar.Item
-                key={page.id}
-                icon={page.icon}
-                label={t(page.title)}
-                href={pageHref(page.path, search)}
-                active={isAt(page.path)}
-                badge={
-                  page.id === 'inbox' && todo > 0 ? (
-                    <Badge size="sm" intent="info">
-                      {i18n.number(todo)}
-                      <span className="sr-only"> {t('subset.todo')}</span>
-                    </Badge>
-                  ) : undefined
-                }
+    <MarksProvider>
+      <Shell
+        sidebarCollapsed={appearance.sidebar === 'collapsed'}
+        onCollapsedChange={(collapsed) =>
+          save.mutate({ appearance: { sidebar: collapsed ? 'collapsed' : 'open' } })
+        }
+        topbar={
+          <Topbar
+            pageTitle={t(current.title)}
+            center={<Search defaultWeeks={settings.general.weeks} />}
+            endActions={
+              <AppearanceMenu
+                themes={[COSMOS_SYSTEM_THEME, ...COSMOS_THEMES]}
+                theme={appearance.theme}
+                accent={appearance.accent}
+                onThemeChange={(theme) => save.mutate({ appearance: { theme } })}
+                onAccentChange={(accent) => save.mutate({ appearance: { accent } })}
               />
-            ))}
-          </Sidebar.Section>
-        </Sidebar>
-      }
-    >
-      <PageContainer width={onSettings ? 'default' : 'full'}>
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
-          {problems.map(
-            ([title, error]) =>
-              error && (
-                <AlertBanner key={title} intent="danger" title={title}>
-                  {errorText(error, i18n)}
-                </AlertBanner>
+            }
+          />
+        }
+        sidebar={
+          <Sidebar
+            footer={
+              // Behind a proxy, only the proxy can sign out; the demo has no password.
+              session.mode === 'password' && (
+                <Sidebar.Item icon={LogOut} label={t('logout')} onClick={() => logout.mutate()} />
               )
-          )}
-          <MarksProvider>
+            }
+          >
+            <Sidebar.Brand
+              title="aufait"
+              logo={<Layers className="size-5" aria-hidden />}
+              href="/"
+            />
+            <Sidebar.Section>
+              {PAGES.map((page) => (
+                <Sidebar.Item
+                  key={page.id}
+                  icon={page.icon}
+                  label={t(page.title)}
+                  href={pageHref(page.path, search)}
+                  active={isAt(page.path)}
+                  badge={
+                    page.id === 'inbox' && todo > 0 ? (
+                      <Badge size="sm" intent="info">
+                        {i18n.number(todo)}
+                        <span className="sr-only"> {t('subset.todo')}</span>
+                      </Badge>
+                    ) : undefined
+                  }
+                />
+              ))}
+            </Sidebar.Section>
+          </Sidebar>
+        }
+      >
+        <PageContainer width={onSettings ? 'default' : 'full'}>
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
+            {problems.map(
+              ([title, error]) =>
+                error && (
+                  <AlertBanner key={title} intent="danger" title={title}>
+                    {errorText(error, i18n)}
+                  </AlertBanner>
+                )
+            )}
             <Switch>
               <Route path="/overview">
                 <OverviewPage
@@ -253,9 +258,9 @@ function Dashboard({ session, settings, isRead, loadError }: ScreenProps) {
                 )}
               </Route>
             </Switch>
-          </MarksProvider>
-        </div>
-      </PageContainer>
-    </Shell>
+          </div>
+        </PageContainer>
+      </Shell>
+    </MarksProvider>
   );
 }

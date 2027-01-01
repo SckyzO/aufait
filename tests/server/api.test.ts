@@ -412,6 +412,40 @@ describe('the other pages', () => {
     expect(numbered.body.items.map(({ id }) => id)).toEqual([B]);
   });
 
+  test('a pasted address is looked up on the sources, and says why something is not there', async () => {
+    const app = start({ env: { DEMO: '1' } });
+    const source = app.stores.sources.all()[0]!;
+    const all = (await app.get<ReposResponse>('/api/pages/repos')).body.repos;
+    const repo = all.find(({ sourceId, open }) => sourceId === source.id && open > 0)!;
+    const path = repo.url.slice(source.publicUrl.length);
+    const search = async (address: string) =>
+      (await app.get<SearchResults>(`/api/search?q=${encodeURIComponent(address)}`)).body;
+    const key = encodeURIComponent(`repo:${repo.id}`);
+    const ticket = (await app.get<Subset>(`/api/subset/${key}`)).body.items[0]!;
+    const address = `${source.publicUrl}${path}/issues/${ticket.number}`;
+
+    const found = await search(address);
+    expect(found.items.map(({ id }) => id)).toEqual([ticket.id]);
+    const item = encodeURIComponent(`item:${ticket.id}`);
+    expect((await app.get<Subset>(`/api/subset/${item}`)).body).toMatchObject({
+      items: [{ id: ticket.id }],
+      place: found.place,
+    });
+
+    await app.send('PATCH', `/api/repos/${encodeURIComponent(repo.id)}`, { follow: 'hidden' });
+    expect((await search(address)).unfound).toEqual({
+      why: 'hidden_repo',
+      kind: source.kind,
+      name: `${repo.owner}/${repo.name}#${ticket.number}`,
+      url: address,
+    });
+  });
+
+  test('an `item:` without an id is not found', async () => {
+    const res = await start().get('/api/subset/item:');
+    expect(res).toEqual({ status: 404, body: { error: 'not_found' } });
+  });
+
   test('a short text, or one of 200 characters, is not refused', async () => {
     const { get } = start({ data: twoSpaces() });
     for (const q of ['', 'g', 'x'.repeat(200)]) {

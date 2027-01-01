@@ -8,8 +8,16 @@ import {
   Select,
 } from '@sckyzo/cosmos-react';
 import { ExternalLink, EyeOff, FolderGit2, Inbox, Pin } from 'lucide-react';
-import { useEffect, useEffectEvent, useId, useState } from 'react';
-import type { IdleBucket, RepoRow, Subset, SubsetKey, ViewContext } from '../../shared/api.ts';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import type {
+  IdleBucket,
+  ItemRow,
+  Place,
+  RepoRow,
+  Subset,
+  SubsetKey,
+  ViewContext,
+} from '../../shared/api.ts';
 import { useChangeRepo, useRepos, useSubset } from '../api.ts';
 import { errorText } from '../error-text.ts';
 import type { Filter } from '../filter.ts';
@@ -18,7 +26,8 @@ import { repoDetail } from './figures.ts';
 import { weekStart } from './flow-chart.tsx';
 import { ItemList } from './item-list.tsx';
 import { RepoList, StateBadge } from './repo-list.tsx';
-import { useHideRepo } from './undo-toast.tsx';
+import { RowActions } from './row-actions.tsx';
+import { useHideRepo, useMarksChange } from './undo-toast.tsx';
 
 type Context = Pick<ViewContext, 'now' | 'visitRef' | 'rules' | 'demo' | 'spaces'>;
 
@@ -65,6 +74,8 @@ export function titleOf(
   const [kind, value] = subset.split(':');
   const name = repo?.name ?? t('subset.repo');
   switch (kind) {
+    case 'item':
+      return t('search.ticket');
     case 'repo':
       return name;
     case 'cell':
@@ -79,6 +90,28 @@ export function titleOf(
       return t(`subset.${kind}`, { day: weekStart(Number(value), now, i18n) });
     default:
       return t(TITLES[subset as keyof typeof TITLES]);
+  }
+}
+
+/** Where a ticket stands, in the words of the Inbox. */
+export function placeText(place: Place, item: ItemRow, { t, date, moment }: I18n): string {
+  switch (place) {
+    case 'todo':
+      return t('search.place.todo', { reason: t(`reason.${item.reason!}`) });
+    case 'waiting':
+      return t('search.place.waiting', { date: date(item.since) });
+    case 'new':
+      return t('subset.new');
+    case 'snoozed':
+      return item.snoozedUntil === null
+        ? t('search.place.until_activity')
+        : t('search.place.snoozed', { date: moment(item.snoozedUntil) });
+    case 'hidden':
+      return t('search.place.hidden');
+    case 'bots':
+      return t('search.place.bots');
+    case null:
+      return t('search.place.none');
   }
 }
 
@@ -115,7 +148,7 @@ export function SubsetDrawer({
       <Drawer.Header
         title={last ? titleOf(last, repo, context.now, i18n) : ''}
         icon={id === undefined ? Inbox : FolderGit2}
-        description={query.data && !isUnknown ? countOf(query.data, i18n) : undefined}
+        description={query.data && !isUnknown ? descriptionOf(query.data, i18n) : undefined}
         onClose={onClose}
       />
       <Drawer.Body className="px-0">
@@ -135,13 +168,19 @@ export function SubsetDrawer({
             }}
           />
         )}
-        {last && <Content subset={last} repo={repo} query={query} context={context} />}
+        {last && (
+          <Content subset={last} repo={repo} query={query} context={context} onClose={onClose} />
+        )}
       </Drawer.Body>
     </Drawer>
   );
 }
 
-function countOf({ key, items, repos, bots }: Subset, { t }: I18n): string {
+function descriptionOf(subset: Subset, i18n: I18n): string {
+  const { key, items, repos, bots, place } = subset;
+  const { t } = i18n;
+  // One ticket: where it stands says more than how many there are.
+  if (key.startsWith('item:') && items[0]) return placeText(place ?? null, items[0], i18n);
   if (key === 'ci_failed') return t('repos', { count: repos.length });
   if (key === 'bots' || key.startsWith('bots_')) return t('repo.bots', { count: items.length });
   // "0 tickets" above a list of updates would read as a mistake.
@@ -222,9 +261,10 @@ type ContentProps = {
   repo: RepoRow | undefined;
   query: ReturnType<typeof useSubset>;
   context: Context;
+  onClose: () => void;
 };
 
-function Content({ subset, repo, query, context }: ContentProps) {
+function Content({ subset, repo, query, context, onClose }: ContentProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const { data, error, refetch } = query;
@@ -250,7 +290,9 @@ function Content({ subset, repo, query, context }: ContentProps) {
           </a>
         </div>
       )}
-      {data ? (
+      {data?.key.startsWith('item:') && data.items.length > 0 ? (
+        <Ticket data={data} now={context.now} onClose={onClose} />
+      ) : data ? (
         data.items.length > 0 || data.bots.length > 0 ? (
           <>
             {data.items.length > 0 && <ItemList items={data.items} now={context.now} />}
@@ -283,5 +325,44 @@ function Content({ subset, repo, query, context }: ContentProps) {
         <LoadingState compact />
       )}
     </>
+  );
+}
+
+type TicketProps = { data: Subset; now: number; onClose: () => void };
+
+/** One ticket, with what its list would let me do. It stays, wherever that takes it. */
+function Ticket({ data, now, onClose }: TicketProps) {
+  const change = useMarksChange();
+  const hideRepo = useHideRepo();
+  const rows = useRef<HTMLUListElement>(null);
+  const place = data.place ?? null;
+  // A new place takes away the button that was used, or was asked for from the banner, which is
+  // outside the drawer: the row takes the focus.
+  useEffect(() => {
+    if (document.activeElement?.closest('[role="dialog"]')) return;
+    rows.current?.querySelector<HTMLElement>('[data-row-main]')?.focus({ preventScroll: true });
+  }, [place]);
+
+  return (
+    <ItemList
+      ref={rows}
+      items={data.items}
+      now={now}
+      list={place === 'bots' ? undefined : (place ?? undefined)}
+      // Nothing is done to a robot update from here, as on the page of the robots.
+      {...(place !== 'bots' && {
+        actions: (item) => (
+          <RowActions
+            item={item}
+            list={place}
+            onAct={(marksChange) => change(marksChange, [item], now)}
+            onHideRepo={() => {
+              onClose();
+              hideRepo(item);
+            }}
+          />
+        ),
+      })}
+    />
   );
 }

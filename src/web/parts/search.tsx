@@ -1,13 +1,16 @@
 import { CommandPaletteTrigger, IconBox, Modal, useShortcut } from '@sckyzo/cosmos-react';
-import { CircleDot, FolderGit2, GitPullRequest, type LucideIcon } from 'lucide-react';
+import { CircleDot, CircleHelp, FolderGit2, GitPullRequest, type LucideIcon } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { Link, useSearch } from 'wouter';
-import type { ItemRow, RepoRow } from '../../shared/api.ts';
+import type { ItemRow, RepoRow, SubsetKey, Unfound } from '../../shared/api.ts';
+import { useOverview } from '../api.ts';
 import { pageHref, readFilter, type Weeks } from '../filter.ts';
+import { forgeName } from '../forge-name.ts';
 import { createI18n, type I18n, useI18n } from '../i18n/index.ts';
 import { PAGES } from '../pages/registry.ts';
 import { useSearchResults, wantedText } from '../pages-api.ts';
 import { StateBadge } from './repo-list.tsx';
+import { placeText, SubsetDrawer } from './subset-drawer.tsx';
 
 /** The button of the top bar, the shortcut, and the window they open. */
 export function Search({ defaultWeeks }: { defaultWeeks: Weeks }) {
@@ -22,6 +25,11 @@ export function Search({ defaultWeeks }: { defaultWeeks: Weeks }) {
   useShortcut('ctrl+k', show);
   useShortcut('meta+k', show);
   const input = useRef<HTMLInputElement>(null);
+  // Of any space: the one that is chosen must not hide what was asked for by its address.
+  const filter = { space: null, weeks: readFilter(useSearch(), defaultWeeks).weeks };
+  const [ticket, setTicket] = useState<SubsetKey | null>(null);
+  // Read only for the drawer, and again after each change made there.
+  const overview = useOverview(filter, ticket !== null);
 
   return (
     <>
@@ -32,8 +40,23 @@ export function Search({ defaultWeeks }: { defaultWeeks: Weeks }) {
       />
       <Modal open={open} onClose={() => setOpen(false)} size="lg" initialFocus={input}>
         <Modal.Header title={t('search.title')} onClose={() => setOpen(false)} />
-        <Panel input={input} defaultWeeks={defaultWeeks} close={() => setOpen(false)} />
+        <Panel
+          input={input}
+          defaultWeeks={defaultWeeks}
+          close={() => setOpen(false)}
+          openTicket={setTicket}
+        />
       </Modal>
+      {overview.data && (
+        <SubsetDrawer
+          subset={ticket}
+          context={overview.data}
+          repos={[]}
+          stale={!!overview.error}
+          filter={filter}
+          onClose={() => setTicket(null)}
+        />
+      )}
     </>
   );
 }
@@ -59,6 +82,10 @@ type Option = {
   icon: LucideIcon;
   title: string;
   detail?: string;
+  /** A line under the detail. */
+  note?: string;
+  /** Instead of following `href`. */
+  onSelect?: () => void;
   repo?: RepoRow;
   /** Leaves the dashboard. */
   external?: boolean;
@@ -70,10 +97,11 @@ type PanelProps = {
   input: React.RefObject<HTMLInputElement | null>;
   defaultWeeks: Weeks;
   close: () => void;
+  openTicket: (ticket: SubsetKey) => void;
 };
 
 /** Mounted with the window: what was typed goes away with it, and is written nowhere else. */
-function Panel({ input, defaultWeeks, close }: PanelProps) {
+function Panel({ input, defaultWeeks, close, openTicket }: PanelProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const search = useSearch();
@@ -117,7 +145,25 @@ function Panel({ input, defaultWeeks, close }: PanelProps) {
       name: 'items',
       label: t('search.items'),
       stale,
-      options: (results?.items ?? []).map((item) => itemOption(listId, item, i18n)),
+      options: (results?.items ?? []).map((item) => {
+        const option = itemOption(listId, item, i18n);
+        const place = results?.place;
+        // Asked for by its address: it opens here, with where it stands.
+        return place === undefined
+          ? option
+          : {
+              ...option,
+              external: false,
+              note: placeText(place, item, i18n),
+              onSelect: () => openTicket(`item:${item.id}`),
+            };
+      }),
+    },
+    {
+      name: 'unfound',
+      label: t(results?.unfound?.name.includes('#') ? 'search.items' : 'search.repos'),
+      stale,
+      options: results?.unfound ? [unfoundOption(listId, results.unfound, i18n)] : [],
     },
   ].filter((group) => group.options.length > 0);
 
@@ -137,7 +183,10 @@ function Panel({ input, defaultWeeks, close }: PanelProps) {
         ? t(wanted === '' && text.trim() !== '' ? 'search.short' : 'search.none')
         : null;
   // Said once the typing pauses, not at each key.
-  const said = useSettled(text === '' ? '' : (status ?? t('search.count', { count: total })), text);
+  // Why something is not there is the answer, not one result of it.
+  const why = results?.unfound && unfoundOption(listId, results.unfound, i18n).title;
+  const answered = why ?? t('search.count', { count: total });
+  const said = useSettled(text === '' ? '' : (status ?? answered), text);
 
   function onKeyDown(event: KeyboardEvent) {
     // The window is open: the key is not for the search bar of the browser.
@@ -242,6 +291,18 @@ function itemOption(listId: string, item: ItemRow, { t }: I18n): Option {
   };
 }
 
+function unfoundOption(listId: string, unfound: Unfound, { t }: I18n): Option {
+  return {
+    id: `${listId}-unfound`,
+    href: unfound.url,
+    icon: CircleHelp,
+    title: t(`search.unfound.${unfound.why}`),
+    detail: unfound.name,
+    note: t('search.open_on', { forge: forgeName(unfound.kind) }),
+    external: true,
+  };
+}
+
 type RowProps = {
   option: Option;
   active: boolean;
@@ -253,7 +314,7 @@ type RowProps = {
 /** A link, so that a click, a middle click and Enter all do what a link does. */
 function Row({ option, active, stale, onPoint, close }: RowProps) {
   const { t } = useI18n();
-  const { id, href, icon, title, detail, repo, external } = option;
+  const { id, href, icon, title, detail, note, repo, external, onSelect } = option;
   const props = {
     id,
     role: 'option',
@@ -274,11 +335,28 @@ function Row({ option, active, stale, onPoint, close }: RowProps) {
         {detail && (
           <span className="block truncate text-xs text-gray-600 dark:text-gray-400">{detail}</span>
         )}
+        {note && <span className="block text-xs wrap-anywhere">{note}</span>}
       </span>
       {repo && <StateBadge repo={repo} size="sm" />}
       {external && <span className="sr-only"> {t('item.new_tab')}</span>}
     </>
   );
+  if (onSelect) {
+    const select = () => {
+      close();
+      onSelect();
+    };
+    return (
+      <button
+        {...props}
+        type="button"
+        onClick={select}
+        className={`${props.className} w-full text-start`}
+      >
+        {inside}
+      </button>
+    );
+  }
   return external ? (
     <a {...props} href={href} target="_blank" rel="noopener noreferrer" onClick={close}>
       {inside}

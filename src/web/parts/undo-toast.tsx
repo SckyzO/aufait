@@ -143,7 +143,7 @@ export function MarksProvider({ children }: { children: ReactNode }) {
         onMouseLeave={() => setHeld(false)}
         onFocus={({ target }) => setHeld(target !== region.current)}
         onBlur={() => setHeld(false)}
-        className="fixed inset-x-4 bottom-4 z-40 grid gap-2 outline-hidden sm:inset-x-auto sm:end-6 sm:bottom-6 sm:w-96"
+        className="fixed inset-x-4 bottom-4 z-60 grid gap-2 outline-hidden sm:inset-x-auto sm:end-6 sm:bottom-6 sm:w-96"
       >
         {problems.map(({ id, title, error }) => (
           <AlertBanner
@@ -218,7 +218,7 @@ function UndoLine({ text, held, shortcut, onUndo, onClose, onExpire }: UndoLineP
         {...(shortcut && { 'aria-keyshortcuts': 'Control+Z Meta+Z' })}
       >
         {t('act.undo')}
-        {shortcut && <span className="opacity-70 max-sm:hidden">Ctrl+Z</span>}
+        {shortcut && <span className="max-sm:hidden">Ctrl+Z</span>}
       </Button>
       <IconButton size="sm" aria-label={t('act.close')} onClick={onClose}>
         <X aria-hidden />
