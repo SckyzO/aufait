@@ -16,6 +16,12 @@ const INSTANCES = ['demo', 'empty', 'late', 'real', 'fresh', ...OWN].map(
   (name) => `http://${name}:8080`
 );
 
+// As on localhost or behind HTTPS. Over plain HTTP, Chromium writes in the console that it ignores
+// two of the security headers, and the tests want that console empty.
+const chromium = {
+  launchOptions: { args: [`--unsafely-treat-insecure-origin-as-secure=${INSTANCES.join(',')}`] },
+};
+
 // Run by ./devctl e2e, which starts one instance per data set and names its host after it.
 export default defineConfig({
   testDir: 'tests/e2e',
@@ -30,16 +36,29 @@ export default defineConfig({
     storageState: SIGNED_IN,
     contextOptions: { reducedMotion: 'reduce' },
     trace: 'retain-on-failure',
-    // As on localhost or behind HTTPS. Over plain HTTP, Chromium writes in the console that it
-    // ignores two of the security headers, and the tests want that console empty.
-    launchOptions: {
-      args: [`--unsafely-treat-insecure-origin-as-secure=${INSTANCES.join(',')}`],
-    },
   },
   projects: [
-    { name: 'desktop-fr-dark', use: desktop({ locale: 'fr-FR', colorScheme: 'dark' }) },
-    { name: 'desktop-en-light', use: desktop({ locale: 'en-US', colorScheme: 'light' }) },
-    { name: 'phone-fr-light', use: phone({ locale: 'fr-FR', colorScheme: 'light' }) },
-    { name: 'phone-en-dark', use: phone({ locale: 'en-US', colorScheme: 'dark' }) },
+    {
+      name: 'desktop-fr-dark',
+      use: { ...chromium, ...desktop({ locale: 'fr-FR', colorScheme: 'dark' }) },
+    },
+    {
+      name: 'desktop-en-light',
+      use: { ...chromium, ...desktop({ locale: 'en-US', colorScheme: 'light' }) },
+    },
+    {
+      name: 'phone-fr-light',
+      use: { ...chromium, ...phone({ locale: 'fr-FR', colorScheme: 'light' }) },
+    },
+    {
+      name: 'phone-en-dark',
+      use: { ...chromium, ...phone({ locale: 'en-US', colorScheme: 'dark' }) },
+    },
+    // Only where the engines differ the most: downloads, files, the keyboard and the focus.
+    {
+      name: 'desktop-fr-firefox',
+      testMatch: ['**/data-settings.spec.ts', '**/search.spec.ts'],
+      use: { browserName: 'firefox', ...desktop({ locale: 'fr-FR', colorScheme: 'dark' }) },
+    },
   ],
 });

@@ -1,6 +1,6 @@
 import { type Page, expect, request } from '@playwright/test';
 import { DEFAULT_SETTINGS, type Settings } from '../../src/shared/settings.ts';
-import { open, test as base } from './fixtures.ts';
+import { open, test as base, wasRefused } from './fixtures.ts';
 import { PASSWORD } from './setup.ts';
 
 /** `settings` opens them on the instance of this worker, and leaves them as they were. */
@@ -22,13 +22,6 @@ const submit = (page: Page) => page.locator('button[type="submit"]').click();
 const radio = (page: Page, name: string) =>
   page.locator('main').getByRole('radio', { name, exact: true });
 
-/** The browser itself writes each refusal in the console: takes those out, and wants at least one. */
-async function wasRefused(said: string[], status = 401) {
-  const isRefusal = (line: string) => line.includes(`status of ${status}`);
-  await expect.poll(() => said.some(isRefusal)).toBe(true);
-  said.splice(0, said.length, ...said.filter((line) => !isRefusal(line)));
-}
-
 test.describe('without a session', () => {
   test.use({ storageState: { cookies: [], origins: [] } });
   // The tests of `fresh` follow each other: it is set up once, and its password changes.
@@ -48,7 +41,7 @@ test.describe('without a session', () => {
     await submit(page);
     await expect(page.getByText('Wrong code.').first()).toBeVisible();
     await expect(page.locator('[name="code"]')).toBeFocused();
-    await wasRefused(said);
+    await wasRefused(page, said, 401);
 
     await page.locator('[name="code"]').fill(process.env['SETUP_CODE']!);
     await submit(page);
@@ -67,7 +60,7 @@ test.describe('without a session', () => {
     await page.locator('[name="password"]').fill('not this one');
     await submit(page);
     await expect(page.getByText('Wrong password.').first()).toBeVisible();
-    await wasRefused(said);
+    await wasRefused(page, said, 401);
     await page.locator('[name="password"]').fill(chosen);
     await submit(page);
     // Back where I was before signing out.
@@ -113,7 +106,7 @@ test.describe('without a session', () => {
     await expect(field('current')).toHaveAccessibleDescription(/The current password is wrong\./);
     await expect(page.getByRole('alert')).toHaveText('The current password is wrong.');
     await expect(field('next')).toHaveValue(next);
-    await wasRefused(said, 422);
+    await wasRefused(page, said, 422);
     expect(await other.read()).toBe(200);
 
     await page.keyboard.press('ControlOrMeta+a');
@@ -185,7 +178,7 @@ test('a session that ends while I work asks for the password, then goes on', asy
   await page.context().clearCookies();
   await radio(page, say('4 semaines', '4 weeks')).click();
   await expect(heading(page, say('Connexion', 'Sign in'))).toBeVisible();
-  await wasRefused(said);
+  await wasRefused(page, said, 401);
   await page.locator('[name="password"]').fill(PASSWORD);
   await submit(page);
   await expect(heading(page, say('Réglages', 'Settings'))).toBeVisible();
@@ -288,7 +281,7 @@ test('a password that could not be sent stays in its fields', async ({ page, say
   await expect(alert).toContainText('30');
   await expect(fields.first()).toBeFocused();
   expect(await values()).toEqual(typed);
-  await wasRefused(said, 429);
+  await wasRefused(page, said, 429);
 });
 
 test('what is wrong with a new password is said before it is sent', async ({ page, say }) => {

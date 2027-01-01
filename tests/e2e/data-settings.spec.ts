@@ -4,7 +4,7 @@ import { MAX_IMPORT_BYTES } from '../../src/shared/export.ts';
 import type { CycleRow, SourceView } from '../../src/shared/sources.ts';
 import { DEFAULT_SETTINGS, type Settings } from '../../src/shared/settings.ts';
 import type { SpaceSetting } from '../../src/shared/spaces.ts';
-import { open, test as base } from './fixtures.ts';
+import { open, test as base, wasRefused } from './fixtures.ts';
 import { FORGE, TOKEN } from './forge.ts';
 
 type Say = (fr: string, en: string) => string;
@@ -83,13 +83,6 @@ async function addRead(page: Page, url: string, forge: string): Promise<SourceVi
   };
   await expect.poll(async () => (await read()).lastSuccessAt, { timeout: 20_000 }).not.toBeNull();
   return read();
-}
-
-/** The browser itself writes each refusal in the console: takes those out, and wants at least one. */
-async function wasRefused(said: string[], status: number) {
-  const isRefusal = (line: string) => line.includes(`status of ${status}`);
-  await expect.poll(() => said.some(isRefusal)).toBe(true);
-  said.splice(0, said.length, ...said.filter((line) => !isRefusal(line)));
 }
 
 test('a demonstration shows the page, and takes nothing', async ({ page, say }) => {
@@ -362,7 +355,7 @@ test('a refused file says why, and changes nothing', async ({ page, say, said, i
   await fileField(page).setInputFiles(json({ ...EMPTY, spaces: 'none' }));
   await replace(page, say);
   await expect(alert(damaged)).toHaveCount(1);
-  await wasRefused(said, 400);
+  await wasRefused(page, said, 400);
   expect((await instance.settings()).general.weeks).toBe(4);
 });
 

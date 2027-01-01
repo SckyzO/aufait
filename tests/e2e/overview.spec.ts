@@ -1,6 +1,6 @@
 import { type Locator, type Page, type Route, expect } from '@playwright/test';
 import type { Overview, Subset } from '../../src/shared/api.ts';
-import { drawer, open, test } from './fixtures.ts';
+import { drawer, open, test, wasRefused } from './fixtures.ts';
 
 const counts = (page: Page) => page.locator('main [data-subset]');
 const box = (page: Page, key: string) => page.locator(`main [data-subset="${key}"]`).first();
@@ -282,8 +282,8 @@ test('a space that is gone shows every space', async ({ page, say, said }) => {
   await open(page, '/?space=gone&weeks=4');
   await expect(page.getByRole('radio', { name: say('Tout', 'All'), exact: true })).toBeChecked();
   await expect(page).toHaveURL(/\/overview\?weeks=4$/);
-  // The browser writes the refusal itself.
-  expect(said.splice(0)).toEqual([expect.stringContaining('status of 400')]);
+  expect(said.filter((line) => line.startsWith('refused: 400 '))).toHaveLength(1);
+  await wasRefused(page, said, 400);
 });
 
 test('back closes a repository outside the previous space', async ({ page }) => {
